@@ -694,10 +694,14 @@ class DockerFailed(Exception):
     """docker itself said no (an image that is not there, a name taken): its stderr."""
 
 
+class NoSuchImage(DockerFailed):
+    """The image it was asked about is not there."""
+
+
 def failed(argv, stderr):
     """The exception of a `docker` command that failed, by what it said."""
     message = stderr.strip() or f"docker {argv[0]} failed"
-    return (NoSuchContainer if "No such container" in message else DockerFailed)(message)
+    return (NoSuchContainer if "No such container" in message else NoSuchImage if "No such image" in message else DockerFailed)(message)
 
 
 MAKING = threading.Lock()  # one network at a time gets its block
@@ -1275,6 +1279,19 @@ class Executor:
                     found.append(self.docker_inspect(cid))
             return found
 
+    def inspected_images(self, ids):
+        """docker's own JSON of each of the images that is still there: others are removed meanwhile, by another session or by hand."""
+        if not ids:
+            return []
+        try:
+            return json.loads(self.run([*INSPECT_IMAGES, *ids]))
+        except NoSuchImage:
+            found = []
+            for iid in ids:
+                with contextlib.suppress(NoSuchImage):
+                    found += json.loads(self.run([*INSPECT_IMAGES, iid]))
+            return found
+
     def listed(self, a):
         found = [container(c, self.owner) for c in self.inspected(self.run(list_argv(self.owner, a)).split())]
         return [c for c in found if a["name"] is None or c["name"] == a["name"]]
@@ -1445,7 +1462,7 @@ class Executor:
             return self.stream(build_argv(a, self.owner), False, True)
         if op == "image.list":
             ids = list(dict.fromkeys(self.run(images_argv(a)).split()))
-            return [image(i) for i in json.loads(self.run([*INSPECT_IMAGES, *ids]))] if ids else []
+            return [image(i) for i in self.inspected_images(ids)]
         if op == "image.remove":
             removed = []
             for iid in dict.fromkeys(a["ids"]):

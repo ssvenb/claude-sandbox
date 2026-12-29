@@ -30,9 +30,7 @@
 (declare-const ci-code Bool)        ; `.github/`'s files outside its acceptance/ folders and its spec/, the workflows among them
 (declare-const only-apart Bool)        ; every file it changes lies under `.github/` or `examples/`
 (declare-const c-is-ex Bool)        ; c is `examples/`, built on every component but `.github/`, and none but that on it (CMP-22)
-(declare-const settings Bool)       ; a plugin's or an agent's manifest, or the driver interface, to which the example files are held (CI-61)
 (assert (not (and c-is-ci c-is-ex)))
-(declare-const recipe Bool)         ; an image's recipe, the manifest that names it, or the code that builds the images (CI-59)
 (declare-const c-spec Bool)         ; a file of c's spec/
 (declare-const root-spec Bool)      ; a file of the root's spec/
 (declare-const check-code Bool)     ; the model check's code or its tests (spec/check.py, spec/tests/)
@@ -98,23 +96,19 @@
 (define-fun image-due () Bool (or (and to-trunk (not (= inputs i-same))) (and weekly units-ok newer-packages)))  ; CI comes to build it and to push it
 (assert (=> units-ok weekly))
 (assert (=> p-waits (and p-qualifies (not p-refused))))   ; GitHub is not asked yet
-(assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart recipe settings c-spec root-spec check-code arch-broken))))
-(assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart recipe settings c-spec root-spec check-code)))))
+(assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code arch-broken))))
+(assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code)))))
 (assert (=> newer-packages weekly))
 (assert (=> dep o-code))   ; another component it changes
 (assert (=> ci-code (ite c-is-ci c-code o-code)))
 (assert (=> (and c-is-ci c-code) ci-code))
 (assert (=> mermaid-wf ci-code))
 (assert (=> (and c-is-ci o-code) dep))
-(assert (=> recipe (or c-code o-code)))
-(assert (=> (and c-is-ci recipe) o-code))   ; it lies outside .github/
 (assert (=> (or root-spec check-code) other-nocomp))   ; the root's spec/ is of no component
-(assert (=> settings (or c-code o-code)))
-(assert (=> (and c-is-ex settings) o-code))   ; it lies outside examples/
 ; Of .github/ and examples/ alone: nothing of another component, of none or of the harness.
 (define-fun c-apart () Bool (or c-is-ci c-is-ex))
 (define-fun c-touched () Bool (or c-code a-kept c-spec))
-(assert (=> only-apart (not (or t-code nocomp harness recipe settings core))))
+(assert (=> only-apart (not (or t-code nocomp harness core))))
 (assert (=> (and only-apart (not c-apart)) (not (or c-touched dep))))
 (assert (=> (and only-apart c-is-ex) (= o-code ci-code)))   ; the other of the two
 (assert (=> (or shared t-code) core))
@@ -163,11 +157,9 @@
 (clause CI-10@68d711231b55 push (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On a pull request event.
-(define-fun built-on-changed () Bool (and dep (not c-apart)))   ; .github/ and examples/ are not tested for what they are built on (CI-05), but for CI-59 and CI-61
-(clause CI-05@8c5023bd55e4 (and ready (or c-changed built-on-changed)) (c-unit runs) (c-integration runs) (a-acceptance runs))
-(clause CI-05@8c5023bd55e4 (and ready (not (or c-changed built-on-changed shared (and c-is-ci recipe) (and c-is-ex settings)))) (c-unit none) (c-integration none) (a-acceptance none))
-(clause CI-59@88ab8d683ce5 (and ready c-is-ci recipe) (c-unit runs) (c-integration runs) (a-acceptance runs))
-(clause CI-61@c96e8f5746aa (and ready c-is-ex settings) (c-unit runs) (c-integration runs) (a-acceptance runs))
+(define-fun built-on-changed () Bool (and dep (not c-apart)))   ; .github/ and examples/ are not tested for what they are built on (CI-05)
+(clause CI-05@82b0915d0f41 (and ready (or c-changed built-on-changed)) (c-unit runs) (c-integration runs) (a-acceptance runs))
+(clause CI-05@82b0915d0f41 (and ready (not (or c-changed built-on-changed shared))) (c-unit none) (c-integration none) (a-acceptance none))
 (clause CI-60@da76ee47a05a (and ready (not only-apart)) (commands runs))
 (clause CI-60@da76ee47a05a (not (and ready (not only-apart))) (commands none))
 (not-modelled CI-58@2858e53a0236 "how CI learns of the components, and whom it names: a standalone fact of its files, cannot conflict")

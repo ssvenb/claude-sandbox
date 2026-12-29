@@ -5,7 +5,7 @@ How the repository's CI/CD is built. What it must do is in [REQUIREMENTS.md](REQ
 
 ## What runs when
 
-**Which tests run when** (CI-03, CI-05, CI-10, CI-52 to CI-55, CI-57, CI-59 to CI-61):
+**Which tests run when** (CI-03, CI-05, CI-10, CI-52 to CI-55, CI-57, CI-60):
 
 | Event | Runs |
 |---|---|
@@ -17,8 +17,6 @@ How the repository's CI/CD is built. What it must do is in [REQUIREMENTS.md](REQ
 | ready: a service, behind its shared part | that service's own |
 | ready: a lower layer, an interface, `src/common`, a service's shared part | its own, those of all that is built on it, and the tests across components with the real plugins and agents |
 | ready: `.github/` alone; `examples/` alone | its own unit, integration and acceptance tests |
-| ready: a plugin's or an agent's manifest, or the driver interface | what the rows above say, and the tests of `examples/` |
-| ready: an image's recipe, or the code that builds the images | what the rows above say, and `.github/`'s own |
 | ready: a file of the root's that is no document | the tests across components |
 
 So what two plugins break between them, or a plugin and the image, is found with the next change of the core or the root: the user decided so, for the time it saves. The auto-merge rests on a component's own tests (CI-26).

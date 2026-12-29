@@ -49,6 +49,12 @@ def test_STK_38_what_is_held_whole_brings_what_its_code_imports_unless_it_is_dat
     assert holds(files, builds="Dockerfile") == {"src/a/host/main.py", "Dockerfile", ".dockerignore", "plugins/p/plugin.py", "plugins/p/plugin.json", "src/c/container/c.sh"}
 
 
+def test_STK_38_a_manifest_that_is_held_brings_the_files_its_settings_take_keys_from(holds):
+    manifest = json.dumps({"settings": [{"key": "t", "items": {"fields": [{"key": "p", "keysFrom": ["app/names.json", "names"]}]}}, {"key": "u", "keysFrom": ["gone.json", "names"]}, {"key": "v", "keysFrom": ["../q/of-another.json", "names"]}]})
+    files = {"src/a/host/main.py": "", "plugins/p/plugin.json": manifest, "plugins/p/app/names.json": "{}", "plugins/p/app/other.json": "{}", "plugins/q/of-another.json": "{}"}
+    assert holds(files, holds=["plugins/*/plugin.json"]) == {"src/a/host/main.py", "plugins/p/plugin.json", "plugins/p/app/names.json"}
+
+
 def test_a_module_by_its_bare_name_is_found_in_the_folder_that_is_declared(holds):
     files = {"src/a/host/main.py": "import flat\n", "src/x/flat.py": ""}
     assert holds(files) == {"src/a/host/main.py"} and holds(files, paths=["src/x"]) == {"src/a/host/main.py", "src/x/flat.py"}

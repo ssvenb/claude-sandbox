@@ -37,6 +37,11 @@ def close(text, anchor, *patterns, span=400) -> list:
     return min(lacks, key=len) if lacks else [anchor]
 
 
+def sentences(name, *patterns) -> list:
+    """The sentences of the role's briefing, each within its bullet, that have all of the patterns."""
+    return [x for p in _paragraphs(name) for x in re.split(r"(?<=[.;])\s", p) if all(re.search(w, x) for w in patterns)]
+
+
 # "You will be messaged that …": what a role's triggers send it (ORC-269, ORC-272).
 MESSAGED = r"\b(you are|you're|you will be|you'll be|it is|it will be|until|once|when) (messaged|sent a message)\b|\bmessaged (that|with|when)\b"
 
@@ -85,11 +90,70 @@ def test_orc_128_the_example_lead_lists_every_architectural_proposal_in_its_fina
 
 
 def test_orc_121_the_example_lead_starts_the_reviewer_on_the_coders_report_without_checking_ci_itself():
-    """ORC-121: a reviewer session on a draft pull request once its coder session reports it with
-    green CI (ORC-162), without checking that CI itself."""
+    """ORC-121 (changed): a reviewer session on a draft pull request once its coder session has reported it
+    with green CI (ORC-162), without checking that CI itself."""
     b = _briefing("lead")
-    assert "once its coder session reports the draft pull request with green ci" in b
-    assert "without checking that ci yourself" in b
+    missing = close(b, r"\bstart a `?reviewer`? session on (the|that) draft pull request", r"\bonce\b", r"\bcoder\b[^.;]*\breport",
+                    r"\bgreen ci\b", r"\bwithout checking that ci yourself\b", span=600)
+    assert not missing, f"ORC-121: {missing}"
+
+
+def test_orc_121_the_example_lead_starts_the_reviewer_only_once_the_tests_are_validated_and_names_their_results():
+    """ORC-121 (changed): where a quality engineer is to validate its tests (ORC-308), only once it has reported
+    no requirement that the code misses; the reviewer's task names its head commit and the tests' results."""
+    missing = close(_briefing("lead"), r"\bstart a `?reviewer`? session on (the|that) draft pull request", r"\bquality[- ]engineer",
+                    r"\bvalidat|\bmiss(es|ing|ed)?\b", r"\bhead commit\b", r"\bresults?\b", r"\btask\b", span=700)
+    assert not missing, f"ORC-121: {missing}"
+    assert sentences("lead", r"\bstart a `?reviewer`? session\b", r"\bquality[- ]engineer\b", r"\b(no|not|none|nothing)\b[^.;]*\bmiss"), \
+        "ORC-121: the reviewer does not wait for the quality engineer to report no requirement that the code misses"
+
+
+def test_orc_139_the_example_lead_hands_the_first_draft_of_the_acceptance_tests_to_the_coder():
+    """ORC-139 (changed): a `quality-engineer` session on the requirements engineer's branch, before the coder;
+    its head commit and the acceptance tests it wrote, as a first draft, handed to the coder."""
+    b = _briefing("lead")
+    missing = close(b, r"`quality-engineer` session", r"\brequirements engineer's branch\b", r"\bacceptance tests\b")
+    assert not missing, f"ORC-139: {missing}"
+    assert sentences("lead", r"\b(tasks?|hand|pass|give|tell)\b", r"\bfirst draft\b", r"\bhead commit\b", r"\bacceptance tests\b"), \
+        "ORC-139: the head commit and the acceptance tests, as a first draft, are not handed on"
+    assert [p for p in _paragraphs("lead") if re.search(r"\bcoder\b", p) and re.search(r"\bfirst draft\b", p) and re.search(r"\bhead commit\b", p)], \
+        "ORC-139: they are not handed to the coder"
+
+
+def test_orc_308_the_example_lead_has_the_quality_engineer_validate_its_tests_before_the_reviewer():
+    """ORC-308: once the coder has reported its draft with green CI, the quality engineer's session validates its
+    acceptance tests before the reviewer starts: told where it is running, resumed where it has ended."""
+    missing = close(_briefing("lead"), r"\bvalidat", r"\bquality[- ]engineer", r"\bacceptance tests\b|\bits tests\b", r"\bcoder\b",
+                    r"\bgreen ci\b", r"\breviewer\b", r"\bbefore\b|\bonly (then|once|after)\b", r"\brunning\b",
+                    r"`resume_session`", r"\bended\b", span=700)
+    assert not missing, f"ORC-308: {missing}"
+    assert sentences("lead", r"\bvalidat", r"\b(once|when|after)\b[^.;]*\bcoder\b[^.;]*\bgreen ci\b", r"\breviewer\b"), \
+        "ORC-308: not once the coder has reported green CI, and before the reviewer"
+
+
+def test_orc_308_the_example_lead_hands_a_missed_requirement_to_the_coder_and_has_the_tests_validated_again():
+    """ORC-308: where the code misses a requirement, that goes to the coder session, and the tests are validated
+    again once it has reported green CI on its fix, until no such miss is reported."""
+    missing = close(_briefing("lead"), r"\bmiss(es|ing|ed)?\b[^.;]{0,40}\brequirement|\brequirement[^.;]{0,40}\bmiss(es|ing|ed)?\b",
+                    r"\bcoder\b", r"\bvalidat", r"\bagain\b", r"\bfix", r"\bgreen ci\b", r"\buntil\b", span=600)
+    assert not missing, f"ORC-308: {missing}"
+    assert sentences("lead", r"\bmiss", r"\b(hand|pass|give|send|tell|forward)\b[^.;]*\bcoder\b"), "ORC-308: the miss is not handed to the coder session"
+
+
+def test_orc_140_the_example_lead_passes_the_quality_engineers_new_head_commit_to_the_coder_and_a_started_reviewer():
+    """ORC-140 (changed): the answer and the new head commit back to the coder, and that commit also to the
+    reviewer session where one has been started on the pull request already."""
+    missing = close(_briefing("lead"), r"\bquestion about an acceptance test", r"\bquality engineer\b", r"\banswer\b", r"\bcoder\b",
+                    r"\bnew head commit\b", r"\breviewer\b", r"\bstarted\b|\balready\b|\brunning\b", span=500)
+    assert not missing, f"ORC-140: {missing}"
+
+
+@pytest.mark.parametrize("name", ["lead", "coder", "reviewer"])
+def test_orc_139_orc_142_no_example_role_speaks_of_tests_that_failed_in_the_quality_engineers_local_run(name):
+    """ORC-139, ORC-142 (changed): the quality engineer no longer reports, before the code, which tests failed."""
+    b = _briefing(name)
+    old = re.findall(r"\bfailed in (?:its|the|that|the quality engineer's) local run\b|\b(?:ci run|head commit)[^.;]{0,20} and failing tests\b", b)
+    assert not old, f"the {name} is still told of them: {old}"
 
 
 def test_orc_104_the_example_lead_checks_ci_itself_only_after_the_reviewer_approved():
@@ -298,21 +362,56 @@ def test_orc_153_the_example_reviewer_stops_at_its_third_request_for_changes():
 
 # --- the quality engineer (examples/roles/quality-engineer.json) -----------------------------------
 
-def test_orc_136_the_example_quality_engineer_ends_its_turn_after_its_push_until_messaged_that_ci_finished():
-    """ORC-136 (changed): CI runs none of its acceptance tests on its push (CI-10); end its turn after that push until it
-    is messaged that CI has finished on its head commit; then its final message names its head commit,
-    that CI run and every acceptance test it wrote, with whether it failed in its local run and why."""
+def test_orc_133_the_example_quality_engineer_writes_a_first_draft_before_the_code():
+    """ORC-133 (changed): what it writes before the code exists is a first draft of the acceptance tests."""
+    missing = close(_briefing("quality-engineer"), r"\bfirst draft\b", r"\bacceptance tests\b", r"\bbefore the code\b")
+    assert not missing, f"ORC-133: {missing}"
+
+
+def test_orc_134_the_example_quality_engineers_tests_cause_no_import_error_and_need_not_be_shown_to_fail():
+    """ORC-134 (changed): no import or collection error, on the code without the requirement either; whether
+    they fail on that code is not to be checked."""
     b = _briefing("quality-engineer")
-    assert "ci runs none on a push" in b
+    assert sentences("quality-engineer", r"\b(no|not|none|never)\b[^.;]*\b(import or collection|collection or import) error",
+                     r"\bwithout the requirement\b|\bbefore the code\b|\bcode as it is\b"), \
+        "ORC-134: no import or collection error, on the code without the requirement either"
+    assert re.search(r"\b(not|never|without|no need to)\b[^.;:]{0,60}\b(check|prove|verify|confirm|show|test)(ing)?\b[^.;:]{0,20}\b(whether|that|if)\b[^.;:]{0,40}\bfail", b), \
+        "ORC-134: it is not told to leave unchecked whether they fail on the code without the requirement"
+
+
+def test_orc_134_the_example_quality_engineer_is_no_longer_told_that_its_tests_must_fail_before_the_code():
+    """ORC-134 (changed): the old rule is gone, from the briefing and the description."""
+    role = _role("quality-engineer")
+    for where in ("briefing", "description"):
+        text = " ".join(role[where].split()).lower()
+        old = re.findall(r"\bred before the code\b|\bmust fail\b|\b(?:each|all) failing\b|\bfailing until\b|\bcheck that (?:each|they|all)\b[^.;]{0,20}\bfails?\b"
+                         r"|\buntil it fails\b|\bthat they fail shows\b|\bwhether it failed in your local run\b", text)
+        assert not old, f"ORC-134: the {where} still says {old}"
+
+
+def test_orc_136_the_example_quality_engineer_ends_its_turn_after_each_push_until_messaged_that_ci_finished():
+    """ORC-136 (changed): CI runs none of its acceptance tests on its push (CI-10); end its turn after each push
+    until it is messaged that CI has finished on its head commit."""
+    b = _briefing("quality-engineer")
+    assert re.search(r"\bci runs none (of your acceptance tests )?on (a|that|your|each) push\b", b), "ORC-136, CI-10"
     assert "ci runs your acceptance tests on that push" not in b and "the tests of each `acceptance/` folder the branch changes" not in b, "ORC-136, CI-10: it still says that a push runs them"
     assert "gh run watch" not in b, "ORC-136: the quality engineer still watches its CI run"
-    hit = [p for p in _paragraphs("quality-engineer") if re.search(r"\bpush\b", p) and ends_turn_until_messaged(p)]
-    assert hit, "ORC-136: no bullet of the quality engineer's ends its turn after its push until it is messaged"
+    hit = [p for p in _paragraphs("quality-engineer") if re.search(r"\bafter (each|every) push\b", p) and ends_turn_until_messaged(p)]
+    assert hit, "ORC-136: no bullet of the quality engineer's ends its turn after each push until it is messaged"
     assert any(re.search(r"\bci\b[^.;]*\bfinish[^.;]*\bhead commit", p) for p in hit), \
         f"ORC-136: until it is messaged that CI has finished on its head commit: {hit}"
-    final = near(b, "in your final message", 400)
-    for what in ("head commit", "ci run", "acceptance test", "failed", r"\blocal(ly)?\b", "why"):
+
+
+def test_orc_136_the_example_quality_engineers_final_message_names_its_tests_and_once_validated_their_results():
+    """ORC-136 (changed): its head commit, that CI run and every acceptance test it wrote; once validated, whether
+    each passed in its local run and, where not, whether the code misses the requirement or what else is why."""
+    final = near(_briefing("quality-engineer"), "in your final message", 600)
+    for what in ("head commit", r"\bci run\b", "acceptance test", r"\bvalidat", r"\bpass(ed|es)?\b", r"\blocal(ly)?\b",
+                 r"\bmiss(es|ing|ed)?\b", r"\bwhy\b|\breason\b|\bwhat else\b"):
         assert re.search(what, final), (what, final)
+    assert [p for p in _paragraphs("quality-engineer") if re.search(r"\bfinal message\b", p) and re.search(r"\bvalidat", p)
+            and re.search(r"\bmiss(es|ing|ed)?\b[^.;]*\brequirement", p) and re.search(r"\bwhat else\b|\bother reason\b|\banother reason\b|\bor why\b", p)], \
+        "ORC-136: not, for a test that did not pass, whether the code misses the requirement or what else is the reason"
 
 
 NOT_RUN = r"\b(could not|couldn't|cannot|can't) run\b"
@@ -323,11 +422,29 @@ def runs_locally_before_each_push(name, *words) -> list:
     return [p for p in _paragraphs(name) if all(re.search(w, p) for w in (r"\bbefore (each|every) push\b", r"\blocally\b", r"\bacceptance tests\b", r"\bci runs none on a push\b", *words))]
 
 
-def test_orc_306_the_example_quality_engineer_runs_its_new_and_changed_acceptance_tests_locally_before_each_push():
-    """ORC-306: since CI runs none on a push; its final message names each that it could not run there, and why."""
-    assert runs_locally_before_each_push("quality-engineer", r"\bnew\b", r"\bchanged\b"), "ORC-306"
-    final = near(_briefing("quality-engineer"), "in your final message", 400)
-    assert re.search(NOT_RUN + r"[^.]*\bwhy\b", final), f"ORC-306: {final}"
+def test_orc_306_the_example_quality_engineer_validates_its_tests_once_told_that_the_code_is_there():
+    """ORC-306 (changed): once its user tells it that the coder has implemented the changes, it runs its new and
+    changed acceptance tests locally on its branch's head commit, since CI runs none on a push."""
+    missing = close(_briefing("quality-engineer"), r"\bvalidat", r"\b(user|told|tells|messaged)\b", r"\bcoder\b[^.;]*\bimplement|\bimplemented\b",
+                    r"\blocal(ly)?\b", r"\bnew\b", r"\bchanged\b", r"\bhead commit\b", r"\bci runs none\b", span=700)
+    assert not missing, f"ORC-306: {missing}"
+
+
+def test_orc_306_the_example_quality_engineer_corrects_wrong_tests_but_weakens_none_the_code_misses():
+    """ORC-306 (changed)."""
+    missing = close(_briefing("quality-engineer"), r"\bweaken", r"\b(no|not|none|never)\b", r"\b(correct|fix)", r"\bwrong\b",
+                    r"\bmiss(es|ing|ed)?\b", r"\brequirement")
+    assert not missing, f"ORC-306: {missing}"
+
+
+def test_orc_306_the_example_quality_engineer_runs_them_again_before_each_later_push_and_names_what_it_could_not_run():
+    """ORC-306 (changed): again before each push from the validation on; its final message names each test that
+    it could not run locally, and why."""
+    b = _briefing("quality-engineer")
+    missing = close(b, r"\bbefore (each|every) (later |further )?push\b", r"\bagain\b", r"\bfrom then on\b|\bafter that\b|\blater\b|\bfurther\b|\bsince\b|\bvalidat")
+    assert not missing, f"ORC-306: {missing}"
+    missing = close(b, NOT_RUN, r"\bfinal message\b", r"\bwhy\b", span=300)
+    assert not missing, f"ORC-306: {missing}"
 
 
 def test_orc_307_the_example_coder_runs_the_acceptance_tests_of_what_it_touches_locally_before_each_push():
@@ -337,10 +454,22 @@ def test_orc_307_the_example_coder_runs_the_acceptance_tests_of_what_it_touches_
 
 
 def test_orc_142_the_example_reviewer_compares_with_the_quality_engineers_local_run():
-    """ORC-142 (changed): the failing tests of that local run, which its task names, with the pull request's CI; blocking: an acceptance test that neither failed in it nor has a reason, or does not pass once the pull request is ready."""
+    """ORC-142 (changed): the results of that local run against the implementation, which its task names, with the
+    pull request's CI; blocking: an acceptance test that neither passed in it nor has a reason, or does not pass
+    once the pull request is ready."""
     said = _paragraphs("reviewer")
-    assert any(re.search(r"\btask names\b", p) and re.search(r"\blocal(ly)?\b", p) and "acceptance test" in p for p in said), "ORC-142: not that its task names the tests that failed in the local run"
-    assert any(re.search(r"neither failed in [^.;]*\blocal run\b", p) and "reason" in p and "ready for review" in p for p in said), "ORC-142: what counts as a blocking finding"
+    assert any(re.search(r"\btask names\b", p) and re.search(r"\bresults?\b", p) and re.search(r"\blocal(ly)?\b", p) and "acceptance test" in p for p in said), \
+        "ORC-142: not that its task names the results of the quality engineer's local run"
+    assert any(re.search(r"\bcompar[^.;]*\bci\b", p) and re.search(r"\bresults?\b", p) for p in said), "ORC-142: it does not compare them with the pull request's CI"
+    assert any(re.search(r"\bneither passed in [^.;]*\blocal run\b", p) and "reason" in p and "ready for review" in p for p in said), "ORC-142: what counts as a blocking finding"
+
+
+def test_orc_141_the_example_reviewer_counts_acceptance_changes_after_the_latest_head_commit_named_to_it():
+    """ORC-141 (changed): blocking: a change under `acceptance/` after the quality engineer's head commit that its
+    task names, or after the latest one that its user has named to it since."""
+    missing = close(_briefing("reviewer"), r"\bacceptance test changed after|\bacceptance/`[^.;]{0,40}\bafter\b|\bafter the quality engineer's (latest )?head commit",
+                    r"\bquality engineer's\b", r"\bhead commit\b", r"\blatest\b|\blast\b|\bnewest\b|\bnewer\b", r"\buser\b|\bmessage|\btold\b|\bnamed\b", span=300)
+    assert not missing, f"ORC-141: {missing}"
 
 
 # --- the requirements engineer (examples/roles/requirements-engineer.json) ------------------------

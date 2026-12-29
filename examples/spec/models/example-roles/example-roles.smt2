@@ -20,7 +20,9 @@
 ;   - coder-ci: the author is messaged that CI has finished on its head commit (its triggers, ORC-277);
 ;   - lead-status: wait_sessions has reported that the author's session's status changed (it ended its turn,
 ;     ORC-218, ORC-162, ORC-281), its report in its messages, which wait_sessions does not surface (ORC-97);
-;   - lead-report: the author has reported its draft pull request with green CI;
+;   - lead-report: the author has reported its draft pull request with green CI, and, where a quality engineer wrote
+;     acceptance tests on its branch, what that one has reported of them since (nothing yet, that the code misses a
+;     requirement, or no such miss: ORC-308);
 ;   - lead-watch: the lead watches its sessions while the cycle runs (is it stuck);
 ;   - lead-watch also stands for the lead before the approval of a researcher's or a PoC engineer's pull
 ;     request (ORC-214, ORC-255);
@@ -137,6 +139,12 @@
 (assert (=> (and (or lead-status lead-report lead-watch lead-approved) (not by-coder)) pr-int))
 (assert (=> lead-research (not by-coder)))
 
+; The quality engineer's validation of its acceptance tests against the code the author reported (ORC-306, ORC-308).
+(declare-datatype Validation ((no-tests) (due) (missed) (validated)))   ; no tests of a quality engineer's on the branch;
+                                   ; not validated on this code yet; the code misses a requirement; no such miss
+(declare-const validation Validation)
+(assert (=> (not (and lead-report by-coder)) (= validation no-tests)))   ; on a coder's pull request alone (ORC-139)
+
 ; The lead messaged of CI on a branch (ORC-286), and an agent messaged of an event on its target branch.
 (declare-const on-default Bool)    ; the lead's message names the default branch, else its own branch
 (declare-const acting Bool)        ; on its own branch: the session whose work it is is live and acting on the failure
@@ -159,7 +167,7 @@
 (outcome coder-ends-turn (yes) false)                    ; the author ends its turn, to go on when messaged (ORC-218, ORC-280)
 (outcome undo-ready (yes) false)                         ; the coder turns the pull request back into a draft first
 (outcome lead-reads (read-session) lead-status)          ; the lead, on the status change: reads the author's session for its report
-(outcome lead-does (start-reviewer) lead-report)         ; the lead, on the coder's report
+(outcome lead-does (start-reviewer have-validated hand-to-coder) lead-report)   ; the lead, on the coder's report, or the quality engineer's after it
 (outcome lead-checks-ci (yes no) (or lead-status lead-report lead-watch lead-approved))   ; the lead checks the pull request's CI itself
 (outcome lead-finishes (no) false)                       ; the lead finishes the repository's work
 (outcome steps-in (yes no) lead-watch)                   ; the lead steps into the cycle, asking the user
@@ -180,10 +188,10 @@
 
 ; The lead's plan.
 (clause ORC-164@8ccb779d2703 (and plan changes-req has-req) (first requirements-engineer))
-(clause ORC-139@9f2359c34393 (and plan changes-req has-req) (after-re quality-engineer))
+(clause ORC-139@d159cd2e7dc7 (and plan changes-req has-req) (after-re quality-engineer))
 (clause ORC-149@30a222ff5a49 (and plan (or (not changes-req) (not has-req)) (not changes-ci)) (first coder))
 (clause ORC-149@30a222ff5a49 (and plan (or (not changes-req) (not has-req)) changes-ci) (first quality-engineer))
-(clause ORC-310@fe0cf8202ef1 (and plan changes-ci) (ci-by quality-engineer))
+(clause ORC-310@9154549de7d1 (and plan changes-ci) (ci-by quality-engineer))
 
 ; The reviewer.
 (clause ORC-151@883b1025f583 (and look rereview (= ci pending)) (look-does end-turn))
@@ -231,8 +239,10 @@
 (clause ORC-250@61c63a003ca4 (and by-poc coder-ci (not draft) (= ci red)) (undo-ready yes) (coder-ends-turn yes))
 
 ; The lead.
-(clause ORC-121@1a3458b680a8 (and by-coder lead-status) (lead-reads read-session) (lead-checks-ci no))
-(clause ORC-121@1a3458b680a8 (and by-coder lead-report) (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-121@4aa19c37a453 (and by-coder lead-status) (lead-reads read-session) (lead-checks-ci no))
+(clause ORC-121@4aa19c37a453 (and by-coder lead-report (or (= validation no-tests) (= validation validated))) (lead-does start-reviewer) (lead-checks-ci no))
+(clause ORC-308@48c22da2ef83 (and by-coder lead-report (= validation due)) (lead-does have-validated))
+(clause ORC-308@48c22da2ef83 (and by-coder lead-report (= validation missed)) (lead-does hand-to-coder))
 (clause ORC-213@891f39af419d (and by-researcher lead-status) (lead-reads read-session) (lead-checks-ci no))
 (clause ORC-213@891f39af419d (and by-researcher lead-report) (lead-does start-reviewer) (lead-checks-ci no))
 (clause ORC-214@81022a4dcbfc (and by-researcher (or lead-report lead-watch)) (uses-results no))
@@ -240,7 +250,7 @@
 (clause ORC-254@4c5d46228b41 (and by-poc lead-report) (lead-does start-reviewer) (lead-checks-ci no))
 (clause ORC-255@2a7b9cdfa501 (and by-poc (or lead-report lead-watch)) (uses-results no))
 (clause ORC-292@e5323b5fc1f5 (and lead-watch renumbered) (other-role makes-matching-change))
-(clause ORC-104@290bf247809e lead-watch (lead-checks-ci no))
+(clause ORC-104@290bf247809e (or lead-report lead-watch) (lead-checks-ci no))
 (clause ORC-104@290bf247809e lead-approved (lead-checks-ci yes))
 (clause ORC-104@290bf247809e (and lead-approved (not (= ci green))) (lead-finishes no))
 (clause ORC-147@a35f10c90588 (and lead-watch stuck) (steps-in yes))
@@ -287,29 +297,29 @@
 (not-modelled ORC-128@2be57f223372 "what the lead's summary holds: no step of the cycle")
 (not-modelled ORC-163@e44b9b9a2e42 "that the lead writes to no repository but through create_branch and merge_pull_request: a standalone fact, cannot conflict")
 (not-modelled ORC-132@75e774b8fff3 "what the coder's task leaves out: no step of the cycle")
-(not-modelled ORC-131@46f98581b3a3 "what the coder implements first: no step of the cycle")
+(not-modelled ORC-131@773b0ea74281 "what the coder implements first: no step of the cycle")
 (not-modelled ORC-124@d5eb794461e8 "the coder's scope: no step of the cycle")
 (not-modelled ORC-218@84d3c20ec2fc "the coder ending its turn after opening its draft: before the cycle's first step; its later turns are the coder-ends-turn of ORC-152, ORC-162, ORC-175, ORC-146")
 (not-modelled ORC-125@7a3e8977c883 "how the coder fixes findings: the fix that ORC-152 has it do")
 (not-modelled ORC-126@e41652932b7f "what the coder's final message holds: no step of the cycle")
-(not-modelled ORC-133@b1dbef652a7f "the quality engineer's acceptance tests: no step of the review cycle")
-(not-modelled ORC-134@6c50428e59b5 "how the quality engineer's tests fail: no step of the review cycle")
+(not-modelled ORC-133@b7620269fb92 "the quality engineer's acceptance tests: no step of the review cycle")
+(not-modelled ORC-134@ad18a80d65b8 "that the quality engineer's tests cause no import or collection error, and need not be shown to fail: no step of the review cycle")
 (not-modelled ORC-135@4f3dc3938a1a "the quality engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
-(not-modelled ORC-136@350a5cdd78d1 "the quality engineer ending its turn until CI is messaged, and what its final message holds: no step of the review cycle")
-(not-modelled ORC-306@6606ffd1cf98 "which acceptance tests the quality engineer runs before it pushes: no step of the review cycle")
+(not-modelled ORC-136@35215c1857d6 "the quality engineer ending its turn until CI is messaged, and what its final message holds: no step of the review cycle")
+(not-modelled ORC-306@ea9ade2efc81 "how the quality engineer validates its tests: the lead's lead-report step has it do so (ORC-308)")
 (not-modelled ORC-137@0704c413fc4d "when the quality engineer asks its user: no step of the review cycle")
 (not-modelled ORC-155@04d990f2c034 "the quality engineer's watch on CI run times: no step of the review cycle")
 (not-modelled ORC-156@77d1db2b0c1e "the quality engineer's watch on CI run times: no step of the review cycle")
 (not-modelled ORC-138@91d8305e4830 "the coder's denied push paths: a standalone fact, the tokens' model (SPEC-32) holds deniedPaths")
 (not-modelled ORC-309@d8a971895076 "that the coder has the quality engineer make a fix under .github/: the fix that ORC-152 and ORC-175 have it do")
 (not-modelled ORC-307@28ef5f6f9dce "which acceptance tests the coder runs before it pushes: no step of the review cycle")
-(not-modelled ORC-140@5eb1329f55b4 "how the lead passes a coder's question on: no step of the cycle")
+(not-modelled ORC-140@44d992246be3 "how the lead passes a coder's question on, and the quality engineer's new head commit to the coder and the reviewer: no step of the cycle")
 (not-modelled ORC-150@23e1eae37157 "the effort the lead starts sessions at: no step of the cycle")
 (not-modelled ORC-154@3af5d27d9ff0 "when the lead ends its turn: no step of the cycle")
-(not-modelled ORC-141@4f3a1bc37397 "a kind of blocking finding: the situation's findings")
-(not-modelled ORC-142@95db1a47337e "a kind of blocking finding: the situation's findings")
+(not-modelled ORC-141@b921bff7e165 "a kind of blocking finding: the situation's findings")
+(not-modelled ORC-142@8bf0ba5b84cc "a kind of blocking finding: the situation's findings")
 (not-modelled ORC-143@ca5a7e6891cf "the quality engineer's ownership of CI (everything under .github/): no step of the review cycle")
-(not-modelled ORC-308@6bff40748d00 "what the quality engineer makes under .github/ and in which order: no step of the review cycle; that it does is ORC-310's clause")
+(not-modelled ORC-311@0c14d5567348 "what the quality engineer makes under .github/ and in which order: no step of the review cycle; that it does is ORC-310's clause")
 (not-modelled ORC-144@b9008003a00c "which tests the quality engineer runs locally: no step of the review cycle")
 (not-modelled ORC-148@cdc72c9a08e0 "what the reviewer reports as a bug: the situation's findings")
 (not-modelled ORC-165@e4a9934e5dbc "the requirements engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")

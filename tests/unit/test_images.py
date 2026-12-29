@@ -7,6 +7,7 @@ import ast
 import importlib.metadata as metadata
 import json
 import re
+import shutil
 import sys
 import tomllib
 
@@ -14,6 +15,7 @@ import pytest
 import yaml
 from support.harness import REPO
 
+from interfaces.driver.host import catalog
 from orchestration.host import contents, image as images, stack
 
 DESCRIBED = contents.described()
@@ -90,12 +92,26 @@ def test_STK_41_an_image_holds_no_file_that_nothing_of_it_uses(image):
     starts = programs(image, files)
     used = {file_of(module, files, folders(path)) for path in code for module in imports(path, path in starts)}
     texts = {n.value for path in code for n in ast.walk(ast.parse((REPO / path).read_text())) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    taken = {f"{f.rpartition('/')[0]}/{t}" for f in files if f.endswith(("/plugin.json", "/agent.json")) for t in re.findall(r'"keysFrom":\s*\[\s*"([^"]+)"', (REPO / f).read_text())}
     table = [contents.fits(p) for p in DESCRIBED[image].get("holds", ())]
     recipe = (REPO / DESCRIBED[image]["builds"]).read_text() if "builds" in DESCRIBED[image] else ""
     copied = tuple(w for line in recipe.replace("\\\n", " ").splitlines() if line.startswith("COPY") and "--from" not in line for w in line.split()[1:-1])
-    left = [f for f in sorted(files) if f not in used | starts and not f.endswith("/__init__.py") and not any(p.fullmatch(f) for p in table) and f not in (DESCRIBED[image].get("builds"), ".dockerignore")
+    left = [f for f in sorted(files) if f not in used | starts | taken and not f.endswith("/__init__.py") and not any(p.fullmatch(f) for p in table) and f not in (DESCRIBED[image].get("builds"), ".dockerignore")
             and not any(f == c or f.startswith(f"{c}/") for c in copied) and (f.endswith(".py") or not any(f.endswith(f"/{t}") for t in texts if "." in t))]
     assert not left, f"STK-41: nothing of {image} uses {left}"
+
+
+def test_STK_38_each_plugin_and_agent_is_in_the_catalog_of_the_drivers_image(tmp_path, monkeypatch, caplog):
+    """The web UI's forms are made from what this image has: a plugin whose manifest names a file that is not there is left out of them."""
+    [drivers] = [image for image in IMAGES if DESCRIBED[image].get("drivers")]
+    for file in held(drivers)[0]:
+        if file.startswith(("plugins/", "agents/")):
+            (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / file, tmp_path / file)
+    monkeypatch.setattr(catalog, "plugin_root", lambda: tmp_path / "plugins")
+    monkeypatch.setattr(catalog, "agent_root", lambda: tmp_path / "agents")
+    assert [name for name, _ in catalog.plugins()] == sorted(f.parent.name for f in REPO.glob("plugins/*/plugin.json")), f"STK-38: {caplog.text}"
+    assert [name for name, _ in catalog.agents()] == sorted(f.parent.name for f in REPO.glob("agents/*/agent.json")), f"STK-38: {caplog.text}"
 
 
 def test_STK_41_what_a_program_of_the_sandboxs_starts_beside_itself_is_in_the_runs_image():

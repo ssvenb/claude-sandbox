@@ -5,6 +5,7 @@ stack_stub.py's: every request the broker had is known there, so what is done be
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -37,12 +38,22 @@ def built(user, image: str) -> dict:
     return found[0]
 
 
-def store() -> str:
-    """This machine's certificate authorities, as the host's (STK-16)."""
+CERTIFICATE = re.compile(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.S)
+
+
+def is_the_store(text: str) -> bool:
+    """Whether that is this machine's certificate authorities, as the host's (STK-16): the same text, or, where the store holds some in DER, each of its certificates as PEM (STK-45)."""
     found = next((p for p in STORES if os.path.isfile(p)), None)
     assert found, "the check itself: this machine has no store"
-    with open(found) as file:
-        return file.read()
+    with open(found, "rb") as file:
+        its = file.read()
+    if b"\0" not in its:
+        return text.strip() == its.decode(errors="replace").strip()
+    there, handed = ({ssl.PEM_cert_to_DER_cert(c.decode()) for c in CERTIFICATE.findall(of)} for of in (its, text.encode()))
+    left = CERTIFICATE.sub(b"", its)
+    for der in handed:
+        left = left.replace(der, b"")
+    return there <= handed and "\0" not in text and b"\0" not in left
 
 
 DIGESTS = {image: "sha256:" + f"{n}{n}" * 32 for n, image in enumerate(BUILT, 1)}
@@ -104,7 +115,7 @@ def test_STK_16_STK_28_the_hosts_authorities_are_handed_over(unpacked):
     """STK-16, STK-28: one of the options is what the host's system store holds as install.sh runs."""
     ok(unpacked.go())
     [args] = [a["args"] for a in unpacked.stack.asked if a["op"] == "stack.up"]
-    assert [t for t in texts(args) if isinstance(t, str) and t.strip() == store().strip()], f"STK-16: no option has the host's store: {sorted(args)}"
+    assert [t for t in texts(args) if isinstance(t, str) and is_the_store(t)], f"STK-16: no option has the host's store: {sorted(args)}"
 
 
 # --- STK-39, STK-06, STK-30: from a clone ----------------------------------------------------------------------------------------------------------------
@@ -117,7 +128,7 @@ def test_STK_39_STK_06_in_a_clone_it_builds_the_three_images_then_brings_the_sta
     assert sorted(builds(user)) == sorted(OF_THE_SANDBOX) and [a["op"] for a in asked] == [*["image.build"] * 3, "stack.up"], f"STK-39: {[a['op'] for a in asked]}, {builds(user)}"
     assert all("Dockerfile" in built(user, image)["context"] for image in OF_THE_SANDBOX)
     assert "sha256:" not in json.dumps({k: v for k, v in asked[-1]["args"].items() if k not in ("environment", "flags")}), f"STK-39: {asked[-1]['args'].get('images')}"
-    assert [t for t in texts(asked[-1]["args"]) if isinstance(t, str) and t.strip() == store().strip()], f"STK-16: no option has the host's store: {sorted(asked[-1]['args'])}"
+    assert [t for t in texts(asked[-1]["args"]) if isinstance(t, str) and is_the_store(t)], f"STK-16: no option has the host's store: {sorted(asked[-1]['args'])}"
     assert "mounts" not in asked[-1]["args"] and {"certificates", "environment"} <= set(asked[-1]["args"]), f"STK-28: {sorted(asked[-1]['args'])}"
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
     assert not there and not (user.home / WORKSPACES).exists() and not (user.home / DATA).exists(), f"STK-21: made in the home: {there}"
@@ -136,7 +147,7 @@ def test_STK_39_STK_40_an_image_is_built_from_the_clone_less_what_no_image_is_to
     its = built(user, image)
     texts_ = {n: t for n, t in its["files"].items() if t is not None}
     assert not [n for n, t in texts_.items() if b"of-the-user" in t or b"of-the-repository" in t or n.endswith("tests/test_x.py")], "STK-39: a secret, .git or the tests are in the context"
-    held = [n for n, t in texts_.items() if t.decode(errors="replace").strip() == store().strip()]
+    held = [n for n, t in texts_.items() if is_the_store(t.decode(errors="replace"))]
     assert held, "STK-39, STK-16: the host's certificates are not in the context: nothing behind a proxy that opens TLS is fetched"
     recipe = re.sub(r"(?m)^\s*#.*\n", "", texts_["Dockerfile"].decode()).replace("\\\n", " ")
     folder = held[0].partition("/")[0]

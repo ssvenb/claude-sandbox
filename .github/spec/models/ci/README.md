@@ -44,8 +44,6 @@ stateDiagram-v2
     state "Unit, integration and acceptance tests of .github/ or examples/ alone" as CiOnly
     Ready --> CiOnly : files under .github/ or examples/ alone changed, no tests of others or across components, no check of the containers' programs (CI-05, CI-54, CI-60)
     CiOnly --> Checks
-    Ready --> Integ : an image's recipe or the code that builds the images changed, .github/'s own tests too (CI-59)
-    Ready --> Integ : a plugin's or an agent's manifest or the driver interface changed, the tests of examples/ too (CI-61)
     Ready --> Integ : a file outside .github/ and examples/ changed, the check of the containers' programs too (CI-60)
     Ready --> Integ : a core component that another than .github/ and examples/ is built on, or a file of the root's, changed, also the tests across components and the image's (CI-54), else none of these
     Draft --> Nothing : (CI-11)
@@ -113,8 +111,8 @@ reachable from the pushed commit, but neither from the head another branch had b
 that last commit, each against its first parent (a root commit: all its files).
 
 `.github/` and `examples/` are components as any other; of `.github/`: a push that changes it runs its unit tests (CI-03), a pull request that changes it alone its own tests of every kind and no others (CI-05, CI-54, CI-60).
-It is built on every other component, but a change of another runs its tests only where the images are built from or by what changed (CI-59), or where all share it (CI-12, CI-17).
-`examples/` goes by the same rules, its tests also run where a plugin's or an agent's manifest or the driver interface changed, to which its files are held (CI-61).
+It is built on every other component, but a change of another runs its tests only where all share what changed (CI-12, CI-17).
+`examples/` goes by the same rules.
 
 What is built on what CI reads from the architecture's rules (CI-53). A plugin, an agent, the pages or the command line's driver has nothing built on it, so a pull
 request that changes one of these alone runs its own tests and nothing across components (CI-54). A change of a service counts for the others only where it is one

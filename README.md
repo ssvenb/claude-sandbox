@@ -70,7 +70,7 @@ Who can act by that identity:
 - **A plugin's code that runs without a run** (a project's view, say) can have the signed tokens of every authentication.
 - **In an organisation that forbids keys of service accounts**, ask who decides that before you register the sandbox: its signing key is one of the same kind.
 
-**Certificates.** `./install.sh` hands the sandbox what you added to `/usr/local/share/ca-certificates` on this machine, 512 KiB together at most, for the projects that switch the plugin for it on. Run it again after a change there.
+**Certificates.** `./install.sh` hands the sandbox what you added to `/usr/local/share/ca-certificates` on this machine, 512 KiB together at most, for every run once the plugin for them is switched on in the settings (*General*). Run it again after a change there.
 
 **The sandbox's environment.** `./install.sh --env NAME` (repeatable) hands the sandbox the variable NAME as your shell has it: a proxy (`HTTPS_PROXY`), what a setting names as `${VAR}`. The web UI's
 runs are started with that environment; a run you start in a terminal takes that terminal's. A proxy that listens on this machine's

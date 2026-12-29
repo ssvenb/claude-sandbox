@@ -1008,6 +1008,19 @@ def test_a_listener_gets_the_conversation_so_far_then_each_event_and_the_end():
     assert ALL.listen_once(s)["events"][-1] == {"type": "exit", "code": 0}
 
 
+def test_what_comes_after_the_conversation_so_far_is_not_in_it_too():
+    """What a listener was given is sent off after the lock is let go: an event that came meanwhile is on its queue, and there alone."""
+    s = ready(start())
+    s._side({"type": "user", "side": "1", "text": "why?"})
+    say(s, {"type": "delta", "id": "a", "text": "One"}, {"type": "delta", "id": "b", "side": "1", "text": "Since"})
+    first, q = ALL.listen(s)
+    given = json.dumps(first)
+    say(s, {"type": "delta", "id": "a", "text": ", two"}, {"type": "notice", "text": "new"}, {"type": "model", "id": "opus"},
+        {"type": "delta", "id": "b", "side": "1", "text": " then"}, {"type": "user", "side": "1", "text": "and?"}, {"type": "status", "side": "1", "state": "working"})
+    assert json.dumps(first) == given
+    assert [e.get("text") for e in (q.get_nowait() for _ in range(q.qsize()))][:2] == [", two", "new"]
+
+
 def test_a_watcher_is_told_which_sessions_changed_and_which_went():
     first, q = ALL.watch()
     assert first == []

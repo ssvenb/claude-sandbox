@@ -841,8 +841,9 @@ class Session:
         if self.ui == "terminal":
             return {"type": "terminal", "printed": base64.b64encode(self.printed(most, since)).decode(), "offset": self.offset,
                     "session": self.summary()}
-        return {"type": "snapshot", "events": self.events, "info": self.info, "todos": self.todos, "tasks": self.tasks,
-                "sides": list(self.sides.values()), "ready": self.ready, "status": self.status(), "session": self.summary()}
+        # Copies, as each event is added to in place: it is sent off once `lock` is let go, and what came by then follows it.
+        return {"type": "snapshot", "events": [dict(e) for e in self.events], "info": dict(self.info), "todos": self.todos, "tasks": self.tasks,
+                "sides": [{**side, "events": [dict(e) for e in side["events"]]} for side in self.sides.values()], "ready": self.ready, "status": self.status(), "session": self.summary()}
 
     def stop(self):
         if self.exit is not None:
@@ -908,7 +909,7 @@ class Session:
         return {"id": self.id, "ui": self.ui, "run_id": self.run_id, "key": self.key, "meta": self.meta,
                 "started": self.started, "exit": self.exit, "status": self.shown(), "ready": self.ready,
                 "title": self.title, "tool": self.tool, "said": self.said, "cost": self.cost,
-                "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": self.info,
+                "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": dict(self.info),
                 "lost": self.revive, "events": len(self.events),
                 "mirror": self.all.mirrored(self.id) if self.exit is None else None}
 

@@ -376,6 +376,13 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
     elif kind != "resume" or not RUN_ID.fullmatch(run_id or ""):
         raise ValueError("kind must be run, or resume with a 6-hex-char run_id")
     with state.lock:
+        live = [s for s in state.sessions.values() if (s.project, s.group, s.run_id) == (project, group, run_id) and s.exit is None]
+    for s in live:  # as the daemon has it now: a page may have heard of its end before this server did
+        try:
+            s.taken(daemon.ask("get", s.id))
+        except errors.NotFound:  # forgotten by another driver meanwhile
+            pass
+    with state.lock:
         ended = None
         for s in list(state.sessions.values()):
             if (s.project, s.group, s.run_id) != (project, group, run_id):

@@ -1,4 +1,4 @@
-"""Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, and by them CI-34 and CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
+"""Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, and by them CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
 contents, run as GitHub runs it after the images' (ci_registry.py), with stand-ins of docker, gh and the registry. The release is called `main` and its tag `archive`: a tag of the branch's name would stand in for the branch in `git fetch origin main`. The archive has one folder, `claude-sandbox-<commit>`, and in
 it images.json, `{<image>: "sha256:…"}`. The last test asks a real registry for the digests; what the installers and run.sh do out of an archive: test_stack_archive.py."""
 import gzip
@@ -141,12 +141,12 @@ def test_CI_56_CI_33_an_older_commit_puts_none_in_place_of_a_newer_ones(pushed):
     assert there(pushed) == was
 
 
-def test_CI_34_CI_49_it_is_made_once_the_images_are_through_and_not_where_a_test_has_failed():
-    """CI-34, CI-49, CI-46: after the job that pushes the images, which waits for every other: also where one of the images failed, since another's tag may have moved (whether each then fits the host's part the job looks at itself); not where that job was not run, for a test that failed or an event that pushes nothing; and not in a cancelled run."""
+def test_CI_49_CI_47_it_is_made_once_the_images_are_through_and_not_where_they_did_not_run():
+    """CI-49, CI-46: after the job that pushes the images: also where one of the images failed, since another's tag may have moved (whether each then fits the host's part the job looks at itself); not where that job was not run, for a unit test that failed in the weekly run (CI-47) or an event that pushes nothing; and not in a cancelled run."""
     job, images = archiving_job(), pushing_job().key
     assert images in job.needs, f"CI-49: it does not wait for the images: {job.needs}"
     for result, wanted in (("success", True), ("failure", True), ("skipped", False)):
-        assert starts(job=job, results={images: result}) is wanted is starts(event("schedule"), job=job, results={images: result}), f"CI-34, CI-49: where the images' job ended as {result}"
+        assert starts(job=job, results={images: result}) is wanted is starts(event("schedule"), job=job, results={images: result}), f"CI-49, CI-47: where the images' job ended as {result}"
     assert not starts(job=job, cancelled=True), "CI-19"
 
 

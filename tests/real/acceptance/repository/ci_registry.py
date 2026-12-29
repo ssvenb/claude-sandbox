@@ -22,8 +22,9 @@ from types import SimpleNamespace
 import pytest
 
 from acceptance import real_docker
+from acceptance.ci_tree import gh_of_runs
 from acceptance.test_ci_auto_merge import code, section
-from acceptance.test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from acceptance.test_ci_pull_request import block, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -264,6 +265,59 @@ def starts(github=None, results=None, cancelled=False, job=None) -> bool:
     if not re.search(r"\b(cancelled|always|failure|success)\(\)", job.condition) and any(n["result"] != "success" for n in needs.values()):
         return False  # GitHub's own condition, where the job's names no status
     return condition(job.condition or "true", {"github": github or event(), "needs": needs, "cancelled": cancelled, "matrix": {}, "env": {}, "steps": {}})
+
+
+# --- a run of the workflow ----------------------------------------------------------------------------------------------
+
+def whole_run(registry, github, finished=None, ends=None) -> SimpleNamespace:
+    """The run of tests.yml that this event starts on the commit checked out, as GitHub goes through its jobs: `.changes`, the job `changes` run for real (`.failed`, `.said`, its `.outputs`, the `.calls` of docker and gh), with GitHub's
+    word on which of the branch's earlier runs finished (`finished`: ci_tree.py's gh_of_runs(); None: it gives none); `.results`, how each job ended: `skipped` by its `if:` and its `needs`, else as `ends` says, else `success`; `.ran`, those not skipped."""
+    text = code((WORKFLOWS / "tests.yml").read_text())
+    context = {"github": github, "needs": {}, "matrix": {}, "env": {}, "steps": {}, "secrets": {"GITHUB_TOKEN": TOKEN}}
+    (registry.here / "calls.jsonl").write_text("")
+    path, output = f"{registry.bin}:{os.environ['PATH']}", registry.here / "output"
+    given = {"LANG": "C.UTF-8", "HOME": str(registry.home), "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": github["event_name"], "GITHUB_SHA": registry.commit, "GITHUB_REF": github["ref"], "GITHUB_REF_NAME": github["ref_name"],
+             "GITHUB_REPOSITORY": "An-Owner/r", "GITHUB_REPOSITORY_OWNER": "An-Owner", "GITHUB_ACTOR": ACTOR, "GITHUB_OUTPUT": str(output), "GITHUB_WORKFLOW_REF": f"An-Owner/r/.github/workflows/tests.yml@{github['ref']}",
+             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    if finished is not None:
+        path = f"{registry.here / 'gh'}:{path}"
+        given |= gh_of_runs(registry.here / "gh", finished, "tests.yml", github["ref_name"])
+    results, done = {}, SimpleNamespace(failed=False, said="", outputs={}, calls=[])
+    for key, job in jobs(text).items():
+        lines = job.splitlines()[1:]
+        keys = mapping(lines)
+        needs = re.findall(r"[\w-]+", scalar(lines, keys["needs"]) or " ".join(section(lines, "needs"))) if "needs" in keys else []
+        context["needs"] = {n: {"result": results[n], "outputs": done.outputs if n == "changes" else {}} for n in needs}
+        asks = scalar(lines, keys["if"]).strip('"') if "if" in keys else "true"
+        if not re.search(r"\b(cancelled|always|failure|success)\(\)", asks) and any(results[n] != "success" for n in needs) or not condition(asks, context):
+            results[key] = "skipped"
+            continue
+        results[key] = (ends or {}).get(key, "success")
+        if key != "changes":
+            continue
+        for step in steps(job):
+            its = mapping(step)
+            if "run" not in its or done.failed or "if" in its and not condition(scalar(step, its["if"]), context):
+                if "id" in its:
+                    context["steps"][scalar(step, its["id"])] = {"outputs": {}}
+                continue
+            output.write_text("")
+            ran = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(step), context)], cwd=registry.root, env={**given, **env_of(step, context), "PATH": path}, capture_output=True, text=True)
+            done.said, done.failed = done.said + ran.stdout + ran.stderr, ran.returncode != 0
+            if "id" in its:
+                context["steps"][scalar(step, its["id"])] = {"outputs": dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)}
+        out = block(lines, keys["outputs"])
+        done.outputs = {name: interpolate(re.sub(r"\s+#.*$", "", scalar(out, i)), context) for name, i in mapping(out).items()}
+        if done.failed:
+            results[key] = "failure"
+    done.calls = [json.loads(line) for line in (registry.here / "calls.jsonl").read_text().splitlines()]
+    return SimpleNamespace(changes=done, results=results, ran={key for key, how in results.items() if how != "skipped"})
+
+
+def every_unit_folder(registry) -> tuple:
+    """pytest's folders and the page test runner's, of every component and across them (.github/ci.py units)."""
+    said = dict(line.split("=", 1) for line in subprocess.run([sys.executable, "-I", ".github/ci.py", "units"], cwd=registry.root, capture_output=True, text=True, check=True).stdout.splitlines())
+    return said["unit"].split(), said["vitest"].split()
 
 
 # --- a run of the job ---------------------------------------------------------------------------------------------------

@@ -10,7 +10,7 @@
 ; no component. One Markdown file m with a Mermaid block stands for every such file.
 ;
 ; The auto-merge is apart from the event: one pull request p as it is when CI looks at it, and whether CI
-; merges it (CI-24 to CI-27, and CI-28 and CI-29 of SECURITY.md as p-approved and p-fork).
+; merges it or, for now, waits (CI-24 to CI-27, and CI-28 and CI-29 of SECURITY.md as p-approved and p-fork).
 
 (sections
   "REQUIREMENTS.md: Tests in CI")
@@ -42,13 +42,13 @@
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
 (declare-const m-bad Bool)          ; a Mermaid block of m does not parse or has a `;` in a transition label
 
-; The image CI pushes to the container registry (CI-32 to CI-37, CI-40 to CI-44): one of the three of STK-38, or in the same way the web server's (CI-46).
+; The image CI pushes to the container registry (CI-32, CI-33, CI-35 to CI-37, CI-40 to CI-43): one of the three of STK-38, or in the same way the web server's (CI-46).
 (declare-datatype Inputs ((i-same) (i-changed) (i-unknown)))
 (declare-const inputs Inputs)       ; what it is built from, against the image `main` names (CI-41); unknown: its label cannot be read (CI-42)
 (declare-const newer-packages Bool) ; the weekly build: a package has another version than in the image `main` names
-(declare-const lookup-fails Bool)   ; a push: which runs of its branch finished cannot be looked up, so the run takes nothing as changed (CI-06, CI-15)
+(declare-const lookup-fails Bool)   ; a push to another branch than the default one: which runs of its branch finished cannot be looked up, so the run takes nothing as changed (CI-06, CI-15)
 (declare-const to-trunk Bool)       ; the push is to the default branch
-(declare-const checks-ok Bool)      ; no test, lint, trace or model check of the event failed or was cut short
+(declare-const units-ok Bool)       ; the weekly build: every unit test has succeeded (CI-47)
 (declare-const foreign Bool)        ; the image, once built, holds an agent's program or what may not be passed on (CI-43)
 (declare-const image-fails Bool)    ; building the image, pushing it or moving its tag `main` fails, where CI comes to it
 (declare-const still-head Bool)     ; the pushed commit is still the default branch's head once its image is pushed
@@ -63,11 +63,14 @@
 (declare-const p-fork Bool)               ; its head branch is in another repository (CI-29)
 (declare-const p-moved Bool)              ; its head is no longer the commit CI checked
 (declare-const p-refused Bool)            ; GitHub refuses the merge (a conflict, the branch protection)
+(declare-const p-waits Bool)              ; it came to meet the conditions only by a push to the default branch, and neither its CI nor a review of it has finished since (CI-24)
 
 (define-fun p-qualifies () Bool
   (and p-into-trunk p-ready p-merges-itself p-approved (not p-changes-requested) p-green (not p-fork) (not p-moved)))
 (define-fun push () Bool (= event e-push))
 (define-fun weekly () Bool (= event e-weekly))
+(define-fun branch-push () Bool (and push (not to-trunk)))   ; a push to another branch than the default one
+(define-fun checked () Bool (not (or weekly to-trunk)))      ; an event with the checks beside the tests
 (define-fun pr () Bool (= event e-pr))
 (define-fun ready () Bool (and pr (not draft)))
 (define-fun any-code () Bool (or c-code o-code t-code harness))      ; a component's files outside acceptance/
@@ -76,15 +79,15 @@
 (define-fun only-acceptance () Bool (and (not any-code) (not nocomp)))  ; every file it changes, none included
 (define-fun shared () Bool (or conftest harness pins tests-wf))
 (define-fun c-changed () Bool (or c-code a-kept))
-(define-fun m-checked () Bool (and (not draft) (or m-changed (and mermaid-wf m-readme))))
+(define-fun m-checked () Bool (and (not draft) (not to-trunk) (or m-changed (and mermaid-wf m-readme))))
 
 (assert (=> draft pr))
 (assert (=> to-trunk push))
-(define-fun whole-unit () Bool (and to-trunk (not (= inputs i-same)) (not lookup-fails)))  ; an image would be built: every unit test first (CI-44), but in a run that chooses no tests (CI-06)
-(define-fun image-due () Bool (and checks-ok (or (and to-trunk (not (= inputs i-same))) (and weekly newer-packages))))  ; CI comes to build it and to push it
-(assert (=> checks-ok (and (not lint-finding) (not trace-broken))))
+(define-fun image-due () Bool (or (and to-trunk (not (= inputs i-same))) (and weekly units-ok newer-packages)))  ; CI comes to build it and to push it
+(assert (=> units-ok weekly))
+(assert (=> p-waits (and p-qualifies (not p-refused))))   ; GitHub is not asked yet
 (assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins tests-wf other-nocomp m-changed mermaid-wf arch-broken))))
-(assert (=> lookup-fails (and push (not checks-ok) (not (or c-code a-kept acc-other o-code t-code harness conftest pins tests-wf other-nocomp m-changed mermaid-wf)))))
+(assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins tests-wf other-nocomp m-changed mermaid-wf)))))
 (assert (=> newer-packages weekly))
 (assert (=> dep o-code))   ; another component it changes
 (assert (=> (or shared t-code) core))
@@ -95,46 +98,48 @@
 (outcome choice (failed) lookup-fails)             ; the tests' run itself, where it cannot tell what it is to test
 (outcome m-choice (failed) lookup-fails)           ; the Mermaid check's, in the same way
 (outcome c-unit (runs none) true)                  ; c's unit tests
-(outcome cross-unit (runs none) (or pr shared (and push (or nocomp only-acceptance))))  ; the unit tests across components (tests/unit/)
+(outcome cross-unit (runs none) (or pr to-trunk shared (and push (or nocomp only-acceptance))))  ; the unit tests across components (tests/unit/)
 (outcome c-integration (runs none) (not weekly))
 (outcome a-acceptance (runs none) (not weekly))  ; folder a's tests
 (outcome x-integration (runs none) (not weekly))           ; the image's tests
 (outcome cross-integration (runs none) (not weekly))       ; the integration and acceptance tests across components, tests/real/ among them
-(outcome arch-check (runs) (not weekly))                   ; the checks of the architecture
-(outcome arch-result (failed) arch-broken)
-(outcome lint (runs) (not weekly))
-(outcome lint-check (failed) (and (not weekly) lint-finding))
-(outcome trace (runs) (not weekly))                ; the trace check between research/, lab/ and the requirements
-(outcome trace-check (failed passed) (not weekly))
-(outcome m-parse (runs none) (or m-checked draft))                  ; m's Mermaid blocks parsed
+(outcome arch-check (runs none) (not weekly))                 ; the checks of the architecture
+(outcome arch-result (failed) (and checked arch-broken))
+(outcome lint (runs none) (not weekly))
+(outcome lint-check (failed) (and checked lint-finding))
+(outcome trace (runs none) (not weekly))              ; the trace check between research/, lab/ and the requirements
+(outcome trace-check (failed passed) checked)
+(outcome m-parse (runs none) (or m-checked draft to-trunk))                ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
 (outcome image (pushed none) (not (and image-due image-fails (not foreign))))  ; the image under its commit; open where a step fails: the push may be done by then
 (outcome main-tag (moved stays) true)              ; the registry's tag `main`
 (outcome image-check (failed) (and image-due (or image-fails foreign)))
-(outcome auto-merge (merged left) true)            ; what CI does with p
+(outcome model-check (none) to-trunk)              ; SPEC-10's, whose section is not this model's: what CI-57 says of it alone
+(outcome merge-run (none) to-trunk)                ; a run of the auto-merge that the event starts
+(outcome auto-merge (merged left waits) true)      ; what CI does with p
 
 ; --- REQUIREMENTS.md: Tests in CI ---------------------------------------------------------------------
 
 (not-modelled CI-01@4be9ba24062d "the tests' layout: a standalone fact, cannot conflict")
 (not-modelled CI-02@fff9c8860fd6 "the tests' layout: a standalone fact, cannot conflict")
 ; What a push changes is the situation's change variables.
-(clause CI-06@83d7b73bf989 lookup-fails (choice failed) (c-unit none) (cross-unit none) (a-acceptance none))
+(clause CI-06@619c7beb4b5e lookup-fails (choice failed) (c-unit none) (cross-unit none) (a-acceptance none))
 (not-modelled CI-07@897ca60a97dc "what a pull request changes: the situation's change variables, no outcome")
 
 ; On a push.
-(clause CI-03@33067a9389c0 (and push c-code) (c-unit runs))
-(clause CI-08@a9fda2f4b120 (and push (not harness) (not conftest) (not c-code) (not whole-unit)) (c-unit none))
-(clause CI-18@a3f31e9f1914 (and push (or pins tests-wf other-nocomp)) (cross-unit runs))
-(clause CI-17@353c934319b4 (and push (or harness conftest)) (c-unit runs) (cross-unit runs))
-(clause CI-09@89ad1eee8d24 (and push only-acceptance (not whole-unit)) (c-unit none) (cross-unit none))
+(clause CI-03@46e1ab931456 (and branch-push c-code) (c-unit runs))
+(clause CI-08@0630cc56fe9a (and push (not harness) (not conftest) (not c-code)) (c-unit none))
+(clause CI-18@9341a27398e3 (and branch-push (or pins tests-wf other-nocomp)) (cross-unit runs))
+(clause CI-17@3b855b55e4ca (and branch-push (or harness conftest)) (c-unit runs) (cross-unit runs))
+(clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
 (clause CI-10@68d711231b55 push (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On a pull request event.
 (clause CI-05@9bf68dfa6a67 (and ready (or c-changed dep)) (c-unit runs) (c-integration runs) (a-acceptance runs))
 (clause CI-05@9bf68dfa6a67 (and ready (not (or c-changed dep shared))) (c-unit none) (c-integration none) (a-acceptance none))
 (clause CI-12@9da75309a7d2 (and ready shared) (c-unit runs) (c-integration runs) (a-acceptance runs))
-(clause CI-52@7b590e7f9585 (not weekly) (arch-check runs))
-(clause CI-52@7b590e7f9585 arch-broken (arch-result failed))
+(clause CI-52@1b5eaf028f9d checked (arch-check runs))
+(clause CI-52@1b5eaf028f9d (and checked arch-broken) (arch-result failed))
 (not-modelled CI-53@9ea30c7b4d5e "what is built on what: the situation's dep, no outcome")
 (clause CI-54@16c80d36fc78 (and ready core) (cross-unit runs) (x-integration runs) (cross-integration runs))
 (clause CI-54@16c80d36fc78 (and ready (not core)) (cross-unit none) (x-integration none) (cross-integration none))
@@ -143,31 +148,34 @@
 
 ; On every event.
 (not-modelled CI-22@1c10d7ff616f "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp for CI-18, read only by the trace check (CI-23)")
-(clause CI-13@d14c947f7166 (not weekly) (lint runs))
-(clause CI-13@d14c947f7166 (and (not weekly) lint-finding) (lint-check failed))
-(clause CI-23@fe293bef04af (not weekly) (trace runs))
-(clause CI-23@fe293bef04af (and (not weekly) trace-broken) (trace-check failed))
-(clause CI-23@fe293bef04af (and (not weekly) (not trace-broken)) (trace-check passed))
-(clause CI-14@e7ac560a91eb (and (not draft) m-changed) (m-parse runs))
-(clause CI-14@e7ac560a91eb draft (m-parse none))
-(clause CI-14@e7ac560a91eb (and (not draft) m-changed m-bad) (mermaid-check failed))
+(clause CI-13@b760c862497a checked (lint runs))
+(clause CI-13@b760c862497a (and checked lint-finding) (lint-check failed))
+(clause CI-23@9d0dd1d72b18 checked (trace runs))
+(clause CI-23@9d0dd1d72b18 (and checked trace-broken) (trace-check failed))
+(clause CI-23@9d0dd1d72b18 (and checked (not trace-broken)) (trace-check passed))
+(clause CI-14@620387254596 (and (not draft) (not to-trunk) m-changed) (m-parse runs))
+(clause CI-14@620387254596 draft (m-parse none))
+(clause CI-14@620387254596 (and (not draft) (not to-trunk) m-changed m-bad) (mermaid-check failed))
 (clause CI-15@958da5a77848 lookup-fails (m-choice failed) (m-parse none))   ; what a push changes for the Mermaid check is m-changed
-(clause CI-16@6590c35f6293 (and (not draft) mermaid-wf m-readme) (m-parse runs))
-(clause CI-16@6590c35f6293 (and (not draft) mermaid-wf m-readme m-bad) (mermaid-check failed))
+(clause CI-16@94664232edb1 (and (not draft) (not to-trunk) mermaid-wf m-readme) (m-parse runs))
+(clause CI-16@94664232edb1 (and (not draft) (not to-trunk) mermaid-wf m-readme m-bad) (mermaid-check failed))
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")
 
+; A push to the default branch: nothing but the images and the archive.
+(clause CI-57@12caf30ec496 to-trunk (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none)
+  (lint none) (trace none) (arch-check none) (model-check none) (m-parse none) (merge-run none))
+
 ; An image for the container registry.
-(clause CI-32@b847f5019789 (and to-trunk checks-ok (= inputs i-changed) (not image-fails) (not foreign)) (image pushed))
+(clause CI-32@b847f5019789 (and to-trunk (= inputs i-changed) (not image-fails) (not foreign)) (image pushed))
 (not-modelled CI-40@c399b065e892 "what the digest is made of: the situation's inputs, no outcome")
 (clause CI-41@aec366dfc802 (and to-trunk (= inputs i-same)) (image none) (main-tag stays))
-(clause CI-42@c432972404e8 (and to-trunk checks-ok (= inputs i-unknown) (not image-fails) (not foreign)) (image pushed))
+(clause CI-42@c432972404e8 (and to-trunk (= inputs i-unknown) (not image-fails) (not foreign)) (image pushed))
 (clause CI-33@a77006f0b789 (and image-due (not image-fails) (not foreign) still-head) (main-tag moved))
 (clause CI-33@a77006f0b789 (and image-due (not image-fails) (not foreign) (not still-head)) (main-tag stays))
-(clause CI-34@760a383ea363 (and to-trunk (not checks-ok)) (image none) (main-tag stays))
 (clause CI-35@1e8dc2ec0662 (and to-trunk image-due image-fails) (main-tag stays) (image-check failed))
 (clause CI-36@4c3021fc3bed (not (or to-trunk weekly)) (image none) (main-tag stays))
 (not-modelled CI-37@67becdae8d00 "which images are never pushed: a standalone fact, the model's image is one of the four that are")
-(not-modelled CI-46@52cc61b98070 "the web server's image goes by the same rules, by itself: the model's image, its inputs and its tag stand for any of the four")
+(not-modelled CI-46@48f959df5d9b "the web server's image goes by the same rules, by itself: the model's image, its inputs and its tag stand for any of the four")
 (clause CI-47@51b80e3f4f32 weekly (c-unit runs) (cross-unit runs))
 (clause CI-47@51b80e3f4f32 (and weekly image-due (not image-fails) (not foreign)) (image pushed))
 (clause CI-47@51b80e3f4f32 (and weekly (not image-due)) (image none) (main-tag stays))
@@ -176,10 +184,10 @@
 (not-modelled CI-56@63a8c3a5c64b "when no archive is put on the release: the one there stays, no outcome of an image or its tag")
 (not-modelled CI-50@f2a5d6d9f7ad "a failing archive: the one there stays, no outcome of an image or its tag")
 (clause CI-43@aceb1483ade2 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
-(clause CI-44@db6ba17b800d whole-unit (c-unit runs) (cross-unit runs))
 
 ; The auto-merge.
-(clause CI-24@ba20bea1bc2c (and p-qualifies (not p-refused)) (auto-merge merged))
+(clause CI-24@56f82d90f94e (and p-qualifies (not p-refused) (not p-waits)) (auto-merge merged))
+(clause CI-24@56f82d90f94e p-waits (auto-merge waits))
 (not-modelled CI-25@cba81f944624 "when a pull request changes only files under plugins/ and web/: the situation's p-merges-itself, no outcome")
 (not-modelled CI-26@e30428f2e0ed "when a pull request's CI is green: the situation's p-green, no outcome")
 (clause CI-27@697e5e814f30 (or (not p-qualifies) p-refused) (auto-merge left))

@@ -72,7 +72,7 @@ def consistent() -> dict:
     }
 
 
-def check(tmp_path, files: dict, event="push", draft=False) -> tuple[bool | None, str]:
+def check(tmp_path, files: dict, event="push", draft=False, branch="feature", ref_type="branch") -> tuple[bool | None, str]:
     """Run the trace job on a repository holding these files (and the repository's own `.github/`): None
     where its `if:` does not hold for the event, else whether it succeeded, and what its steps printed."""
     workflow, job = the_job()
@@ -82,7 +82,7 @@ def check(tmp_path, files: dict, event="push", draft=False) -> tuple[bool | None
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
-    github = {"event_name": event, "ref_name": "feature" if event == "push" else "1/merge",
+    github = {"event_name": event, "ref_name": branch if event == "push" else "1/merge", "ref_type": ref_type,
               "base_ref": "" if event == "push" else "main", "head_ref": "" if event == "push" else "feature",
               "event": {"before": "0" * 40, "repository": {"default_branch": "main"},
                         **({"pull_request": {"draft": draft}} if event == "pull_request" else {})}}
@@ -113,7 +113,7 @@ def check(tmp_path, files: dict, event="push", draft=False) -> tuple[bool | None
 # --- when it runs ----------------------------------------------------------------------------------------------
 
 def test_ci_23_the_trace_check_runs_on_every_push_and_pull_request_event():
-    """CI-23: on a push to any branch, and on a pull request opened, reopened, pushed to or marked ready for
+    """CI-23: its workflow starts on a push to any branch (on the default one's the job does not run, CI-57: below), and on a pull request opened, reopened, pushed to or marked ready for
     review, with no `paths:` filter (GitHub's own diff would leave a run out)."""
     workflow, _ = the_job()
     text = workflow.read_text()
@@ -134,6 +134,14 @@ def test_ci_23_the_trace_check_fails_a_broken_trace_on_each_event_a_draft_includ
     ok, said = check(tmp_path, files, event, draft)
     assert ok is not None, f"the trace check does not run on {event}{' (draft)' if draft else ''}"
     assert ok is False, f"the trace check passes a broken trace on {event}:\n{said}"
+
+
+@pytest.mark.parametrize("branch, ref_type, runs", [("feature", "branch", True), ("main/x", "branch", True), ("main", "tag", True), ("main", "branch", False)])
+def test_ci_23_ci_57_the_trace_check_runs_on_a_push_to_every_branch_but_the_default_one(tmp_path, branch, ref_type, runs):
+    files = consistent()
+    files["lab/001-orm/README.md"] = experiment("[ASM-09]", "confirmed")
+    ok, said = check(tmp_path, files, branch=branch, ref_type=ref_type)
+    assert ok is (False if runs else None), f"a push to the {ref_type} {branch}: {ok}\n{said}"
 
 
 # --- where it passes -----------------------------------------------------------------------------------------

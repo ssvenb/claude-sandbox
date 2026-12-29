@@ -14,14 +14,13 @@ on:
     types: [completed]
     branches-ignore: [main]
   status:
-  # The default branch moved: every open pull request is looked at (what one changes may be less now).
-  push:
-    branches: [main]
+  # No push: a pull request that meets the conditions only since the default branch moved is merged when its CI or a
+  # review of it next finishes (CI-24, CI-57).
 
 permissions: {}
 
 env:
-  HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.sha }}  # none on a push: every pull request
+  HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.event.sha }}
 
 jobs:
   decide:

@@ -115,7 +115,7 @@ that misread it), never waived.
 
 ## CI
 
-The `spec` job of `.github/workflows/tests.yml` runs the check on a push and on a pull request that is not a draft (SPEC-10): for the component whose `spec/` changes, with each model of
+The `spec` job of `.github/workflows/tests.yml` runs the check on a push to another branch than the default one and on a pull request that is not a draft (SPEC-10): for the component whose `spec/` changes, with each model of
 the root's that names a section of the changed file; for every `spec/` folder where the root's changes; and with the check's own tests where the check's code or tests, the files that pin the solver
 (`pyproject.toml`, `uv.lock`) or the workflow change. What it is to check `.github/ci.py` works out. A job
 skipped because nothing of it changes counts as passed. A failing check fails the job, and with it the checks of the push or the pull request

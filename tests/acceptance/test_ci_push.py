@@ -1,7 +1,8 @@
 """Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-03, CI-06, CI-08 to CI-10, CI-17, CI-18), through
 the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its script, and the .github/ci.py it calls, in a small
-repository of stand-in components (ci_tree.py) whose branch (or default branch) makes the push's changes; what the step writes to
-GITHUB_OUTPUT is what the push's jobs run (test_ci_pull_request.py runs the jobs). A stand-in `gh` on PATH answers any question to GitHub's API
+repository of stand-in components (ci_tree.py) whose branch makes the push's changes; what the step writes to
+GITHUB_OUTPUT is what the push's jobs run (test_ci_pull_request.py runs the jobs). A push to the default branch runs none of it (CI-57):
+real/acceptance/repository/test_ci_default_branch.py. A stand-in `gh` on PATH answers any question to GitHub's API
 about the open pull requests (none, unless a test names them); what a push changes (CI-06) depends on none of them. CI-06's tests push to a bare
 repository of their own, as GitHub holds it, and run the step in a clone of it, as CI's checkout makes it."""
 import json
@@ -14,7 +15,7 @@ import pytest
 
 from acceptance import ci_tree as tree
 from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, COMMON, EVERY, PAGES, PLUGIN, RUNS_ASKED, gh_of_runs
-from acceptance.test_ci_pull_request import env_of, mapping, run_script, scalar, steps
+from acceptance.test_ci_pull_request import condition, env_of, mapping, run_script, scalar, steps
 from acceptance.test_ci_pull_request import jobs as jobs_of
 
 REPO = Path(__file__).resolve().parents[2]
@@ -31,7 +32,6 @@ def push_step() -> tuple[str, dict]:
     """The push step's script and its env, as the workflow names them."""
     [step] = [s for s in steps(jobs_of(WORKFLOW.read_text())["changes"]) if (keys := mapping(s)) and "id" in keys and scalar(s, keys["id"]) == "push"]
     keys = mapping(step)
-    assert scalar(step, keys["if"]) == "github.event_name == 'push'"
     return run_script(step), env_of(step, dict(github={"event": {"before": "BEFORE"}, "token": "TOKEN"}))
 
 
@@ -47,14 +47,13 @@ def _env(**extra):
     return env
 
 
-def push(tmp_path, changed=(), added=(), removed=(), default_branch=False) -> dict:
-    """What a push runs whose branch (or the default branch itself) changes these files, adds and removes those:
+def push(tmp_path, changed=(), added=(), removed=()) -> dict:
+    """What a push runs whose branch changes these files, adds and removes those:
     each output's folders, as the push step writes them to GITHUB_OUTPUT."""
     root = history(tmp_path)
     base = git(root, "rev-parse", "HEAD")
     git(root, "update-ref", "refs/remotes/origin/main", base)
-    if not default_branch:
-        git(root, "checkout", "-q", "-b", "feature")
+    git(root, "checkout", "-q", "-b", "feature")
     for f in [*changed, *added]:
         (root / f).parent.mkdir(parents=True, exist_ok=True)
         with open(root / f, "a") as out:
@@ -63,7 +62,7 @@ def push(tmp_path, changed=(), added=(), removed=(), default_branch=False) -> di
         (root / f).unlink()
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "the push")
-    return run_step(tmp_path, root, "main" if default_branch else "feature", base)
+    return run_step(tmp_path, root, "feature", base)
 
 
 def run_step(tmp_path, root, branch, finished, runs=()) -> dict:
@@ -86,6 +85,15 @@ def run_step(tmp_path, root, branch, finished, runs=()) -> dict:
     assert said["installers"] == "", "a push runs the installers"
     given = [w for name in ("tests", "pages") for part in json.loads(said[name]) for w in part["tests"].split() if not w.startswith("--ignore=")]
     return {**got, "acceptance": given + got["image"], "asked": (bin_ / RUNS_ASKED).read_text().splitlines()}
+
+
+def test_ci_06_ci_57_what_a_push_changes_is_asked_on_every_branch_but_the_default_one():
+    """CI-06, CI-57: on a push to the default branch nothing looks up which runs finished, so that no failed lookup holds the images back."""
+    [step] = [s for s in steps(jobs_of(WORKFLOW.read_text())["changes"]) if "ci.py changed" in run_script(s)]
+    for name, ref, kind, runs in (("push", "feature", "branch", True), ("push", "main/x", "branch", True), ("push", "main", "tag", True), ("push", "main", "branch", False),
+                                  ("pull_request", "1/merge", "branch", False), ("schedule", "main", "branch", False)):
+        event = {"event_name": name, "ref_name": ref, "ref_type": kind, "event": {} if name == "schedule" else {"repository": {"default_branch": "main"}}}
+        assert condition(scalar(step, mapping(step)["if"]), dict(github=event)) is runs, f"on a {name} of the {kind} {ref}"
 
 
 # --- CI-03, CI-08: the unit tests of what a push changes, and of nothing else ---------------------------------------------
@@ -122,11 +130,10 @@ def test_ci_03_a_push_changing_a_component_s_spec_alone_runs_no_tests(tmp_path, 
 
 # --- CI-17: a push changing the shared test harness runs every component's unit tests -----------------
 
-@pytest.mark.parametrize("default_branch", [False, True], ids=["a branch", "the default branch"])
 @pytest.mark.parametrize("harness", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py"])
-def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_component(tmp_path, harness, default_branch):
+def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_component(tmp_path, harness):
     """CI-17: pytest's unit folders and the page test runner's, of every component and across them."""
-    got = push(tmp_path, changed=[harness, CODE[BROKER]], default_branch=default_branch)
+    got = push(tmp_path, changed=[harness, CODE[BROKER]])
     assert set(got["unit"]) == ALL_PYTEST and len(got["unit"]) == len(ALL_PYTEST), f"a push changing {harness} runs these unit tests: {got['unit']}"
     assert set(got["vitest"]) == ALL_VITEST, f"a push changing {harness} runs these page unit tests: {got['vitest']}"
 
@@ -165,11 +172,10 @@ ACCEPTANCE = [*(f"{c}/tests/acceptance/test_acceptance.py" for c in sorted(EVERY
               "tests/acceptance/test_t.py", "tests/real/acceptance/test_r.py", "tests/e2e/acceptance/test_e.py"]
 
 
-@pytest.mark.parametrize("default_branch", [False, True], ids=["a branch", "the default branch"])
 @pytest.mark.parametrize("path", [*ACCEPTANCE, "examples/tests/acceptance/test_x.py"])
-def test_ci_10_ci_09_a_push_changing_an_acceptance_folder_runs_no_tests(tmp_path, path, default_branch):
+def test_ci_10_ci_09_a_push_changing_an_acceptance_folder_runs_no_tests(tmp_path, path):
     """CI-10: not that folder's, a component's, the root's or the image's, and no other's; CI-09: no unit tests, those across components (CI-18) among them."""
-    got = push(tmp_path, added=[path], default_branch=default_branch)
+    got = push(tmp_path, added=[path])
     assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [], []), got
 
 
@@ -262,7 +268,7 @@ def test_ci_06_a_later_push_to_a_branch_takes_what_it_changes_against_the_branch
 
 
 def test_ci_06_a_push_to_another_branch_than_the_default_takes_what_it_changes_against_its_head_before_it(tmp_path):
-    """CI-06: on every branch: `integ` changed src/common before, this push src/broker; integ is no pull
+    """CI-06: on every branch but the default one: `integ` changed src/common before, this push src/broker; integ is no pull
     request's base and its merge base with main is main's head."""
     root = history(tmp_path)
     on(root, INTEG, "main")

@@ -3,13 +3,15 @@ name: mermaid
 # The Mermaid diagrams in Markdown must render on GitHub: each ```mermaid block of every Markdown file a
 # push or a pull request that is not a draft changes (CI-14) is parsed with Mermaid's own parser (pinned),
 # and a `;` in a state diagram's transition label (which Mermaid silently cuts into a stray state) fails
-# too. What a push changes is CI-06's (.github/ci.py changed), a pull request's against its base (CI-07,
+# too. A push to the default branch starts no run (CI-57). What a push changes is CI-06's (.github/ci.py changed), a pull request's against its base (CI-07,
 # CI-15). No `paths:` filter: GitHub's own diff for it is not CI-06's (a new branch, a force-push), so the
 # job decides from the files itself.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
+    branches-ignore: [main]  # the default branch
+    tags: ["**"]  # `branches-ignore` alone would leave every tag out
 
 permissions:
   contents: read

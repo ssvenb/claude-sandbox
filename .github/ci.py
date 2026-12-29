@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""What CI runs of the tests (REQUIREMENTS.md, "Tests in CI"): on a push, the unit tests of each
+"""What CI runs of the tests (REQUIREMENTS.md, "Tests in CI"): on a push to another branch than the default one, which
+runs none (CI-57), the unit tests of each
 component it changes (CI-03), and no integration or acceptance test (CI-10); on a pull request that is not
 a draft, every test of the components it changes and of those built on them (CI-05, CI-53), and the tests
 across components where it changes the core or the root (CI-54).
@@ -15,7 +16,7 @@ across components where it changes the core or the root (CI-54).
                                     of parts side by side), image= and agents= (the image's tests, the agents it is built
                                     for), installers= (the installers for real)
     ci.py pull                      the same of a pull request that is not a draft
-    ci.py units                     unit= and vitest= of every component and across them (CI-44)
+    ci.py units                     unit= and vitest= of every component and across them (once a week: CI-47)
 
 It knows no component by its name but the pages' folder (CMP-14): which there are it reads from the tree (CMP-01), what
 is built on what from the rules in tests/unit/test_architecture.py and the manifests (CI-53), and how a component's

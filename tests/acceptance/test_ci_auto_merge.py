@@ -55,7 +55,7 @@ def run_auto_merge(github, tmp_path, sha=HEAD, event="workflow_run", secrets=SEC
     payload = {"repository": {"default_branch": "main", "full_name": REPO}}
     payload.update({"workflow_run": {"workflow_run": {"head_sha": sha, "head_branch": "feature", "event": "pull_request",
                                                       "conclusion": "success", "pull_requests": []}},
-                    "status": {"sha": sha, "state": "success"}, "push": {"after": sha, "ref": "refs/heads/main"}}[event])
+                    "status": {"sha": sha, "state": "success"}}[event])
     base = dict(github={"event_name": event, "repository": REPO, "token": READ, "ref": "refs/heads/main", "event": payload},
                 matrix={}, env={})
     needs, log, failed, order = {}, "", False, []
@@ -169,13 +169,30 @@ def test_ci_24_merges_a_pull_request_that_meets_every_condition_with_a_merge_com
     assert not done.failed, done.log
 
 
-@pytest.mark.parametrize("event", ["workflow_run", "status", "push"])
+@pytest.mark.parametrize("event", ["workflow_run", "status"])
 def test_ci_24_merges_on_each_event_that_may_bring_the_last_condition(github, tmp_path, event):
-    """CI-24: a finished workflow run, a commit status, and a push to the default branch (after which a pull
-    request may change only plugins/ and web/, or merge again) each have the pull request looked at."""
+    """CI-24: a finished workflow run and a commit status each have the pull request looked at."""
     assert event in triggers(workflow()), f"the auto-merge does not run on {event}"
     ready(github)
-    done = run_auto_merge(github, tmp_path, event=event, sha="d" * 40 if event == "push" else HEAD)
+    done = run_auto_merge(github, tmp_path, event=event)
+    assert [n for n, _ in github.merged] == [1], done.log
+
+
+def test_ci_24_ci_57_no_push_starts_it_nor_the_end_of_a_run_that_one_to_the_default_branch_has_started():
+    """CI-24, CI-57."""
+    on = triggers(workflow())
+    assert "push" not in on, f"the auto-merge runs on a push: {on['push']}"
+    assert "branches-ignore: [main]" in on["workflow_run"], on["workflow_run"]
+
+
+def test_ci_24_what_meets_the_conditions_since_the_default_branch_moved_is_merged_when_its_ci_next_finishes(github, tmp_path):
+    """CI-24: the pull request changed a file elsewhere, which the default branch has got meanwhile, so that it changes plugins/ alone now."""
+    ready(github, files=["plugins/x/plugin.py", "run.sh"])
+    left(github, tmp_path, r"run\.sh")
+    github.files[1].pop()
+    github.pulls[1]["changed_files"] = 1
+    ci(github)
+    done = run_auto_merge(github, tmp_path)
     assert [n for n, _ in github.merged] == [1], done.log
 
 
@@ -576,10 +593,14 @@ def test_ci_27_names_githubs_reason_where_it_refuses_the_merge(github, tmp_path,
 
 
 def test_ci_27_a_refused_pull_request_does_not_hold_up_another(github, tmp_path):
+    """CI-27: two of the same head commit, which one run looks at."""
     ready(github, 1)
-    ready(github, 2, sha=OTHER)
+    github.pull(2, HEAD)
+    ci(github, 2)
+    ci(github, 1)
+    github.review(2)
     github.refuse[1] = (405, "Pull Request has merge conflicts")
-    done = run_auto_merge(github, tmp_path, event="push", sha="d" * 40)
+    done = run_auto_merge(github, tmp_path)
     assert [n for n, _ in github.merged] == [2], done.log
 
 
@@ -694,11 +715,9 @@ def test_ci_29_leaves_a_pull_request_from_a_fork(github, tmp_path, repo):
 # --- CI-30: the default branch's code, and nothing of the pull request's ------------------------------------
 
 def test_ci_30_the_auto_merge_runs_only_on_events_that_take_the_default_branchs_workflow():
-    """CI-30: `workflow_run` and `status` run the default branch's workflow; a push does the pushed branch's,
-    so only the default branch's."""
+    """CI-30: `workflow_run` and `status` run the default branch's workflow; a push would run the pushed branch's."""
     on = triggers(workflow())
-    assert set(on) <= {"workflow_run", "status", "push", "schedule"}, on
-    assert re.fullmatch(r"branches: \[main\]", on.get("push", "branches: [main]")), on
+    assert set(on) <= {"workflow_run", "status", "schedule"}, on
 
 
 def test_ci_30_the_auto_merge_checks_out_the_default_branch_alone_and_pastes_no_event_data_into_a_script():

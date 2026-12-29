@@ -1,21 +1,18 @@
-"""Acceptance tests of the sandbox's images, one for each trust boundary, which CI pushes to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32 to CI-37, CI-40 to CI-44, CI-46, STK-33, STK-39;
+"""Acceptance tests of the sandbox's images, one for each trust boundary, which CI pushes to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35 to CI-37, CI-40 to CI-43, CI-46, CI-57, STK-33, STK-39;
 SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of tests.yml that may write packages, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
-of them, the services'; that each is taken by itself, by each. The web server's, a driver's own, and what it holds: test_ci_web_image.py; the weekly build: test_ci_weekly.py; the archive: test_ci_archive.py. The
+of them, the services'; that each is taken by itself, by each. The web server's, a driver's own, and what it holds: test_ci_web_image.py; the weekly build: test_ci_weekly.py; the archive: test_ci_archive.py; that a push to the default branch runs nothing else: test_ci_default_branch.py. The
 last two tests are on a real Docker and a registry of their own on this machine."""
 import json
 import os
 import re
-import subprocess
-import sys
-from types import SimpleNamespace
 
 import pytest
 
 from acceptance import real_docker
 from acceptance.test_ci_auto_merge import code, section
-from acceptance.test_ci_pull_request import block, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from acceptance.test_ci_pull_request import jobs, mapping, scalar, steps
 from real.acceptance.repository.ci_registry import (ACTOR, DRIVERS, EVERY, IMAGE, LABEL, OF_ITS_COMPONENTS, OWN, OWNER, RUNS, SERVICES, SHARED, SOURCE, TOKEN, WORKFLOWS, Real, append, archiving_job, digest, event, every_job, installs,
-                                                    permissions, planted, pushing_job, recipe_of, registry, starts, template)
+                                                    permissions, planted, pushing_job, recipe_of, registry, starts, template, whole_run)
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 OF_THE_SANDBOX = (SERVICES, RUNS, DRIVERS)
@@ -62,8 +59,10 @@ def test_CI_37_CI_46_the_job_runs_for_each_image_and_for_no_other(registry):
 def legs(registry) -> list:
     """The images of the pushing job's matrix, as the job `changes` hands them on for a push to the default branch."""
     matrix = section(section(pushing_job().lines, "strategy"), "matrix")
-    said = units_of_a_push(registry)
-    return json.loads(interpolate(changes().outputs["images"], said.context)) if "needs.changes.outputs.images" in scalar(matrix, mapping(matrix)["image"]) else re.findall(r"claude-sandbox-[\w-]+", scalar(matrix, mapping(matrix)["image"]))
+    assert scalar(matrix, mapping(matrix)["image"]) == "${{ fromJSON(needs.changes.outputs.images) }}"
+    done = whole_run(registry, event(sha=registry.commit), finished=[]).changes
+    assert not done.failed, done.said
+    return json.loads(done.outputs["images"])
 
 
 # {what changes: (the change, the images that go)}
@@ -238,113 +237,21 @@ def test_CI_43_the_image_looked_at_is_the_one_that_is_pushed(registry):
     assert [o[0] for o in order] == ["build", "create", "push", "push"] and order[1][1] == [f"{IMAGE}:{registry.commit}"], f"CI-43: {order}"
 
 
-# --- every unit test before an image is pushed (CI-44) -----------------------------------------------------------------------
-
-def changes() -> SimpleNamespace:
-    """The job that says which tests a push runs: its step for the image, its outputs' expressions."""
-    lines = jobs(code((WORKFLOWS / pushing_job().workflow).read_text()))["changes"].splitlines()[1:]
-    found = [step for step in steps("\n".join(lines)) if "images.py" in run_script(step)]
-    assert len(found) == 1, f"CI-44: the steps of the job `changes` that ask about the images: {len(found)}"
-    out = block(lines, next(i for i, line in enumerate(lines) if line.strip() == "outputs:"))
-    return SimpleNamespace(lines=lines, step=found[0], keys=mapping(found[0]), outputs={key: scalar(out, i) for key, i in mapping(out).items()})
-
-
-def units_of_a_push(registry, github=None, pushed="src/broker/tests/unit") -> SimpleNamespace:
-    """The unit folders that the job `changes` hands on for a push of the commit checked out that by itself runs `pushed`; `.calls` what its step asked docker for, `.failed` whether it failed."""
-    its, github = changes(), github or event(sha=registry.commit)
-    context = {"github": github, "needs": {}, "matrix": {}, "env": {}, "steps": {"push": {"outputs": {"unit": pushed, "vitest": ""}}}, "secrets": {"GITHUB_TOKEN": TOKEN}}
-    assert condition(scalar(its.step, its.keys["if"]), context) is (github["event_name"] == "schedule" or github["event_name"] == "push" and github["ref"] == "refs/heads/main"), f"CI-44, CI-47: the step's condition, for {github['event_name']} {github['ref']}"
-    (registry.here / "calls.jsonl").write_text("")
-    done, output = None, registry.here / "output"
-    output.write_text("")
-    if condition(scalar(its.step, its.keys["if"]), context):
-        env = {"LANG": "C.UTF-8", "HOME": str(registry.home), "PATH": f"{registry.bin}:{os.environ['PATH']}", "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": github["event_name"], "GITHUB_SHA": registry.commit, "GITHUB_REF_NAME": "main", "GITHUB_REPOSITORY": "An-Owner/r",
-               "GITHUB_REPOSITORY_OWNER": "An-Owner", "GITHUB_ACTOR": ACTOR, "GITHUB_OUTPUT": str(output), **env_of(its.step, context)}
-        done = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(its.step), context)], cwd=registry.root, env=env, capture_output=True, text=True)
-    context["steps"][scalar(its.step, its.keys["id"])] = {"outputs": dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)}
-    return SimpleNamespace(unit=interpolate(its.outputs["unit"], context).split(), vitest=interpolate(its.outputs["vitest"], context).split(), failed=done is not None and done.returncode != 0, said=done.stdout + done.stderr if done else "", context=context,
-                           calls=[json.loads(line) for line in (registry.here / "calls.jsonl").read_text().splitlines()])
-
-
-def every_unit_folder(registry) -> tuple:
-    said = dict(line.split("=", 1) for line in subprocess.run([sys.executable, "-I", ".github/ci.py", "units"], cwd=registry.root, capture_output=True, text=True, check=True).stdout.splitlines())
-    return said["unit"].split(), said["vitest"].split()
-
-
-@pytest.fixture
-def pushed(registry):
-    """The repository with the tests across components too, its images in the registry."""
-    def tests(root):
-        (root / "tests/unit").mkdir(parents=True)
-        (root / "tests/unit/test_architecture.py").write_text("def test_it():\n    pass\n")
-    registry.push(tests)
-    for image in EVERY:
-        registry.runs(image)
-    return registry
-
-
-@pytest.mark.parametrize("image", EVERY)
-def test_CI_44_CI_46_a_push_one_of_whose_images_is_another_runs_every_unit_test(pushed, image):
-    """CI-44, CI-46: what one image is built from is another than that of the image the tag main names, by an earlier push whose own run pushed none, and this push changes a document alone: every component's unit tests run, the pages' and those across components among them; nothing is built or pushed for the question."""
-    pushed.push(append(OWN[image]))
-    pushed.push(append("README.md"))
-    done = units_of_a_push(pushed, pushed="tests/unit")
-    units, vitest = every_unit_folder(pushed)
-    assert {"tests/unit", "src/broker/tests/unit", "src/services/interface/tests/unit"} <= set(units) and all(any(u.startswith(kind) for u in units) for kind in ("plugins/", "agents/", "drivers/")) and vitest, f"the check itself: {units}, {vitest}"
-    assert not done.failed and (done.unit, done.vitest) == (units, vitest), f"CI-44: the unit tests run are {done.unit}, {done.vitest}\n{done.said}"
-    assert not [c["argv"] for c in done.calls if c["argv"][0] in ("build", "push", "tag", "create", "run")], "CI-44, CI-34: something is built or pushed before the tests"
-
-
-def test_CI_44_CI_08_a_push_whose_images_are_the_same_runs_those_of_what_it_changes(pushed):
-    """CI-08, CI-44: the images of the tags main are of the same digests: the push runs what it runs by itself."""
-    pushed.push(append("README.md"))
-    done = units_of_a_push(pushed)
-    assert not done.failed and done.unit == ["src/broker/tests/unit"] and done.vitest == [], f"CI-08: {done.unit}, {done.vitest}\n{done.said}"
-
-
-@pytest.mark.parametrize("why", ["there is no tag main", "the registry refuses", "it is not signed in to"])
-def test_CI_44_CI_42_where_the_label_cannot_be_read_every_unit_test_runs(pushed, why):
-    """CI-44, CI-42."""
-    if why == "there is no tag main":
-        pushed.images = {ref: its for ref, its in pushed.images.items() if not ref.startswith(f"{OWNER}/{DRIVERS}:")}  # of one of them (CI-46)
-    else:
-        pushed.fails({"the registry refuses": ["imagetools inspect", "ERROR: 403 Forbidden"], "it is not signed in to": ["docker login", "Error: 503"]}[why])
-    done = units_of_a_push(pushed)
-    assert not done.failed and (done.unit, done.vitest) == every_unit_folder(pushed), f"CI-44: {done.unit}\n{done.said}"
-
-
-@pytest.mark.parametrize("github", [event("push", "refs/heads/feature"), event("pull_request", "refs/pull/1/merge"), event("push", "refs/tags/main")], ids=lambda g: f"{g['event_name']} {g['ref']}")
-def test_CI_44_no_other_event_asks_the_registry(pushed, github):
-    """CI-44 ("when the default branch is pushed to"), CI-36: another branch's push, a pull request's and a tag's run what they run by themselves; the registry is not asked."""
-    pushed.push(append(SOURCE))
-    done = units_of_a_push(pushed, {**github, "sha": pushed.commit})
-    assert done.unit == ["src/broker/tests/unit"] and done.calls == [], f"CI-44: {done.unit}, {done.calls}"
-
-
-def test_CI_44_CI_38_the_question_is_asked_with_a_token_that_only_reads(pushed):
-    """CI-38, CI-44: the job that asks may read packages and write nothing; the token is on no command line and in no step but the one that asks; and the image waits for the unit tests (CI-34), which that job hands on."""
-    given = permissions(changes().lines)
-    assert isinstance(given, dict) and given.get("packages") == "read" and set(given.values()) == {"read"}, f"CI-38: {given}"
-    pushed.push(append(SOURCE))
-    assert not [c["argv"] for c in units_of_a_push(pushed).calls if TOKEN in " ".join(c["argv"])]
-    assert {"changes", "unit"} <= set(pushing_job().needs)
-
-
 # --- when --------------------------------------------------------------------------------------------------------------
 
-def test_CI_34_nothing_is_pushed_unless_every_other_job_of_the_run_has_succeeded_or_was_skipped():
-    """CI-34: the tests, the lint, trace and model checks are the other jobs of the run the push starts: the pushing job waits for each, and runs for no one's failure or cancellation (a job past its time is cancelled)."""
+def test_CI_57_CI_47_the_images_wait_for_no_test_on_a_push_and_for_every_other_job_once_a_week():
+    """CI-57: on a push every other job but the one that says which images there are is skipped, and the pushing job runs. CI-47: it waits for each other job, and once a week it runs for no one's failure or cancellation (a job past its time is cancelled)."""
     job = pushing_job()
     others = set(jobs(job.text)) - {job.key, archiving_job().key}
-    assert {"unit", "tests", "web", "installers", "image", "lint", "trace", "architecture", "spec", "changes"} <= others, f"CI-34: the tests and checks run in no job beside it: {others}"
-    assert set(job.needs) == others, f"CI-34: it does not wait for {others - set(job.needs)}"
-    assert starts() and starts(results={key: "skipped" for key in ("unit", "tests", "web", "installers", "image", "spec")}), "CI-34: a job with nothing to test keeps the image back"
+    assert {"unit", "tests", "web", "installers", "image", "lint", "trace", "architecture", "spec", "changes"} <= others, f"the tests and checks run in no job beside it: {others}"
+    assert starts(results={key: "skipped" for key in others - {"changes"}}), "CI-57: a job that a push to the default branch does not run keeps the image back"
+    assert set(job.needs) == others, f"CI-47: it does not wait for {others - set(job.needs)}"
     for key in others:
         for result in ("failure", "cancelled"):
-            assert not starts(results={key: result}), f"CI-34: the image is pushed though {key} ended as {result}"
+            assert not starts(event("schedule"), results={key: result}), f"CI-47: the image is pushed though {key} ended as {result}"
     assert not starts(cancelled=True), "CI-19: it runs in a cancelled run"
     soft = [f"{name}: {key}" for name, key, lines in every_job() if name == job.workflow and any("continue-on-error" in line for line in lines)]
-    assert not soft, f"CI-34: a failure of these does not show: {soft}"
+    assert not soft, f"CI-47: a failure of these does not show: {soft}"
 
 
 @pytest.mark.parametrize("fault", ["docker build", "docker push .*:[0-9a-f]{40}$", "docker push .*:main$", "docker tag", "^gh "],

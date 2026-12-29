@@ -621,11 +621,12 @@ It has no list of what is still to do: nothing passes but the exceptions of CMP-
 - **The web server's recipe and configuration** go to `drivers/web`, whose container it is: its manifest names the recipe, and the lower layer builds what a manifest names. A name that is an ordinary word too (`github`, `web`) says so in its manifest, so the check has no list.
 - **The compose file's drivers** come from their manifests (CMP-14): `driver.json` gets `containers`. Root renders the file from the host's part it runs from, as it reads the manifests' flags today, gives each container that passes requests on by a container's name its `ndots:0` ([why](../drivers/web/spec/ARCHITECTURE.md#a-name-that-nobody-has)), and what may stand in the result is checked as ever (STK-14).
 
-**Which tests run when** (CI-03, CI-05, CI-10, CI-52 to CI-55):
+**Which tests run when** (CI-03, CI-05, CI-10, CI-52 to CI-55, CI-57):
 
 | Event | Runs |
 |---|---|
-| a push | the unit tests of the changed components; the checks of the architecture |
+| a push to the default branch | no test and none of the checks beside the tests: only the images that have changed are built, looked into and pushed, then the archive |
+| a push to another branch than the default one | the unit tests of the changed components; the checks of the architecture |
 | a pull request that is a draft | nothing more |
 | ready: a plugin, an agent, `web` or `drivers/cli` alone | its own unit, integration and acceptance tests |
 | ready: `drivers/web`; `drivers/orchestrator` | its own and `web`'s; its own and the orchestrator plugin's |

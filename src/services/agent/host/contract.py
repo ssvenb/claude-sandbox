@@ -1,4 +1,4 @@
-"""The agent service's shared part (CI-55): its ops, each with its arguments, by which whoever is built on the service asks it. What each does and
+"""The agent service's shared part (SVC-89): its ops, each with its arguments, by which whoever is built on the service asks it. What each does and
 who may ask it is daemon.py's, beside this file; what every service has besides is the service interface's (SVC-15, SVC-35, SVC-36)."""
 from __future__ import annotations
 

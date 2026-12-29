@@ -5,7 +5,7 @@
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 AS base
-# Every package in the newest version there is, those of the base image too (CI-47).
+# Every package in the newest version there is, those of the base image too.
 RUN --mount=type=bind,source=certificates,target=/run/of-the-host \
     printf 'Acquire::https::CAInfo "/run/of-the-host/host.crt";\n' >/etc/apt/apt.conf.d/of-the-host \
     && apt-get update && apt-get dist-upgrade -y && apt-get install -y --no-install-recommends python3 ca-certificates \

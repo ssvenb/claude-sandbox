@@ -44,7 +44,7 @@ LAUNCHER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 OPTION = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z_]*)+")  # its first word the name of the driver it is of
 
-# `pages`: it hands out the web UI's pages (CI-53); `ordinaryWord`: its name is a word of the language too (CMP-09); `containers`, `networks`, `published`: root's stack.py checks them as it makes the compose file (CMP-14).
+# `pages`: it hands out the web UI's pages (CMP-22); `ordinaryWord`: its name is a word of the language too (CMP-09); `containers`, `networks`, `published`: root's stack.py checks them as it makes the compose file (CMP-14).
 TOP_KEYS = {"name", "description", "flags", "launchers", "containers", "networks", "published", "pages", "ordinaryWord"}
 LAUNCHER_KEYS = {"name", "command"}
 FLAG_KEYS = {"name", "value", "help", "option", "excludes", "repeat"}

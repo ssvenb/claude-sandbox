@@ -51,7 +51,7 @@ READY = 60  # seconds the containers have to be ready
 LOOK = 1.0  # seconds between two looks at them
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
 RECIPE = Path(__file__).with_name("images.Dockerfile")
-LISTED = "images.json"  # in what the archive was unpacked to: {image: its digest} (CI-49)
+LISTED = "images.json"  # in what the archive was unpacked to: {image: its digest} (STK-05)
 # Where systems keep the authorities they trust (STK-16): the first there is.
 STORES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
 CERTIFICATES = Path("/usr/local/share/ca-certificates")  # where root adds one by hand (STK-37)

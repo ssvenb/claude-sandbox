@@ -27,12 +27,13 @@ def beside(component: str) -> tuple[Path, Path]:
 
 
 def component_of(test: Path) -> str | None:
-    """The component whose unit or integration tests a test file is among; None for its acceptance tests, which take the checkout as it is, and for the root's."""
+    """The component whose unit or integration tests a test file is among; None for its acceptance tests, which take the checkout as it is, for the root's, and for the
+    examples', which set the real plugins, agents and drivers up together and are built on them all (CMP-22)."""
     try:
         parts = Path(test).resolve().relative_to(REPO).parts
     except ValueError:
         return None
-    if parts[0] == "tests" or "tests" not in parts or "acceptance" in parts:
+    if parts[0] in ("tests", "examples") or "tests" not in parts or "acceptance" in parts:
         return None
     return "/".join(parts[:parts.index("tests")])
 

@@ -1,18 +1,12 @@
 """The example configuration and roles (examples/), as the files they are copied into hold them: each passes the checks of its scope, with the plugins, the
-agents and their settings that it names, and the roles' briefings say what is asked of them. What the requirements say of them, bullet by bullet: tests/acceptance/test_example_*.py."""
-import contextlib
+agents and their settings that it names, and the roles' briefings say what is asked of them. What the requirements say of them, bullet by bullet: ../acceptance/test_example_*.py. What runs with them: ../integration."""
 import json
 import os
 import shutil
-import signal
-import socket
 import subprocess
-import urllib.request
 
 import pytest
-from support.harness import REPO, settings_folder
-
-from acceptance.services import Block
+from support.harness import REPO
 
 from interfaces.driver.host import catalog, checks, scopes
 
@@ -48,17 +42,6 @@ def test_the_example_config_passes_the_declared_types(tmp_path, monkeypatch):
     file.write_text(json.dumps({"cribl": {"type": "api-key"}, "coder": {"type": "github-app"}, "data": {"type": "gcp-service-account"}}))
     with pytest.raises(ValueError, match=r"routes\[1\]\.auth\.credential: no api-key or oauth2-client or gcp-service-account called 'azure-openai' in .* \(there: cribl, data\)"):
         check()
-
-
-def test_example_project_config_is_accepted(sb):
-    """.claude-sandbox.example.json is documentation, so it must at least load and validate."""
-    file = settings_folder(sb.env) / "auth.json"  # the authentications it names, complete ones: they are entered with it
-    file.parent.mkdir(parents=True, exist_ok=True)
-    google = {"type": "gcp-service-account", "serviceAccount": "a@p.iam.gserviceaccount.com"}
-    file.write_text(json.dumps({"cribl": {"type": "oauth2-client", "tokenUrl": "https://x.example/token", "clientId": "c", "clientSecret": "s"}, "azure-openai": {"type": "api-key", "key": "k"},
-                                "gcs-reader": google, "data": google, "coder": {"type": "github-app", "appId": "1"}}))
-    sb.config(json.loads((REPO / "examples/.claude-sandbox.example.json").read_text()))  # each key where it belongs
-    sb.staged().ok()
 
 
 EXAMPLES = REPO / "examples"
@@ -136,7 +119,8 @@ def test_the_example_orchestrator_waits_on_its_sessions_sees_ci_through_and_dele
     assert "`git merge-tree --write-tree --name-only origin/BASE origin/BRANCH`" in flat  # ORC-107
     assert "the quality engineer where every conflicted file lies under its push paths" in flat  # ORC-107
     assert "the PoC engineer where every conflicted file lies under `lab/`" in flat  # ORC-107
-    assert "the coder where none lies under either" in flat  # ORC-107
+    assert "the requirements engineer where every conflicted file lies under `.github/spec/`" in flat  # ORC-107
+    assert "the coder where none lies under any of these" in flat  # ORC-107
     assert "resume it (`resume_session`) where it has ended" in flat  # ORC-107
     finishing = briefing[briefing.index("## Finishing"):]
     assert "Right after giving that summary, delete every session you started (`delete_session`" in finishing  # ORC-106
@@ -245,8 +229,8 @@ def test_the_example_coder_implements_its_branch_document_changes_before_the_tas
     before = " ".join(_section(_briefing("coder"), "## Before you start", "## Scope").split())
     assert "`git diff origin/HEAD...HEAD -- ':(glob)**/spec/*.md'`" in before
     assert "uncommitted changes to them too" in before
-    assert ("If there are any, implement them first, and only then the task's message: every added or changed "
-            "requirement, security rule or architectural decision") in before
+    assert ("If there are any, implement them first, but for what of them is to be changed under `.github/`, which is the quality "
+            "engineer's, and only then the task's message: every added or changed requirement, security rule or architectural decision") in before
 
 
 def test_the_example_orchestrator_does_not_name_requirement_ids_the_branch_holds():
@@ -263,6 +247,8 @@ def test_the_example_orchestrator_skips_the_requirements_and_quality_engineers_w
     assert ("Skip steps 1 and 2 where the task changes no requirement (a bug fix, a change the requirements already "
             "cover)") in workflow
     assert "the coder then works on a branch of its own, from the task" in workflow
+    assert ("where such a task changes a file under `.github/` outside `.github/spec/`, skip step 1, the requirements engineer, alone: start the "
+            "`quality-engineer` session on a branch of its own with the task, and the coder after it on that branch.") in workflow
 
 
 def test_the_example_orchestrator_takes_research_and_poc_work_through_an_integration_branch():
@@ -361,39 +347,6 @@ def test_this_projects_demo_setup_enters_a_demo_of_its_own_layers(checked, tmp_p
     checked(demo, "project")
 
 
-def test_this_projects_demo_starts_and_takes_what_its_setup_enters(tmp_path):
-    """The command and the setup as they are, but for the pages' build and the environment's: the services, the job executor and the web UI come up, and the group, the project and the session are entered.
-    With ports, a home and programs of its own, no `docker` among them and no broker: nothing of it reaches a sandbox that this machine really has."""
-    server = json.loads((EXAMPLES / "projects/claude-sandbox.json").read_text())["plugins"]["dev-server"]
-    [setup], (builds, starts, command) = server["demoSetup"], server["command"].partition("P=$PWD/.venv/bin/python")
-    assert builds == "npm run build --prefix web && uv sync --frozen --no-dev --group drivers --inexact && "
-    block = Block()
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = str(s.getsockname()[1])
-    tools = tmp_path / "bin"
-    tools.mkdir()
-    for tool in ("sh", "env", "curl", "sleep", "mkdir", "dirname", "readlink", "git", "jq", "nohup"):
-        (tools / tool).symlink_to(shutil.which(tool))
-    env = {"HOME": str(tmp_path / "home"), "PATH": str(tools), "LANG": "C.UTF-8", "CLAUDE_SANDBOX_SERVICES": block.value, "CLAUDE_SANDBOX_BROKER": "", "CLAUDE_SANDBOX_STACK": ""}
-    ours = lambda text: text.replace("8790", port).replace("/tmp/demo-session.log", str(tmp_path / "asked"))  # noqa: E731
-    with open(tmp_path / "said", "wb") as said:
-        demo = subprocess.Popen(["sh", "-c", ours(starts + command)], cwd=block.tree(), env=env, stdin=subprocess.DEVNULL, stdout=said, stderr=said, start_new_session=True)
-    try:
-        asking = ["sh", "-c", ours(setup).removesuffix(" &")]
-        done = subprocess.run(asking, env=env, stdin=subprocess.DEVNULL, timeout=60, check=False)
-        why = (tmp_path / "said").read_text()[-3000:] + (tmp_path / "asked").read_text()[-1500:]
-        assert done.returncode == 0, why
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=20) as answer:
-            state = json.load(answer)
-        assert state["project_groups"] == {"demo": "demo"} and [s["project"] for s in state["sessions"]] == ["demo"], why
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(demo.pid, signal.SIGKILL)
-        demo.wait()
-        block.release()
-
-
 def test_the_example_orchestrator_starts_every_session_at_low_effort():
     """ORC-150: it always names an effort, low unless the task is complex, higher only with the user's word."""
     briefing = json.loads((EXAMPLES / "roles/lead.json").read_text())["lead"]["briefing"]
@@ -437,7 +390,7 @@ def test_the_example_quality_engineer_writes_a_first_draft_of_acceptance_tests_t
     flat = " ".join(_briefing("quality-engineer").split())
     assert "`git diff origin/HEAD...HEAD -- ':(glob)**/spec/REQUIREMENTS.md' ':(glob)**/spec/SECURITY.md'`" in flat  # ORC-133: its branch's
     assert "through the interface the requirement names" in flat  # ORC-133
-    assert "In the `acceptance/` folder of the component the requirement concerns" in flat  # ORC-133, CI-01
+    assert "In the `acceptance/` folder of the component the requirement concerns (`<component>/tests/acceptance/`;" in flat  # ORC-133
     assert "a first draft of acceptance tests before the code exists" in flat  # ORC-133
     assert "Do not check whether the tests of your first draft fail on the code as it is." in flat  # ORC-134
     assert "None may cause an import or collection error, on the code without the requirement either" in flat  # ORC-134
@@ -448,12 +401,12 @@ def test_the_example_quality_engineer_pushes_only_acceptance_tests_and_reports_i
     """ORC-135, ORC-136, ORC-259, ORC-306."""
     token = _token("quality-engineer")
     assert token["allowedPaths"] == ["**/acceptance/**", ".github/**"]  # ORC-135
-    assert token["deniedPaths"] == ["lab/**"]  # ORC-259: no acceptance/ folder under lab/
+    assert token["deniedPaths"] == [".github/spec/**", "lab/**"]  # ORC-135, ORC-259: no acceptance/ folder under lab/
     assert (token["permissions"]["contents"], token["permissions"]["workflows"]) == ("write", "write")
     assert token["permissions"]["actions"] == "read"  # it reads its CI run
     flat = " ".join(_briefing("quality-engineer").split())
-    assert "The only files you change lie in `acceptance/` folders outside `lab/` and under `.github/`." in flat  # ORC-135, ORC-259
-    assert "CI runs none of your acceptance tests on a push" in flat  # ORC-136, CI-10
+    assert "The only files you change lie in `acceptance/` folders outside `lab/` and under `.github/` outside `.github/spec/`, whether or not the repository has that folder." in flat  # ORC-135, ORC-259
+    assert "CI runs none of your acceptance tests on a push" in flat  # ORC-136
     assert "After each push, end your turn until you are messaged that CI has finished on its head commit." in flat  # ORC-136
     assert "Name in your final message each acceptance test you could not run locally (such as one that needs a built image) and why." in flat  # ORC-306
     assert "Open no pull request." in flat
@@ -528,7 +481,7 @@ def test_the_example_orchestrator_leaves_the_review_cycle_to_the_coder_and_the_r
 
 
 def test_the_example_reviewer_checks_the_acceptance_tests_pass_once_the_pull_request_is_ready():
-    """ORC-142: a draft runs no acceptance tests (CI-05)."""
+    """ORC-142: a draft runs no acceptance tests (ORC-143)."""
     tests = " ".join(_section(_briefing("reviewer"), "## Tests", "## Real coding issues").split())
     assert "once the pull request is marked ready for review, does not pass on the head commit" in tests
 
@@ -539,7 +492,7 @@ def test_the_example_orchestrator_runs_the_quality_engineer_before_the_coder_and
     step = flat[flat.index("**Acceptance tests.**"):flat.index("**Code.**")]
     assert "A `quality-engineer` session" in step and "the requirements engineer's branch" in step  # ORC-139
     assert "Name in its task the quality engineer's head commit and the acceptance tests it wrote, as a first draft" in flat  # ORC-139: handed on
-    assert "A coder's question about an acceptance test or a file under `.github/` goes to the quality engineer" in flat  # ORC-140
+    assert "A coder's question about an acceptance test or a file under `.github/`, a fix or a requested change there included, goes to the quality engineer" in flat  # ORC-140
     assert ("with its new head commit where it changed them, and name that commit to the reviewer session too where you have "
             "started one on that pull request already.") in flat  # ORC-140
 
@@ -568,12 +521,12 @@ def test_the_example_reviewer_holds_the_acceptance_tests_to_the_quality_engineer
 def test_the_example_quality_engineer_owns_ci_and_its_stages_in_any_repository():
     """ORC-143: the layout and the two stages, the integration stage on a pull request that is not a draft."""
     flat = " ".join(_briefing("quality-engineer").split())
-    assert "You own CI: the workflows and everything else under `.github/` (such as the scripts CI runs). No one else changes them." in flat
+    assert "You own CI: the workflows and everything else under `.github/` (such as the scripts CI runs and CI's own tests) but `.github/spec/`, the requirements engineer's. No one else changes them." in flat
     layout = flat[flat.index("## Test layout and CI"):flat.index("## Where the tests go")]
     for part in ("`<component>/tests/unit/`", "`<component>/tests/integration/`", "`<component>/tests/acceptance/`",
                  "on every push: the unit tests of each component the branch changes outside its `acceptance/` folder",
                  "whether or not it has a pull request, and no integration or acceptance tests",
-                 "in the integration stage: the integration and acceptance tests of each component changed and of each component that depends on one changed",
+                 "in the integration stage: the unit, integration and acceptance tests of each component changed and of each component that depends on one changed",
                  "That stage runs on a pull request that is not a draft.",
                  "where they lack one, add it"):
         assert part in layout, part
@@ -599,3 +552,16 @@ def test_the_example_coder_waits_for_the_review_once_it_opened_its_draft():
     finishing = " ".join(_section(_briefing("coder"), "## Finishing", None).split())
     assert ("Once you have opened a draft pull request, end your turn: you will be messaged when its CI has "
             "finished and when the reviewer reviews its head commit") in finishing
+
+
+def test_the_example_roles_have_changes_under_github_made_by_the_quality_engineer_and_seen_through_by_the_coder():
+    """ORC-309, ORC-310, ORC-311."""
+    lead, coder, engineer = (" ".join(_briefing(role).split()) for role in ("lead", "coder", "quality-engineer"))
+    assert ("Have every change under `.github/` outside `.github/spec/` made by a `quality-engineer` session, tests and implementation alike, "
+            "before you start the coder on the same branch.") in lead  # ORC-310
+    assert "say in the coder's task that it has only to open the pull request and see it through CI and review" in lead  # ORC-310
+    assert "Where all that your branch and your task change lies under `.github/`, change no file" in coder  # ORC-309
+    assert "ask your user for it, naming the file and what has to change, once you have turned a pull request marked ready for review back into a draft" in coder  # ORC-309
+    assert "Count it as your own fix once you are told that it is pushed." in coder  # ORC-309
+    assert "with one exception: under `.github/` outside `.github/spec/` you make yourself each change that your task or a requirement" in engineer  # ORC-311
+    assert "write the tests of every kind first (unit, integration and acceptance) and then the implementation, so that they pass" in engineer  # ORC-311

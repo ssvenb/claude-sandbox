@@ -1,5 +1,5 @@
 """Nobody names a component that it is not built on (REQUIREMENTS.md, "Components": CMP-07 to CMP-10): every tracked file is read, comments, documents, models and tests
-too, for the names that the repository itself gives its plugins, agents, drivers and the pages (CMP-08), and each found where it may not be is named
+too, for the names that the repository itself gives its plugins, agents, drivers, the pages, its CI and the examples (CMP-08), and each found where it may not be is named
 by its file, its line and the component. There is no list of what is still to be cleared; what may name another all the same is EXCEPTIONS, and one that nothing
 needs any more fails the check too."""
 from __future__ import annotations
@@ -107,7 +107,7 @@ def names(root: Path) -> Names:
             words.setdefault(word, set()).add(c)
     if (root / ci.PAGES).is_dir():  # whose folder is an ordinary word: a path within it names it
         forms.append((re.compile(rf"(?<![\w.$}}>*/-])(?:\.{{1,2}}/|\$\{{?\w+\}}?/)*{ci.PAGES}/[\w.*{{]"), ci.PAGES, (f"{ci.PAGES}/",)))
-    for c in [*every, *[ci.PAGES] * (root / ci.PAGES).is_dir()]:
+    for c in [*every, *ci.TOPS]:
         for document in ci.DOCUMENTS:
             if (file := root / c / "spec" / document).is_file():
                 ids.update(dict.fromkeys(REQUIREMENT.findall(file.read_text()), c))
@@ -145,9 +145,7 @@ def exceptions(root: Path) -> list[Exception_]:
         Exception_("src/services/delegation/", three_layers("")), *(Exception_(f"{d}/", three_layers("plugins/")) for d in sorted(three_layers("drivers/")(root))),
         # it hands out the pages where it is started from a checkout, and its container's web server is built with them
         *(Exception_(f"{d}/", lambda _: {ci.PAGES}) for d in pages_driver(root)),
-        # the example projects, groups and roles are settings that switch plugins and agents on
-        Exception_("examples/"), Exception_("spec/REQUIREMENTS.md", under="Example roles"), Exception_("spec/models/example-roles/"), Exception_("tests/acceptance/test_example_"),
-        # the real ones together (CI-54)
+        # the real ones together (CMP-12)
         Exception_("tests/real/"),
         # a model of the root's, with its README, holds requirements of several components against each other: their headings and IDs, and nothing else; and the list of the highest IDs
         Exception_("spec/models/", line=r'"[^"]*\.md: [^"]*"|[A-Z]+-\d+(@[0-9a-f]{12})?'),
@@ -211,6 +209,16 @@ def mentions(root: Path) -> list[str]:
                 else:
                     wrong.append(f"{path}:{n}: names {' and '.join(sorted(components))}, by {written!r}")
     return wrong + [f"{e.where}: the exception for it{f' under {e.under!r}' if e.under else ''} is needed by nothing any more" for e in excepted if e not in needed]
+
+
+def test_CMP_08_the_requirements_of_every_folder_that_is_a_component_are_names_of_it(tmp_path):
+    """The pages', CI's and the examples'; of the last two no path is a name (CMP-09)."""
+    for n, top in enumerate(ci.TOPS):
+        (tmp_path / top / "spec").mkdir(parents=True)
+        (tmp_path / top / "spec/REQUIREMENTS.md").write_text(f"- **ZZ-0{n}** It shall.\n")
+    known = names(tmp_path)
+    assert known.ids == {f"ZZ-0{n}": top for n, top in enumerate(ci.TOPS)}
+    assert known.of(f"{ci.CI}/x.py and {ci.EXAMPLES}/y.json") == {}
 
 
 def test_CMP_07_nobody_names_a_component_that_it_is_not_built_on():

@@ -1,5 +1,5 @@
 """The requirements' model check (spec/check.py), on small models of their own: SPEC-01 to SPEC-25, SPEC-48 to SPEC-50 and CMP-03 to CMP-05. That the repository's own
-models pass is the check's own run in CI (SPEC-10)."""
+models pass is the check's own run in CI."""
 import importlib.util
 import os
 import re
@@ -117,7 +117,7 @@ def test_spec_04_the_hash_command_gives_each_requirements_reference(tmp_path, ca
     assert capsys.readouterr().out.strip() == f"AA-01@{check.digest('When `a`, the thing shall do x.')}"
 
 
-# --- SPEC-06..SPEC-11, SPEC-23..SPEC-25: models, sections, CI, limits --------------------------------------
+# --- SPEC-06..SPEC-08, SPEC-23..SPEC-25: models, sections, CI, limits --------------------------------------
 
 def test_spec_06_a_model_in_step_with_its_text_and_free_of_findings_passes(tmp_path, capsys):
     model = HEAD + "(clause {AA-01} a (x yes))\n(clause {AA-02} (and b (not a)) (x no))\n"

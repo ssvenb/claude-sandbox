@@ -410,8 +410,8 @@ def test_WEB_335_the_command_that_updates_it_has_the_flags_it_was_installed_with
     assert beside == "# with OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET, OAUTH2_PROXY_COOKIE_SECRET, HTTPS_PROXY set as before" and command == "./install.sh --sign-in box.example.com --env HTTPS_PROXY"
 
 
-def test_WEB_335_CI_49_out_of_the_archive_the_newest_is_fetched_and_unpacked_and_installed_out_of(api, monkeypatch, tmp_path):
-    """The commands themselves, in a shell, with the archive as CI makes it (CI-36) at another address."""
+def test_WEB_335_out_of_the_archive_the_newest_is_fetched_and_unpacked_and_installed_out_of(api, monkeypatch, tmp_path):
+    """The commands themselves, in a shell, with the archive as CI makes it at another address."""
     import subprocess
     monkeypatch.setattr(system, "UPDATE", [])
     system.installed_with([["--port", "1"]], from_archive=True)

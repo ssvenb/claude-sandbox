@@ -52,6 +52,7 @@ def test_the_server_serves_the_api_behind_front_on_its_socket(uvicorn, tmp_path,
         assert isinstance(app, front.Front) and app.app is main.app and app.c.hosts == server.hosts == {"127.0.0.1", "localhost", "[::1]", "box.vpn.example"}
         assert app.c.subdomains is False
         assert server.uvicorn.config.lifespan == "off" and server.server_address[1] > 0
+        assert server.uvicorn.config.ws_ping_interval < 15 and server.uvicorn.config.ws_ping_timeout is None  # WEB-347
         server.serve_forever()
         assert server.uvicorn.ran == [[server.sock]] and server.done.is_set()
         server.shutdown()

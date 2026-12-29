@@ -5,7 +5,7 @@ import type { Session } from '@ui/api/types';
 import { useChatSession } from '@ui/hooks/useChatSession';
 import type { YouRecord } from '@ui/lib/transcript';
 import { LEAVE } from '@ui/plugins';
-import { FakeEventSource, item, project, REFUSED, refusal, serve, session, state } from '@testing/fixtures';
+import { FakeWebSocket, item, project, REFUSED, refusal, serve, session, state } from '@testing/fixtures';
 import { answering } from '@testing/notices';
 
 const mine = session({ id: 'ab12', run_id: 'r1', branch: 'feat/r1' });
@@ -18,7 +18,7 @@ const snapshot = (s: Session = mine, over: Partial<Snapshot> = {}): Snapshot =>
 /** The page for session ab12, its stream open and its snapshot in. */
 async function opened(snap = snapshot()) {
   const hook = renderHook(() => useChatSession('ab12'));
-  const stream = FakeEventSource.sources[0]!;
+  const stream = FakeWebSocket.sockets[0]!;
   await act(async () => stream.send(snap));
   return { hook, result: hook.result, stream };
 }
@@ -26,8 +26,8 @@ const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); 
 
 describe('useChatSession', () => {
   beforeEach(() => {
-    FakeEventSource.sources = [];
-    vi.stubGlobal('EventSource', FakeEventSource);
+    FakeWebSocket.sockets = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
     server = serve({
       'GET /api/state': state([mine]),
       'GET /api/projects/demo': project({ lists: [{ title: 'PRs', items: [item({ url: 'pr', branch: 'feat/r1' }), item({ url: 'other', branch: 'feat/r2' }), item({ url: 'named', run_id: 'r1' })] }] }),
@@ -41,7 +41,7 @@ describe('useChatSession', () => {
 
   it("draws the conversation from the session's stream, and the pull requests on its run's branch (its record's, SET-82; none a plugin names the run for, PLG-67)", async () => {
     const { result, stream } = await opened(snapshot(mine, { events: [{ type: 'user', text: 'Hi' }] }));
-    expect(stream.url).toBe('/api/sessions/ab12/events');
+    expect(stream.url).toBe(`ws://${location.host}/api/sessions/ab12/events`);
     expect(result.current.transcript.log).toMatchObject([{ kind: 'you', text: 'Hi' }]);
     const before = result.current.version;
     await act(async () => stream.send({ type: 'text', id: 't', text: 'Hello' }));
@@ -61,37 +61,77 @@ describe('useChatSession', () => {
   it('closes the stream once the session is over, or was already', async () => {
     const { stream } = await opened();
     await act(async () => stream.send({ type: 'exit', code: 0 }));
-    expect(FakeEventSource.sources).toEqual([]);
-    FakeEventSource.sources = [];
-    renderHook(() => useChatSession('ab12'));
-    await act(async () => FakeEventSource.sources[0]!.send(snapshot({ ...mine, exit: 1 })));
-    expect(FakeEventSource.sources).toEqual([]);
+    expect(FakeWebSocket.sockets).toEqual([]);
+    for (const over of [snapshot({ ...mine, exit: 1 }), snapshot(mine, { events: [{ type: 'exit', code: 1 }] })]) {  // the server's list may lag behind
+      renderHook(() => useChatSession('ab12'));
+      await act(async () => FakeWebSocket.sockets[0]!.send(over));
+      expect(FakeWebSocket.sockets).toEqual([]);
+    }
   });
 
-  it("is gone, and leaves, once the server no longer lists the session", async () => {
+  it("draws the conversation anew from the new WebSocket's snapshot after a loss, nothing twice (WEB-351)", async () => {
+    vi.useFakeTimers();
+    try {
+      const hi = { type: 'user', text: 'Hi' } as const, hello = { type: 'text', id: 't', text: 'Hello' } as const;
+      const { result, stream } = await opened(snapshot(mine, { events: [hi] }));
+      await act(async () => { stream.send(hello); stream.end(); });
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      const [again] = FakeWebSocket.sockets;
+      expect(again).toBeDefined();
+      await act(async () => again!.send(snapshot(mine, { events: [hi, hello, { type: 'text', id: 'u', text: 'Missed' }] })));
+      expect(result.current.transcript.log.map(r => 'text' in r && r.text)).toEqual(['Hi', 'Hello', 'Missed']);
+      expect(result.current.gone).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is gone, and leaves, on the code 4404 alone, whatever else can be asked (WEB-352)', async () => {
     const left = vi.fn();
     addEventListener(LEAVE, left);
     const { result, stream } = await opened();
-    server.routes['GET /api/state'] = state([]);
-    await act(async () => stream.fail(true));
-    await flush();
+    server.routes['GET /api/state'] = new Error('down');
+    await act(async () => stream.end(4404));
     expect(result.current.gone).toBe(true);
+    expect(FakeWebSocket.sockets).toEqual([]);
     expect(left).toHaveBeenCalled();
     expect(window.close).toHaveBeenCalled();
     removeEventListener(LEAVE, left);
   });
 
-  it('stays when the server cannot be asked, or the stream will reconnect', async () => {
-    const { result, stream } = await opened();
-    await act(async () => stream.fail(false));
-    server.routes['GET /api/state'] = new Error('down');
-    await act(async () => stream.fail(true));
-    await flush();
-    expect(result.current.gone).toBe(false);
+  it('is gone once the server no longer lists the session', async () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = await opened();
+      server.routes['GET /api/state'] = state([]);
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(result.current.gone).toBe(true);
+      expect(FakeWebSocket.sockets).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays, and tries on, while the server cannot be asked, its conversation there or not yet (WEB-351)', async () => {
+    vi.useFakeTimers();
+    try {
+      server.routes['GET /api/state'] = new Error('down');
+      const { result } = renderHook(() => useChatSession('ab12'));
+      for (const snap of [null, snapshot(), null]) {
+        const stream = FakeWebSocket.sockets[0]!;
+        await act(async () => { if (snap) stream.send(snap); stream.end(); });
+        await act(() => vi.advanceTimersByTimeAsync(5000));
+        expect(result.current.gone).toBe(false);
+        expect(FakeWebSocket.sockets).toHaveLength(1);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves when another page deleted the session', async () => {
     await opened();
+    vi.mocked(window.close).mockClear();
     const other = new BroadcastChannel('sandbox-tabs');
     other.postMessage(session({ id: 'someone else' }));
     other.postMessage(mine);
@@ -224,7 +264,7 @@ describe('useChatSession', () => {
     const { result, stream } = await opened(snapshot({ ...mine, exit: 0 }));
     vi.mocked(window.close).mockClear();
     await act(() => result.current.resume());
-    await act(async () => stream.fail(true));  // a poll before the page has reloaded
+    await act(async () => stream.end(4404));  // told before the page has reloaded
     await flush();
     expect(result.current.gone).toBe(false);
     expect(window.close).not.toHaveBeenCalled();
@@ -238,7 +278,7 @@ describe('useChatSession', () => {
     expect(notices.said).toContain(REFUSED);
     expect(location.hash).toBe(before);  // this ended session's page, as it was
     server.routes['GET /api/state'] = state([]);  // not resumed: once it is gone, so is this tab
-    await act(async () => stream.fail(true));
+    await act(async () => stream.end(4404));
     await flush();
     expect(result.current.gone).toBe(true);
   });
@@ -268,9 +308,9 @@ describe('useChatSession', () => {
     const { result } = await opened(snapshot(child));
     await flush();
     expect(result.current.startedBy).toBe('Started by orchestrator ffffff (Split it up)');
-    FakeEventSource.sources = [];
+    FakeWebSocket.sockets = [];
     const group = renderHook(() => useChatSession('o1'));
-    await act(async () => FakeEventSource.sources[0]!.send(snapshot(orchestrator)));
+    await act(async () => FakeWebSocket.sockets[0]!.send(snapshot(orchestrator)));
     await flush();
     expect(group.result.current.startedBy).toBe('');
     expect(server.calls.filter(([key]) => key.startsWith('GET /api/projects/'))).toEqual([['GET /api/projects/demo', undefined]]);  // the child's only

@@ -5,6 +5,8 @@ import io
 import json
 import os
 import shutil
+import ssl
+import subprocess
 import types
 from pathlib import Path
 
@@ -390,6 +392,21 @@ def test_STK_16_the_hosts_store_is_the_first_there_is_and_nothing_where_there_is
     assert stack.authorities().endswith("ller\nB\n")
     monkeypatch.setattr(stack, "STORES", (str(tmp_path / "a"),))
     assert stack.authorities() == ""
+
+
+def test_STK_45_a_certificate_that_the_hosts_store_holds_in_der_is_handed_over_as_pem(monkeypatch, tmp_path):
+    """update-ca-certificates joins the files of /usr/local/share/ca-certificates as they are, one in DER among them, and root's program takes a text alone."""
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Test CA", "-days", "1", "-keyout", tmp_path / "key", "-out", tmp_path / "ca.pem"], check=True, capture_output=True)
+    pem = (tmp_path / "ca.pem").read_text()
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    store = tmp_path / "store"
+    monkeypatch.setattr(stack, "STORES", (str(store),))
+    store.write_bytes(b"# ours\n" + pem.encode() + der + der + b"\n" + pem.encode() + der)
+    found = stack.authorities()
+    assert "\0" not in found and found.startswith(f"# ours\n{pem}")
+    assert [ssl.PEM_cert_to_DER_cert(f"{one.lstrip()}-----END CERTIFICATE-----") for one in found.removeprefix("# ours\n").split("-----END CERTIFICATE-----")[:-1]] == [der] * 5
+    store.write_bytes(pem.encode() + der[:-9])  # cut short: no certificate, and the rest stays as it was
+    assert stack.authorities().startswith(pem) and stack.authorities().count("BEGIN CERTIFICATE") == 1
 
 
 def test_INST_109_without_a_flag_it_is_loopback(asked):

@@ -225,6 +225,32 @@ def test_events_that_cannot_be_had_now_are_not_told_of_as_no_session(api, monkey
         assert closed_with(ws) == 1011  # the page tries again (WEB-351)
 
 
+@pytest.mark.parametrize("said, code", [
+    (Failed("the sandbox service does not answer"), 1011),  # it may well have the session: the page tries again (WEB-351)
+    ({"id": "c2", "meta": {"project": "proj"}}, 1011),  # it has: this server hears of it in a moment
+    ({"id": "c2", "meta": {}}, 4404),  # no run of a project's or a group's: never one of this server's
+    (errors.NotFound("no such session"), 4404),
+])
+def test_WEB_349_a_session_this_server_has_not_heard_of_is_none_only_where_the_sandbox_service_says_so(api, monkeypatch, said, code):
+    """A server that starts before the sandbox service answers knows of no session yet, though they run."""
+    def ask(op, sid):
+        assert (op, sid) == ("get", "c2")
+        if isinstance(said, Exception):
+            raise said
+        return said
+    monkeypatch.setattr(sessions.daemon, "ask", ask)
+    state.sessions.clear()
+    with api.websocket_connect("/api/sessions/c2/events") as ws:
+        assert closed_with(ws) == code
+
+
+def test_WEB_349_a_session_deleted_here_is_none_though_the_sandbox_service_still_has_it(api, monkeypatch):
+    monkeypatch.setattr(sessions, "dropped", {"c2"})
+    monkeypatch.setattr(sessions.daemon, "ask", lambda op, sid: {"id": sid, "meta": {"project": "proj"}})
+    with api.websocket_connect("/api/sessions/c2/events") as ws:
+        assert closed_with(ws) == 4404
+
+
 def test_an_event_for_a_server_that_has_gone_is_dropped():
     async def make():
         return chat_api.Listener()

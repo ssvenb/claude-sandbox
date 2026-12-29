@@ -3,7 +3,7 @@ import asyncio
 import json
 import threading
 
-from domain import errors
+from domain import errors, sessions
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from api import models as m
@@ -37,7 +37,7 @@ async def events(ws: WebSocket, sid: str):
     try:
         # The snapshot and what follows it come from the session daemon in one step, so no event is
         # lost or doubled; a thread hands them on, as reading them blocks.
-        snapshot, following, attached = await asyncio.to_thread(session(sid).events)
+        snapshot, following, attached = await asyncio.to_thread(lambda: sessions.find(sid).events())
     except errors.NotFound:
         return await ws.close(NO_SUCH_SESSION)
     except errors.UNANSWERED:  # the page tries again

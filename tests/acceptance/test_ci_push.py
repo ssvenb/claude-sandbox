@@ -93,7 +93,7 @@ def test_ci_06_ci_57_what_a_push_changes_is_asked_on_every_branch_but_the_defaul
     for name, ref, kind, runs in (("push", "feature", "branch", True), ("push", "main/x", "branch", True), ("push", "main", "tag", True), ("push", "main", "branch", False),
                                   ("pull_request", "1/merge", "branch", False), ("schedule", "main", "branch", False)):
         event = {"event_name": name, "ref_name": ref, "ref_type": kind, "event": {} if name == "schedule" else {"repository": {"default_branch": "main"}}}
-        assert condition(scalar(step, mapping(step)["if"]), {"github": event}) is runs, f"on a {name} of the {kind} {ref}"
+        assert condition(scalar(step, mapping(step)["if"]), dict(github=event)) is runs, f"on a {name} of the {kind} {ref}"
 
 
 # --- CI-03, CI-08: the unit tests of what a push changes, and of nothing else ---------------------------------------------

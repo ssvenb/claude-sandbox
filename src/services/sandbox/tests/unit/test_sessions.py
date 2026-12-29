@@ -439,11 +439,17 @@ def test_SBX_61_a_side_chats_question_is_not_the_sessions():
     assert s.status() == "working"
 
 
-def test_SBX_61_a_question_is_open_after_the_oldest_events_were_dropped(monkeypatch):
-    s = asking("q1")
-    monkeypatch.setattr(sessions, "EVENTS", 1)
-    say(s, {"type": "notice", "text": "later"}, {"type": "status", "state": "working"})
-    assert [e["type"] for e in s.events] == ["notice"] and s.status() == "question"
+def test_SBX_61_an_open_question_is_kept_however_much_comes_after_it_also_for_the_next_daemon(monkeypatch):
+    monkeypatch.setattr(sessions, "EVENTS", 3)
+    s = asking("q1", "q2")
+    say(s, *({"type": "notice", "text": str(i)} for i in range(5)), {"type": "asked", "id": "q1"}, {"type": "status", "state": "working"})
+    s.prompt("one more thing")
+    assert [e.get("text", e["id"] if "id" in e else None) for e in s.events] == ["q2", "3", "4", "one more thing"]  # the latest, and what is open
+    ALL.save()
+    again = taken_back().get(s.id)
+    assert again.status() == "question"
+    say(again, {"type": "asked", "id": "q2"}, {"type": "notice", "text": "5"})
+    assert again.status() == "working" and [e["text"] for e in again.events] == ["4", "one more thing", "5"]
 
 
 def test_SBX_61_the_next_daemon_knows_which_questions_are_open():

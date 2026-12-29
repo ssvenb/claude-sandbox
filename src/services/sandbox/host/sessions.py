@@ -59,7 +59,7 @@ STATES = {"working", "idle", "question"}  # what a chat's agent says it is doing
 RS = b"\x1e"  # leads each chat event on a chat session's stdout; any other line is boot output
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f]")
 BOOT_LINES = 400  # of boot output kept for a client
-EVENTS = 20000  # chat events kept per session, the oldest dropped first
+EVENTS = 20000  # chat events kept per session, the oldest dropped first, but for a question that is open (SBX-61)
 BRIEF = 400  # characters of a value kept in a tool call's brief
 
 
@@ -488,10 +488,16 @@ class Session:
         """To every open page, and into the log when a page opened later needs it too."""
         if keep:
             self.events.append(event)
-            del self.events[:-EVENTS]
+            self._drop_oldest()
         for q in self.listeners:
             q.put(event)
         self.all.changed(self)
+
+    def _drop_oldest(self):
+        """Of the events the latest EVENTS kept, and before them each question that is open: the next daemon knows it by its event, and a
+        page opened later can answer it (SBX-61). Caller holds `lock`."""
+        if (over := len(self.events) - EVENTS) > 0:
+            self.events[:over] = [e for e in self.events[:over] if e["type"] == "ask" and e.get("id") in self.asking]
 
     def _take(self, e):
         """One event from the bridge (or a line of boot output). Caller holds `lock`."""
@@ -789,7 +795,7 @@ class Session:
                     self.lines.pop()
                     self.numbered -= 1
                 raise Failed(f"the message cannot be kept, and is not sent: {e.message}") from None
-            del self.events[:-EVENTS]
+            self._drop_oldest()
             self._tell(event)
             self._tell({"type": "status", "state": self.status()})
             self._go()

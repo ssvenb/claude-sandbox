@@ -376,7 +376,7 @@
 (not-modelled ORC-264@6d5cad87a91a "an experiment's front matter: a standalone fact of lab/, CI's trace check holds it")
 (not-modelled ORC-265@a853c0fc470f "which experiments the lead hands the requirements engineer; that its session starts on the integration branch once they are merged there is ORC-193's clauses")
 (not-modelled ORC-266@25ded77e9cfd "how the requirements engineer cites a PoC: a standalone fact of the requirement's text, CI's trace check holds it")
-(not-modelled ORC-277@91db78b7536c "the coding, researcher and PoC-engineer roles' triggers: a standalone fact of the roles' files; what a message makes the author do is its coder-review and coder-ci steps")
+(not-modelled ORC-277@0083ad3859d7 "the coding, researcher and PoC-engineer roles' triggers: a standalone fact of the roles' files; what a message makes the author do is its coder-review and coder-ci steps")
 (not-modelled ORC-278@7f19f29387cd "the reviewer role's triggers: a standalone fact of the role's file; what a message makes it do is its look step")
 (not-modelled ORC-279@266a4f174b00 "the quality-engineer role's triggers: a standalone fact of the role's file, no step of the review cycle")
 (not-modelled ORC-280@b9b22af266e6 "that the roles wait, watch and poll for nothing but end their turn: the coder-ends-turn and end-turn outcomes of the steps; that the lead watches no branch's CI but learns of it from its triggers: the lead-branch-ci step's premise")

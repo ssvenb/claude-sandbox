@@ -1,5 +1,5 @@
 """Acceptance tests of REQUIREMENTS.md's GW-41 (issue #467): bringing a branch the remote has up to
-date with the branch it was cut from (or origin's default branch), by a merge or a rebase, passes
+date with the branch it was cut from (or the run's target branch, or origin's default branch), by a merge or a rebase, passes
 the branch guard's path check for every file git's automatic three-way merge merges by itself; a
 file that conflicts in that merge, or whose pushed content is not that merge's, still counts as
 changed (GW-13, GW-14), so the push paths (GW-12, GW-15) and denied push paths (GW-16, GW-17) still
@@ -121,16 +121,21 @@ def bring_up_to_date(work, base, how, resolutions, edit=None):
 
 def push(work, base_branch, **paths):
     env = {**GUARDED, **{k: json.dumps(v) if isinstance(v, list) else v for k, v in paths.items()}}
-    if base_branch:
+    if isinstance(base_branch, dict):
+        env.update(base_branch)
+    elif base_branch:
         env["BASE_BRANCH"] = base_branch
     return g("push", "--force", "origin", BRANCH, cwd=work, env=env, check=False)
 
 
 # Where the branch was cut from: main (BASE_BRANCH main, and with none set, origin's default branch
-# main), or an integration branch (BASE_BRANCH integration).
+# main), or an integration branch (BASE_BRANCH integration, or BASE_BRANCH main, which lacks what the
+# integration branch has, and TARGET_BRANCH integration).
+TARGET = {"BASE_BRANCH": "main", "TARGET_BRANCH": "integration"}
 BASES = [pytest.param("main", "main", id="base-main"),
          pytest.param("main", None, id="default-branch"),
-         pytest.param("integration", "integration", id="base-integration")]
+         pytest.param("integration", "integration", id="base-integration"),
+         pytest.param("integration", TARGET, id="target-integration")]
 HOW = ["merge", "rebase"]
 
 
@@ -231,3 +236,17 @@ def test_GW_41_a_conflicted_denied_file_the_coder_resolves_still_counts(tmp_path
     done = push(work, base_branch, PUSH_DENIED_PATHS=QE_PATHS)
     assert done.returncode and CI in done.stderr, done.stderr
     assert APP not in done.stderr, done.stderr
+
+
+# --- the target branch, fetched by the guard itself -----------------------------------------------
+
+@pytest.mark.parametrize("how", HOW)
+def test_GW_41_the_target_branch_is_fetched_before_it_is_merged_with(tmp_path, how):
+    """GW-41, GW-14: the branch is up to date with TARGET_BRANCH integration as origin has it, but the
+    clone's origin/integration is still the older commit: the guard fetches it itself, so src/app.py,
+    which merges cleanly, does not count and the push restricted to **/acceptance/**, .github/** passes."""
+    work = issue_467(tmp_path, "integration")
+    bring_up_to_date(work, "integration", how, {CI: "qe's and base's job"})
+    g("update-ref", "refs/remotes/origin/integration", "origin/main", cwd=work)
+    done = push(work, TARGET, PUSH_PATHS=QE_PATHS)
+    assert done.returncode == 0, done.stderr

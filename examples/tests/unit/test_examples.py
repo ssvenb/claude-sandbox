@@ -369,6 +369,26 @@ def test_the_example_orchestrator_and_requirements_engineer_change_architecture_
             "to a change of it on the user's behalf.") in lead
 
 
+def test_the_example_requirements_engineer_keeps_rules_out_of_architecture_md():
+    """ARCHITECTURE.md holds diagrams, structure and schemas alone (ORC-312); every rule and value is a
+    requirement, also where the task names ARCHITECTURE.md (ORC-313)."""
+    engineer = " ".join(_section(_briefing("requirements-engineer"), "## Where a requirement goes", "## New requirements").split())
+    assert ("Keep `ARCHITECTURE.md` to diagrams, structure and schemas (tables of fields and types), with as little text as "
+            "possible, in the manner of its existing sections.") in engineer
+    assert ("Write each behavioural rule, limit, default value, command and decision into `REQUIREMENTS.md`, as a requirement "
+            "with an ID, and not into `ARCHITECTURE.md`, also where the task itself names `ARCHITECTURE.md` as the file to write to.") in engineer
+
+
+@pytest.mark.parametrize("role", ["coder", "researcher", "poc-engineer"])
+def test_the_example_roles_that_open_pull_requests_are_messaged_of_their_branchs_ci(role):
+    """ORC-277: the triggers for a branch's CI, as the quality engineer and the orchestrator have them."""
+    def branch_triggers(name):
+        triggers = json.loads((EXAMPLES / f"roles/{name}.json").read_text())[name]["triggers"]
+        return [t for t in triggers if t["event"].startswith("github.branch.")]
+    assert [t["event"] for t in branch_triggers(role)] == ["github.branch.ci-passed", "github.branch.ci-failed"]
+    assert branch_triggers(role) == branch_triggers("quality-engineer") == branch_triggers("lead")
+
+
 def _token(role):
     [token] = json.loads((EXAMPLES / f"roles/{role}.json").read_text())[role]["groupSettings"]["personal"]["plugins"]["token-auth"]["tokens"]
     return token

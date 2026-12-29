@@ -1,0 +1,5 @@
+{
+  "parts": [
+    {"part": "the diagram's tab in a browser", "take": ["acceptance/browser"], "needs": "pages", "dist": "load"}
+  ]
+}

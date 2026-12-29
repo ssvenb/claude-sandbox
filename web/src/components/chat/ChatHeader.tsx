@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import type { AgentInfo } from '../../api/events';
 import type { Item, RoleInfo, Session, SessionStatus } from '../../api/types';
 import { keyOf } from '../../lib/items';
-import { cut, isGroupRun, placeName, roleName, SHORT, titled } from '../../lib/session';
+import { cut, isGroupRun, placeName, projectName, roleName, SHORT, titled } from '../../lib/session';
 import { Chip } from '../common/Chip';
 import { HomeLink } from '../common/HomeLink';
 import { Icon } from '../common/Icon';
@@ -47,6 +47,9 @@ export function ChatHeader({ session, gone, info, role, startedBy, state, items,
     );
   }
   if (!session) return <header id="bar" />;
+  // A project group's run started on a project: beside the group, that project and the branch it works on (WEB-345).
+  const on = isGroupRun(session) && session.project ? [projectName(session.project), session.branch] : [];
+  const place = [placeName(session) + (isGroupRun(session) ? ' (project group)' : ''), ...on].filter(Boolean).join(' · ');
   const agent = info.agent && (info.model ? `${info.agent}, ${info.model}` : info.agent);
   return (
     <header id="bar" className={more ? 'open' : ''}>
@@ -54,7 +57,7 @@ export function ChatHeader({ session, gone, info, role, startedBy, state, items,
       <HomeLink />
       <div className="who">
         <b title={cut(session.title || '')}>{titled(session)}</b>
-        <span title={role?.description ?? ''}>{[placeName(session) + (isGroupRun(session) ? ' (project group)' : ''), session.run_id, role && roleName(role), agent].filter(Boolean).join(' / ')}</span>
+        <span title={role?.description ?? ''}>{[place, session.run_id, role && roleName(role), agent].filter(Boolean).join(' / ')}</span>
         {startedBy && <span className="parent" title={startedBy}>{startedBy}</span>}
       </div>
       <span className={'state ' + (state ?? 'ended')}>

@@ -9,7 +9,7 @@ The diagram shows one repository's work, from the lead's plan to the end of the 
 transition is labelled with its condition and the requirements whose clauses give it. A "round" is a
 review that requests changes, one for red CI included (ORC-153). What each role may push (ORC-135,
 ORC-138, ORC-165, ORC-241, ORC-258, ORC-259), what the agents' messages hold and how the requirements
-engineer writes requirements (ORC-166..174) do not depend on these steps, and are not drawn; nor are how the researcher
+engineer writes requirements (ORC-166..174, ORC-312, ORC-313) do not depend on these steps, and are not drawn; nor are how the researcher
 researches and what the reviewer checks on its pull request (ORC-197..206, ORC-208..211), nor how the
 PoC engineer experiments in `lab/`, what the reviewer checks on its pull request and where the lead
 hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259), nor the trace from research

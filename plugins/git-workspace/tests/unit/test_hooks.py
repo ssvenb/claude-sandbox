@@ -328,3 +328,77 @@ def test_a_conflicted_path_counts_however_it_is_resolved(tmp_path):
     commit(work, BASE, ("src/x.py", "both\n2\n3\n4\n"))
     done = git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)
     assert done.returncode and "Outside them: src/x.py" in done.stderr
+
+
+# --- the run's target branch (GW-14, GW-41): what it already has does not count, fetched by the guard ---
+
+TARGET = "integration/x"
+
+
+def merged_into_target(tmp_path, fetched):
+    """The branch, cut from main, changed src/x.py; it was merged into the target branch and is not on
+    origin. The clone has the target branch as `fetched` says: "nothing" of it, an "older" commit of it
+    (main's), or the "newest". A further commit changes docs/a.md, the only place a push may change."""
+    work, env = paths_clone(tmp_path, ["docs/**"])
+    if fetched == "older":
+        git("push", "-q", "--no-verify", "origin", f"main:refs/heads/{TARGET}", cwd=work, env=BASE)
+    commit(work, BASE, ("src/x.py", "reviewed"))
+    git("push", "-q", "--no-verify", tmp_path / "origin.git", f"HEAD:refs/heads/{TARGET}", cwd=work, env=BASE)  # by path: not tracked
+    if fetched == "newest":
+        git("fetch", "-q", "origin", cwd=work, env=BASE)
+    commit(work, BASE, ("docs/a.md", "edited"))
+    return work, {**env, "TARGET_BRANCH": TARGET}
+
+
+@pytest.mark.parametrize("fetched", ["nothing", "older", "newest"])
+def test_what_the_target_branch_has_does_not_count(tmp_path, fetched):
+    """GW-14: the guard fetches the target branch itself."""
+    work, env = merged_into_target(tmp_path, fetched)
+    done = push(work, env)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_target_branch_is_fetched_where_the_clone_fetches_another_branch_alone(tmp_path):
+    """GW-14: a clone of a single branch keeps no other by a plain `git fetch origin <branch>`."""
+    work, env = merged_into_target(tmp_path, "nothing")
+    git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main", cwd=work, env=BASE)
+    done = push(work, env)
+    assert done.returncode == 0, done.stderr
+
+
+def test_what_the_target_branch_lacks_still_counts(tmp_path):
+    work, env = merged_into_target(tmp_path, "newest")
+    commit(work, BASE, ("README", "edited"))
+    done = push(work, env)
+    assert done.returncode and done.stderr.splitlines()[0].endswith("Outside them: README"), done.stderr
+
+
+def test_a_tag_named_as_the_target_branch_stands_for_nothing(tmp_path):
+    """GW-14: only origin's branch counts, not a local tag that git would take `origin/<target>` for."""
+    work, env = merged_into_target(tmp_path, "newest")
+    commit(work, BASE, ("README", "edited"))
+    git("tag", f"origin/{TARGET}", cwd=work, env=BASE)
+    done = push(work, env)
+    assert done.returncode and "Outside them: README" in done.stderr, done.stderr
+
+
+def test_a_failed_fetch_of_the_target_branch_rejects_no_push(tmp_path):
+    """GW-14: the guard goes on with the branch as last fetched, or without it."""
+    work, env = merged_into_target(tmp_path, "newest")
+    git("update-ref", "-d", f"refs/heads/{TARGET}", cwd=tmp_path / "origin.git", env=BASE)
+    without = push(work, {**env, "TARGET_BRANCH": "nowhere"})
+    assert without.returncode and "Outside them: src/x.py" in without.stderr, without.stderr
+    done = push(work, env)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("bring_in", ["rebase", "merge"])
+def test_a_path_git_merges_with_the_target_branch_by_itself_does_not_count(tmp_path, bring_in):
+    """GW-41: as test_a_path_git_merges_by_itself_does_not_count, main's edit on the target branch alone."""
+    work, env = diverged(tmp_path, "last")
+    git("push", "-q", "--no-verify", "origin", f"main:refs/heads/{TARGET}", "+main~1:main", cwd=work, env=BASE)
+    git(bring_in, "-q", "main", cwd=work, env=BASE)
+    push_it = lambda env: git("push", "-f", "origin", BRANCH, cwd=work, env=env, check=False)  # noqa: E731
+    assert "Outside them: src/x.py" in push_it(env).stderr
+    done = push_it({**env, "TARGET_BRANCH": TARGET})
+    assert done.returncode == 0, done.stderr

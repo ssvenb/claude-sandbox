@@ -10,12 +10,14 @@ JSON list of glob patterns (`*` within a directory, `**` any number of them).
 What a push changes (GW-14): what changed against what the remote branch has (its tip, fetched
 first where the branch moved on since this clone last fetched it, so commits others pushed to it
 do not count as the run's; git itself then refuses a push that is not a fast-forward) and
-against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH) and
-with origin's default branch, so a rebase onto or merge of either brings in nothing, even where
+against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH), with
+the run's target branch ($TARGET_BRANCH, fetched first; where that fails, as last fetched, if ever)
+and with origin's default branch, so a rebase onto or merge of any of them brings in nothing, nor
+does what the target branch already has count, even where
 $BASE_BRANCH lags behind the default branch; against those of them there are where some are
 missing; every path of the commit where there is none. Every path added, edited or deleted, and
 both sides of a rename. Not a path (GW-41) that git's automatic three-way
-merge of the remote branch's old tip with either of those branches merges without a conflict and
+merge of the remote branch's old tip with any of those branches merges without a conflict and
 whose pushed content (or absence) is that merge's: bringing the branch up to date by a merge or a
 rebase changes no file git merges by itself. A guardrail, like the rest of the hook: `git push
 --no-verify` skips it.
@@ -49,14 +51,24 @@ def has(sha):
     return git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
 
 
+def fetch_target():
+    """Brings origin's branch of $TARGET_BRANCH up to date in the clone, whatever branches the clone
+    fetches by itself; one that cannot be fetched stays as it is."""
+    target = os.environ.get("TARGET_BRANCH")
+    if target:
+        git("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{target}:refs/remotes/origin/{target}")
+
+
 def cuts():
-    """The branch it was cut from ($BASE_BRANCH) and origin's default branch, as origin has them."""
-    return list(filter(None, [os.environ.get("BASE_BRANCH") and f"origin/{os.environ['BASE_BRANCH']}", "origin/HEAD"]))
+    """The branch it was cut from ($BASE_BRANCH), the run's target branch ($TARGET_BRANCH) and origin's
+    default branch, as the clone has origin's."""
+    base, target = os.environ.get("BASE_BRANCH"), os.environ.get("TARGET_BRANCH")
+    return list(filter(None, [base and f"origin/{base}", target and f"refs/remotes/origin/{target}", "origin/HEAD"]))
 
 
 def merge_bases(local):
-    """The pushed commit's merge bases with the branch it was cut from ($BASE_BRANCH) and with
-    origin's default branch: each there is, without repeats."""
+    """The pushed commit's merge bases with the branch it was cut from ($BASE_BRANCH), with
+    the run's target branch and with origin's default branch: each there is, without repeats."""
     bases = []
     for cut in cuts():
         found = git("merge-base", local, cut)
@@ -120,6 +132,7 @@ def main():
         return 0
     allowed, denied = compiled(patterns), compiled(denials)
     outside, inside = [], []
+    fetch_target()
     for line in sys.stdin:
         parts = line.split()
         if len(parts) != 4 or ZERO.fullmatch(parts[1]):  # a branch deleted changes no file

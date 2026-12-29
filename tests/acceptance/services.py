@@ -72,6 +72,7 @@ from pathlib import Path
 import pytest
 
 from acceptance import entered, sealed
+from acceptance.guard import Guard
 from support.harness import REPO, host_environment as harness_environment
 
 STATE = ".local/state/claude-sandbox"  # SVC-10: under $HOME, whatever XDG_STATE_HOME says
@@ -100,6 +101,9 @@ def where_to_look(name: str) -> list[str]:
 
 # --- the services' addresses -------------------------------------------------------------------------
 
+GUARD = Guard()  # ends what this process leaves behind, killed itself or not
+
+
 class Block:
     """Seven ports nobody else has while this object holds them (its file's lock): `.value`, what
     CLAUDE_SANDBOX_SERVICES says of them."""
@@ -125,6 +129,7 @@ class Block:
             raise AssertionError(f"no {len(PORTS)} free ports in a row from {self.FIRST} to {self.LAST}")
         self.ports = {name: first + i for i, name in enumerate(PORTS)}
         self.value = value_of(self.ports)
+        GUARD.holds(self.value, self.lock)
         self.trees: dict = {}
 
     def tree(self) -> Path:
@@ -135,6 +140,7 @@ class Block:
         return self.trees[REPO]
 
     def release(self) -> None:
+        GUARD.drops(self.value)
         self.lock.close()
         for tree in self.trees.values():
             shutil.rmtree(tree.parent, ignore_errors=True)
@@ -149,6 +155,7 @@ def copied(ports: dict) -> Path:
     """A copy of this checkout, its services' manifests declaring `ports`, in a directory of its own."""
     from acceptance.checkout import checkout
     tree = Path(tempfile.mkdtemp(prefix="cs-", dir="/tmp")) / "claude-sandbox"
+    GUARD.removes(tree.parent)
     checkout(tree).with_the_pages_driver()  # as this one is
     with_ports(tree, ports)
     Path(f"{tree}.commit").write_text(commit() + "\n")
@@ -357,6 +364,7 @@ def prepare(home, env: dict) -> None:
     key (32 random bytes, SVC-29) and the driver's and the stack's executor's tokens (SEC-99), each the user's
     alone; each kept where it is there already, but that a file without the services' addresses gets the test's."""
     home = Path(home)
+    GUARD.home(home)
     file = home / ENVIRONMENT
     where = env.get(ADDRESSES) or os.environ.get(ADDRESSES)
     if not file.exists() and not file.is_symlink():
@@ -468,6 +476,7 @@ class Daemon:
         fd, out = tempfile.mkstemp(prefix="daemon-", suffix=".log")
         os.close(fd)  # its path alone: a descriptor kept per daemon would pile up over a test run
         self.out = Path(out)
+        GUARD.removes(self.out)
 
     @property
     def address(self) -> tuple[str, int]:

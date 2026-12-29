@@ -3,6 +3,7 @@ agent's bridge reports. The test is in the place of the session's holder and of 
 once it is settled, a `status` after each. The status is read where a driver reads it: `get`, `list`, `snapshot`, and what `attach` and `watch` tell."""
 import contextlib
 import itertools
+import json
 
 import pytest
 
@@ -157,3 +158,28 @@ def test_SBX_61_a_question_stays_open_through_a_restart_of_the_service(hand, san
     answer(one, "q1", answers={"Which database?": "SQLite"})
     says(one, it, {"type": "asked", "id": "q1"}, status("working"))
     assert statuses(one) == {"working"}, f"SBX-61: answered after the service was {how}: {statuses(one)}"
+
+
+def test_SBX_61_a_question_stays_open_through_a_restart_after_more_events_than_a_conversation_keeps(hand, sandbox):
+    """SBX-61: 20,500 more events come while the question is open, more than the 20,000 that the service keeps of a conversation, and then it is stopped, whereupon it saves what it has of the session, and started again: the status is `question`, also after a prompt and the bridge's `working`; once the question is settled, what the bridge reports."""
+    one, connect, it = hand()
+    asks(one, it, "q1")
+    notices = (prompts.bridge.RS + json.dumps({"type": "notice", "level": "info", "text": "more"}) + "\n").encode() * 500
+    for _ in range(41):
+        it.sent += len(notices)
+        it.prints(notices)
+    it.have(it.sent, within=60)
+    says(one, it, status("working"))
+    assert statuses(one) == {"question"}, f"SBX-61: 20,500 events later the question is open: {statuses(one)}"
+    it.have(it.sent)
+    sandbox.stop()
+    it.wire.close()
+    sandbox.start()
+    it = connect()
+    assert statuses(one) == {"question"}, f"SBX-61: 20,500 events later the service was stopped while the question is open: {statuses(one)}"
+    one.prompt("one more thing")
+    says(one, it, status("working"))
+    assert statuses(one) == {"question"}, f"SBX-61: then a prompt was sent: {statuses(one)}"
+    answer(one, "q1", answers={"Which database?": "SQLite"})
+    says(one, it, {"type": "asked", "id": "q1"}, status("working"))
+    assert statuses(one) == {"working"}, f"SBX-61: then the question was answered: {statuses(one)}"

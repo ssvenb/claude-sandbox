@@ -257,7 +257,7 @@
 (clause WEB-34@c481720a80ce (and (= event e-panel) group-defined) (plus opens-start-box))
 (clause WEB-167@c23afbdc49ef (and (= event e-board) runs-listed) (band shown))
 (clause WEB-308@917c3698c26a (and (= event e-board) run-on-project) (band-repo shown))
-(not-modelled WEB-345@c7b493e51711 "what the chat's header names of a group's run: a standalone fact, cannot conflict")
+(not-modelled WEB-345@2772b8f28aa5 "what the chat's header names of a group's run: a standalone fact, cannot conflict")
 (not-modelled WEB-168@df4a58e97c26 "how an ended run's window looks, its Resume by its record: a standalone fact, cannot conflict")
 (not-modelled WEB-169@bd28be440f73 "an order: a standalone fact, cannot conflict")
 (not-modelled WEB-170@a40d2b15e86a "the band's layout: a standalone fact, cannot conflict")

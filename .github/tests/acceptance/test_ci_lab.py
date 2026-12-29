@@ -1,4 +1,4 @@
-"""Acceptance tests of how CI treats the PoC engineer's `lab/` (REQUIREMENTS.md, "Tests in CI": CI-13,
+"""Acceptance tests of how CI treats the PoC engineer's `lab/` (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-13,
 CI-22), through the workflows as CI runs them, in small repositories of their own: the lint job's
 command (CI-13), the "What changed" job's push step and its `.github/ci.py units` (CI-22: no test kept
 under `lab/` in any stage), each job's `if:` on a pull request changing `lab/` alone, and the Mermaid
@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from acceptance import test_ci_mermaid as mermaid
-from acceptance.test_ci_pull_request import Event, jobs, run_script, steps
-from acceptance.test_ci_push import push
+import test_ci_mermaid as mermaid
+from test_ci_pull_request import Event, jobs, run_script, steps
+from test_ci_push import push
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 TESTS = REPO / ".github/workflows/tests.yml"
 LAB_FILES = ["lab/README.md", "lab/001-orm/README.md", "lab/001-orm/run.sh", "lab/001-orm/test_orm.py",
              "lab/001-orm/tests/unit/test_unit.py", "lab/001-orm/tests/integration/test_integ.py",
@@ -101,7 +101,7 @@ def test_ci_22_every_unit_test_is_none_under_lab(tmp_path):
 
 @pytest.mark.parametrize("draft", [False, True], ids=["ready", "a draft"])
 def test_ci_22_a_pull_request_changing_lab_alone_runs_no_integration_or_acceptance_tests(tmp_path, draft):
-    """CI-22: `lab/` is no component (CI-01): a pull request changing files under it alone starts none of the
+    """CI-22: `lab/` is no component (CMP-01): a pull request changing files under it alone starts none of the
     jobs that run integration and acceptance tests."""
     event = Event(tmp_path, LAB_FILES, draft=draft)
     running = [name for name in INTEGRATION_JOBS if event.runs(name)]

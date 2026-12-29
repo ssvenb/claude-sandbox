@@ -1,6 +1,6 @@
-"""The links in the documents lead somewhere (REQUIREMENTS.md, "Components": CMP-06): `tests/unit/test_links.py`, run as CI runs it (CI-52), fails naming the
+"""The links in the documents lead somewhere (REQUIREMENTS.md, "Components": CMP-06): `tests/unit/test_links.py`, run as CI runs it, fails naming the
 file, the line and the link. Read through the check itself on a copy of this checkout (architecture.py), made once for the module, with documents of the
-test's own: broken links, each at a line the test knows, and beside them links that hold. That it passes on this checkout is CI's own check (CI-52)."""
+test's own: broken links, each at a line the test knows, and beside them links that hold. That it passes on this checkout is CI's own check."""
 from __future__ import annotations
 
 import subprocess

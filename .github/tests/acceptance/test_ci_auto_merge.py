@@ -1,4 +1,4 @@
-"""Acceptance tests of the auto-merge (REQUIREMENTS.md, "Tests in CI": CI-24 to CI-27; SECURITY.md, "Tests in
+"""Acceptance tests of the auto-merge (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-24 to CI-27; SECURITY.md, "Tests in
 CI": CI-28 to CI-30), through .github/workflows/auto-merge.yml as GitHub runs it: its triggers, then each
 job's `if:` and steps, the scripts run for real against a stand-in for GitHub's API (github_stub.py), what
 the auto-merge does being the merges that API is asked for and the log of the run. The live events, the
@@ -14,12 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from acceptance.ci_tree import PAGES, PLUGIN
+from ci_tree import PAGES, PLUGIN
 from acceptance.github_stub import MERGE, READ, REPO, REVIEWER, GitHub
-from acceptance.test_ci_pull_request import (Event, block, condition, env_of, interpolate, jobs, mapping, run_script,
+from test_ci_pull_request import (Event, block, condition, env_of, interpolate, jobs, mapping, run_script,
                                              scalar, steps)
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github/workflows"
 SECRETS = {"AUTO_MERGE_APP_ID": "123", "AUTO_MERGE_APP_PRIVATE_KEY": "a key"}
 HEAD, OTHER = "a" * 40, "c" * 40

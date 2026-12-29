@@ -10,7 +10,7 @@ import re
 
 import pytest
 
-from acceptance.test_example_role_researcher import (BUILDS_ON_MERGED, END_TURN_ON_MESSAGE, GREEN_WITHOUT_CHECKS,
+from test_example_role_researcher import (BUILDS_ON_MERGED, END_TURN_ON_MESSAGE, GREEN_WITHOUT_CHECKS,
                                                      IF_CREATED, REPO, WAITED, bullets, close, flat, has,
                                                      matches, no_check_bullets, role, token)
 
@@ -590,7 +590,7 @@ def test_orc_266_orc_167_the_requirements_engineer_cites_a_confirmed_poc_at_the_
 
 
 def test_orc_143_the_quality_engineer_is_briefed_that_ci_runs_the_trace_check():
-    """ORC-143 (changed): CI runs the trace check between `research/`, `lab/` and the requirements (CI-23),
+    """ORC-143 (changed): CI runs the trace check between `research/`, `lab/` and the requirements,
     and the quality engineer adds it where the workflows lack it."""
     hit = [b.lower() for b in bullets("quality-engineer") if re.search(r"\btrace", b.lower())]
     assert hit, "no bullet of the quality engineer's names the trace check"

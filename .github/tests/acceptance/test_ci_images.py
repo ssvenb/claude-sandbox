@@ -1,5 +1,5 @@
-"""Acceptance tests of the sandbox's images, one for each trust boundary, which CI pushes to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35 to CI-37, CI-40 to CI-43, CI-46, CI-57, STK-33, STK-39;
-SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of tests.yml that may write packages, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
+"""Acceptance tests of the sandbox's images, one for each trust boundary, which CI pushes to GitHub's container registry (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35 to CI-37, CI-40 to CI-43, CI-46, CI-57, STK-33, STK-39;
+.github/spec/SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of tests.yml that may write packages, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
 of them, the services'; that each is taken by itself, by each. The web server's, a driver's own, and what it holds: test_ci_web_image.py; the weekly build: test_ci_weekly.py; the archive: test_ci_archive.py; that a push to the default branch runs nothing else: test_ci_default_branch.py. The
 last two tests are on a real Docker and a registry of their own on this machine."""
 import json
@@ -9,9 +9,9 @@ import re
 import pytest
 
 from acceptance import real_docker
-from acceptance.test_ci_auto_merge import code, section
-from acceptance.test_ci_pull_request import jobs, mapping, scalar, steps
-from real.acceptance.repository.ci_registry import (ACTOR, DRIVERS, EVERY, IMAGE, LABEL, OF_ITS_COMPONENTS, OWN, OWNER, RUNS, SERVICES, SHARED, SOURCE, TOKEN, WORKFLOWS, Real, append, archiving_job, digest, event, every_job, installs,
+from test_ci_auto_merge import code, section
+from test_ci_pull_request import jobs, mapping, scalar, steps
+from ci_registry import (ACTOR, DRIVERS, EVERY, IMAGE, LABEL, OF_ITS_COMPONENTS, OWN, OWNER, RUNS, SERVICES, SHARED, SOURCE, TOKEN, WORKFLOWS, Real, append, archiving_job, digest, event, every_job, installs,
                                                     permissions, planted, pushing_job, recipe_of, registry, starts, template, whole_run)
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
@@ -41,7 +41,7 @@ def test_CI_32_STK_39_STK_40_each_image_is_built_from_the_pushed_commit_as_insta
 
 
 def test_CI_37_CI_46_the_job_runs_for_each_image_and_for_no_other(registry):
-    """CI-37, CI-46, CMP-14: the three of STK-38 and each of a driver's own whose manifest names a recipe, read from the manifests; none for an image that a manifest names in another registry; one that fails ends no other's run."""
+    """CI-37, CI-46, CI-58: the three of STK-38 and each of a driver's own whose manifest names a recipe, read from the manifests; none for an image that a manifest names in another registry; one that fails ends no other's run."""
     assert legs(registry) == list(EVERY), f"CI-37: {legs(registry)}"
 
     def another(root):
@@ -50,7 +50,7 @@ def test_CI_37_CI_46_the_job_runs_for_each_image_and_for_no_other(registry):
         its["containers"]["extra"] = {"image": "claude-sandbox-extra", "recipe": "extra/Dockerfile", "networks": ["services"]}
         file.write_text(json.dumps(its))
     registry.push(another)
-    assert sorted(legs(registry)) == sorted([*EVERY, "claude-sandbox-extra"]), f"CI-37, CMP-14: {legs(registry)}"
+    assert sorted(legs(registry)) == sorted([*EVERY, "claude-sandbox-extra"]), f"CI-37, CI-58: {legs(registry)}"
     job = pushing_job()
     strategy = section(job.lines, "strategy")
     assert scalar(strategy, mapping(strategy)["fail-fast"]) == "false", "CI-46: one image's failure ends the others' runs"

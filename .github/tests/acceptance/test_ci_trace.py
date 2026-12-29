@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.ci_tree import PAGES
-from acceptance.test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from ci_tree import PAGES
+from test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github/workflows"
 JOB = "trace"
 

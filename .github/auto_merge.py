@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The auto-merge (REQUIREMENTS.md, "Tests in CI": CI-24 to CI-27; SECURITY.md: CI-28 to CI-30): of the open
+"""The auto-merge (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-24 to CI-27; .github/spec/SECURITY.md: CI-28 to CI-30): of the open
 pull requests whose head is the commit HEAD_SHA, those that meet every
 condition; the log names, for each other one, the conditions it does not meet. Run by
 .github/workflows/auto-merge.yml, always the default branch's copy.

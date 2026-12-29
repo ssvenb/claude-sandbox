@@ -1,4 +1,4 @@
-"""Acceptance tests of the repository's code owners (SECURITY.md, "Tests in CI": CI-31): whom GitHub takes as
+"""Acceptance tests of the repository's code owners (.github/spec/SECURITY.md, "Tests in CI": CI-31): whom GitHub takes as
 the owner of a path, by the rule it documents ("About code owners"): the first CODEOWNERS file of .github/, the
 root and docs/ counts, in it the last pattern that matches a path, and a pattern without an owner leaves the path
 without one. That the person has write access is GitHub's to say: `gh api repos/OWNER/NAME/codeowners/errors`
@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.ci_tree import PAGES
+from ci_tree import PAGES
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 PLACES = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]  # in the order GitHub looks
 OWNER = r"@[\w-]+(/[\w.-]+)?|[^@\s]+@[^@\s]+"  # a user, a team, an email address
 

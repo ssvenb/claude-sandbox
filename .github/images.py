@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The sandbox's images, one for each trust boundary and each of a driver's own that has a recipe, built and pushed to GitHub's container registry (REQUIREMENTS.md, "Tests in CI": CI-32,
-CI-33, CI-35, CI-37, CI-40 to CI-43, CI-46 to CI-48; SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch and once a week alone, in a checkout of that branch's commit.
+"""The sandbox's images, one for each trust boundary and each of a driver's own that has a recipe, built and pushed to GitHub's container registry (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-32,
+CI-33, CI-35, CI-37, CI-40 to CI-43, CI-46 to CI-48; .github/spec/SECURITY.md: CI-38, CI-39). Run by tests.yml on a push to the default branch and once a week alone, in a checkout of that branch's commit.
 
     images.py names          every image's name, a JSON list: the matrix of the job `images`
     images.py push IMAGE     builds IMAGE, looks at what is in it and pushes it, where what it is built from has changed (CI-41), waiting for no test (CI-57)
@@ -34,7 +34,7 @@ from orchestration.host import stack  # noqa: E402
 
 REGISTRY = "ghcr.io"
 OWNERS = f"{REGISTRY}/{os.environ['GITHUB_REPOSITORY_OWNER'].lower()}"  # a registry's names have no capitals
-OF_THE_SANDBOX = ("claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers")  # STK-38; a driver's own are in its manifest (CMP-14)
+OF_THE_SANDBOX = ("claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers")  # STK-38; a driver's own are in its manifest (CI-58)
 COMMIT, BRANCH = os.environ["GITHUB_SHA"], os.environ["GITHUB_REF_NAME"]
 TOKEN = os.environ.pop("GH_TOKEN", "")  # so that no program started here has it but those handed it
 MAY = json.loads(Path(__file__).with_name("licences.json").read_text())

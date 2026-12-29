@@ -5,8 +5,7 @@ import pytest
 
 from support.harness import REPO
 
-from acceptance.ci_tree import PAGES
-from acceptance.installers import A, Host, drivers
+from acceptance.installers import A, PAGES, Host, drivers
 from acceptance.stack_stub import template_version
 
 

@@ -1,4 +1,4 @@
-"""Acceptance tests of what CI runs on a pull request (REQUIREMENTS.md, "Tests in CI": CI-05, CI-07, CI-11, CI-12, CI-52 to CI-55; SPEC-10,
+"""Acceptance tests of what CI runs on a pull request (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-05, CI-07, CI-11, CI-12, CI-52 to CI-55, CI-60; SPEC-10,
 SPEC-11 for the model check), through .github/workflows/tests.yml as GitHub runs it: the "What changed" job's steps, run in a small
 repository of stand-in components (ci_tree.py), checked out as actions/checkout has it: at the merge GitHub made of the pull request into
 its base; the job's outputs from them; each job's `if:` over those outputs; and the jobs' steps, with stand-ins for uv and npm that
@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from acceptance import ci_tree as tree
-from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, EVERY, PAGES, PLUGIN, SERVICE, gh_of_runs, whose
+import ci_tree as tree
+from ci_tree import AGENT, BROKER, BUILT_ON, CI, CODE, EVERY, EXAMPLES, PAGES, PLUGIN, SERVICE, gh_of_runs, whose
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 WORKFLOW = REPO / ".github/workflows/tests.yml"
 DEFAULT = "main"
 INTEG = "an-agent/20261218-integ"
@@ -464,19 +464,66 @@ def test_ci_05_the_job_hands_pytest_each_part_with_what_the_part_leaves_out(tmp_
     assert event.tested() == of(PLUGIN)
 
 
-@pytest.mark.parametrize("path", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml"])
+@pytest.mark.parametrize("path", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py", "pyproject.toml", "uv.lock"])
 def test_ci_12_a_ready_pr_changing_what_every_test_rests_on_runs_the_tests_of_every_component(tmp_path, path):
     """CI-12, and CI-54, since each is a file of no component."""
     assert ready(tmp_path, path) == of(*EVERY) | ACROSS
 
 
-@pytest.mark.parametrize("path", ["install.sh", "Dockerfile", ".github/ci.py", "examples/roles/r.json", "tests/unit/test_links.py", "tests/real/acceptance/test_r.py"])
+@pytest.mark.parametrize("path", ["install.sh", "Dockerfile", "tests/unit/test_links.py", "tests/real/acceptance/test_r.py"])
 def test_ci_54_a_ready_pr_changing_a_file_of_the_root_s_runs_the_tests_across_components_alone(tmp_path, path):
     """CI-54, and CI-05: no component's."""
     assert ready(tmp_path, path) == ACROSS
 
 
-@pytest.mark.parametrize("path", ["README.md", "examples/README.md", "spec/REQUIREMENTS.md", "spec/check.py", "spec/models/root/root.smt2",
+# --- CI-05, CI-54, CI-60: a pull request of CI/CD's or of the examples' alone ------------------------------------------------
+
+ON_EVERY_EVENT = {"lint", "trace", "architecture"}  # CI-13, CI-23, CI-52
+OF_ITSELF = [(CI, ".github/workflows/tests.yml"), (CI, ".github/workflows/new.yml"), (CI, ".github/ci.py"), (CI, ".github/CODEOWNERS"), (CI, ".github/tests/acceptance/test_acceptance.py"), (CI, ".github/tests/unit/test_unit.py"),
+             (EXAMPLES, "examples/roles/r.json"), (EXAMPLES, "examples/README.md"), (EXAMPLES, "examples/tests/acceptance/test_acceptance.py")]
+
+
+@pytest.mark.parametrize("c, path", OF_ITSELF)
+def test_ci_05_ci_54_ci_60_a_ready_pr_of_ci_s_files_or_of_the_examples_alone_runs_the_tests_of_that_one_and_no_others(tmp_path, c, path):
+    """CI-05, CI-54, CI-60: its unit, integration and acceptance tests, beside them the checks that every event runs, and no other job that tests something: no test across components, no image's, no installer, no check of
+    SVC-52, no model check; also where the workflow that runs the tests is what changes."""
+    event = Event(tmp_path, [path])
+    assert event.tested() == of(c)
+    assert {j for j in event.jobs if event.runs(j)} == {"changes", "ready", "unit", "tests"} | ON_EVERY_EVENT
+
+
+@pytest.mark.parametrize("c", [CI, EXAMPLES])
+@pytest.mark.parametrize("file", ["spec/REQUIREMENTS.md", "spec/models/its/its.smt2"])
+def test_ci_05_spec_10_a_change_of_their_spec_alone_runs_the_model_check_for_it_and_no_test(tmp_path, c, file):
+    event = Event(tmp_path, [f"{c}/{file}"])
+    assert event.tested() == {} and checks(event) == ([asked(c)], False)
+    assert {j for j in event.jobs if event.runs(j)} == {"changes", "ready", "spec"} | ON_EVERY_EVENT
+
+
+def test_ci_05_spec_10_a_change_of_ci_and_of_its_spec_runs_both(tmp_path):
+    event = Event(tmp_path, [".github/workflows/tests.yml", ".github/spec/REQUIREMENTS.md"])
+    assert event.tested() == of(CI) and checks(event) == ([asked(CI)], False)
+
+
+def test_ci_05_a_change_of_both_runs_both_and_with_another_component_s_that_one_too(tmp_path):
+    assert ready(tmp_path, CODE[CI], CODE[EXAMPLES], CODE[PLUGIN]) == of(CI, EXAMPLES, PLUGIN)
+
+
+@pytest.mark.parametrize("c", [PLUGIN, BROKER, EXAMPLES])
+def test_ci_05_no_other_s_change_runs_their_tests_though_they_are_built_on_it(tmp_path, c):
+    """CI-05: also where the rules of the architecture's check say what CMP-22 has of the two: `.github` is built on every other component, `examples` on every one but `.github`, and what is under src/ with nothing else on it has none of the tests across components (CI-54)."""
+    text = (REPO / tree.RULES).read_text()
+    assert text.count("\ndef allowed(") == 1 and text.count("\ndef services_side") == 1
+    rules = text.replace("\ndef allowed(", "\ndef _allowed(").replace("\ndef services_side", """
+def allowed(user, used):
+    return user != used and used != ".github" and (user == ".github" or user == "examples" or used != "examples" and _allowed(user, used))
+
+
+def services_side""")
+    assert ready(tmp_path, CODE[c], texts={tree.RULES: rules}) == of(c, *BUILT_ON[c]) | (ACROSS if BUILT_ON[c] else {})
+
+
+@pytest.mark.parametrize("path", ["README.md", "spec/REQUIREMENTS.md", "spec/check.py", "spec/models/root/root.smt2",
                                   "research/page.md", "research/measured.py", "lab/001-x/run.sh"])
 def test_ci_54_a_document_of_the_root_s_runs_no_tests(tmp_path, path):
     """CI-54: a Markdown file of no component, and what lies in the root's spec/, in lab/ or in research/."""
@@ -521,7 +568,7 @@ def test_ci_11_a_draft_pr_runs_no_tests(tmp_path, path):
     assert [j for j in event.jobs if event.runs(j)] == ["changes", *BESIDE], "beside the tests, these alone run"
 
 
-# --- CI-10, SVC-52: which jobs a push starts, and a ready pull request --------------------------------------------------------
+# --- CI-10, CI-60: which jobs a push starts, and a ready pull request --------------------------------------------------------
 
 @pytest.mark.parametrize("path", [CODE[BROKER], "tests/acceptance/test_t.py", "tests/e2e/acceptance/test_e.py", "pyproject.toml"])
 def test_ci_10_a_push_starts_no_job_that_runs_an_acceptance_test(tmp_path, path):
@@ -533,9 +580,29 @@ def test_ci_10_a_push_starts_no_job_that_runs_an_acceptance_test(tmp_path, path)
     assert not {"integration", "acceptance", "real", "image"} & {kind for kinds in event.tested().values() for kind in kinds}
 
 
-def test_svc_52_a_ready_pr_runs_the_check_of_the_commands_whatever_it_changes(tmp_path):
-    event = Event(tmp_path, [f"{PLUGIN}/spec/REQUIREMENTS.md"])
-    assert event.runs("unit-commands") and "tests/acceptance/test_unit_commands.py" in event.jobs["unit-commands"]
+def commands(event) -> list | None:
+    """What the job of SVC-52's check has pytest run; None where the job does not run."""
+    event.log.write_text("")
+    return event.run("unit-commands") and [w for c in event.log.read_text().splitlines() if c.startswith("uv run pytest") for w in c.split() if "/" in w]
+
+
+CHECK_OF_SVC_52 = ["tests/acceptance/test_unit_commands.py"]
+
+
+@pytest.mark.parametrize("paths", [[f"{PLUGIN}/spec/REQUIREMENTS.md"], ["README.md"], [CODE[BROKER]], ["lab/001-x/run.sh"], [CODE[CI], CODE[EXAMPLES], "README.md"]], ids=["a spec", "a document of the root's", "a component", "an experiment", "CI, an example and another"])
+def test_ci_60_a_ready_pr_that_changes_a_file_of_another_s_runs_the_check_of_the_commands(tmp_path, paths):
+    """CI-60: whatever else it changes."""
+    assert commands(Event(tmp_path, paths, meanwhile=())) == CHECK_OF_SVC_52
+
+
+@pytest.mark.parametrize("paths", [[CODE[CI]], [".github/spec/REQUIREMENTS.md"], [CODE[EXAMPLES]], [CODE[EXAMPLES], ".github/workflows/tests.yml"]], ids=["CI", "CI's spec", "an example", "both"])
+def test_ci_60_no_ready_pr_of_ci_s_and_the_examples_files_alone_runs_it(tmp_path, paths):
+    assert commands(Event(tmp_path, paths)) is None
+
+
+@pytest.mark.parametrize("event, draft", [("push", False), ("pull_request", True)], ids=["a push", "a draft"])
+def test_ci_60_no_push_and_no_draft_runs_it(tmp_path, event, draft):
+    assert commands(Event(tmp_path, [CODE[BROKER], "install.sh"], event, draft=draft)) is None
 
 
 # --- CI-52: the checks of the architecture --------------------------------------------------------------------------------
@@ -591,8 +658,8 @@ def if_line(job):
 # --- SPEC-10, SPEC-11: the model check, on a push and on a pull request that is not a draft ----------------
 
 WHOLE = [["run", "--frozen", "--only-group", "spec", "python", "-I", "spec/check.py"]]  # the root's and every component's (SPEC-50)
-ITSELF = ["spec/check.py", "spec/tests/test_check.py", "spec/tests/acceptance/test_coverage.py", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml"]
-OTHER_FILES = [[CODE[BROKER]], [f"{PLUGIN}/tests/acceptance/test_acceptance.py"], ["examples/roles/r.json"], [CODE[PAGES], "tests/unit/test_links.py"]]
+ITSELF = ["spec/check.py", "spec/tests/test_check.py", "spec/tests/acceptance/test_coverage.py", "pyproject.toml", "uv.lock"]
+OTHER_FILES = [[CODE[BROKER]], [f"{PLUGIN}/tests/acceptance/test_acceptance.py"], ["install.sh"], [CODE[PAGES], "tests/unit/test_links.py"], [".github/workflows/tests.yml"], [CODE[EXAMPLES]]]
 
 
 def checks(event) -> tuple[list, bool]:
@@ -615,6 +682,7 @@ def asked(*args) -> list:
     (f"{PLUGIN}/spec/SECURITY.md", [asked(PLUGIN), asked("spec/models/across/across.smt2")]),
     (f"{PLUGIN}/spec/REQUIREMENTS.md", [asked(PLUGIN)]),
     (f"{SERVICE}/spec/REQUIREMENTS.md", [asked(SERVICE)]),
+    (".github/spec/SECURITY.md", [asked(CI)]), ("examples/spec/models/its/its.smt2", [asked(EXAMPLES)]),
     ("spec/REQUIREMENTS.md", WHOLE), ("spec/models/root/root.smt2", WHOLE), ("spec/ARCHITECTURE.md", WHOLE),
 ])
 def test_spec_10_a_change_of_a_spec_folder_runs_the_model_check_for_it(tmp_path, path, wanted, event):
@@ -626,7 +694,7 @@ def test_spec_10_a_change_of_a_spec_folder_runs_the_model_check_for_it(tmp_path,
 @pytest.mark.parametrize("event", ["push", "pull_request"], ids=["a push", "a ready pull request"])
 @pytest.mark.parametrize("path", ITSELF)
 def test_spec_10_a_change_of_the_model_check_itself_runs_its_tests_and_every_check(tmp_path, path, event):
-    """SPEC-10: its code or tests, a solver pin, or its workflow. CI-10: on a push without those of its acceptance/ folder, neither run nor collected."""
+    """SPEC-10: its code or tests, or a solver pin. CI-10: on a push without those of its acceptance/ folder, neither run nor collected."""
     its = Event(tmp_path, [path], event)
     assert checks(its) == (WHOLE, True)
     calls = [c.split() for c in its.log.read_text().splitlines() if "pytest" in c]
@@ -634,7 +702,7 @@ def test_spec_10_a_change_of_the_model_check_itself_runs_its_tests_and_every_che
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"], ids=["a push", "a ready pull request"])
-@pytest.mark.parametrize("files", OTHER_FILES, ids=["a component", "an acceptance folder", "no component", "two"])
+@pytest.mark.parametrize("files", OTHER_FILES, ids=["a component", "an acceptance folder", "no component", "two", "the workflow that runs it", "an example"])
 def test_spec_10_no_other_push_or_ready_pr_runs_the_model_check(tmp_path, files, event):
     assert not Event(tmp_path, files, event).runs("spec"), f"changing {files} runs the model check"
 
@@ -646,7 +714,7 @@ def test_spec_10_a_later_push_not_changing_them_runs_no_model_check(tmp_path):
     assert not event.runs("spec"), "a later push leaving spec/ alone runs the model check again"
 
 
-@pytest.mark.parametrize("path", ["spec/REQUIREMENTS.md", f"{PLUGIN}/spec/REQUIREMENTS.md", "spec/check.py", ".github/workflows/tests.yml"])
+@pytest.mark.parametrize("path", ["spec/REQUIREMENTS.md", f"{PLUGIN}/spec/REQUIREMENTS.md", "spec/check.py", ".github/spec/REQUIREMENTS.md"])
 def test_spec_10_a_draft_pr_runs_no_model_check(tmp_path, path):
     """SPEC-10: no draft pull request, whatever it changes."""
     assert not Event(tmp_path, [path], draft=True).runs("spec"), f"a draft pull request changing {path} runs the model check"

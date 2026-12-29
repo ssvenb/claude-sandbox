@@ -1,4 +1,4 @@
-"""Acceptance tests of the weekly build of CI's images, which brings Debian's updates to them (REQUIREMENTS.md, "Tests in CI": CI-47, CI-48, and by them CI-33 and CI-43; SECURITY.md: CI-38): the workflow's `schedule`, and the jobs of a run that it starts, as GitHub
+"""Acceptance tests of the weekly build of CI's images, which brings Debian's updates to them (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-47, CI-48, and by them CI-33 and CI-43; SECURITY.md: CI-38): the workflow's `schedule`, and the jobs of a run that it starts, as GitHub
 runs them, with ci_registry.py's stand-ins: what an image's packages are, and in which versions, the stand-in says. The last test is on a real Docker: whether an image that is built today has every package in the newest version that Debian has."""
 import json
 import re
@@ -7,9 +7,9 @@ import time
 import pytest
 
 from acceptance import real_docker
-from acceptance.test_ci_auto_merge import code, section, triggers
-from acceptance.test_ci_pull_request import mapping, scalar
-from real.acceptance.repository.ci_registry import CLEAN, EVERY, IMAGE, LABEL, OWNER, RUNS, WORKFLOWS, Real, event, every_unit_folder, pushing_job, registry, starts, template, whole_run
+from test_ci_auto_merge import code, section, triggers
+from test_ci_pull_request import mapping, scalar
+from ci_registry import CLEAN, EVERY, IMAGE, LABEL, OWNER, RUNS, WORKFLOWS, Real, event, every_unit_folder, pushing_job, registry, starts, template, whole_run
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 NEWER = {"versions": {"libc6": "2.0-1"}}  # one package of the image's in another version than the stand-in's first

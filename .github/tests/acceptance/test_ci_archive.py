@@ -1,19 +1,22 @@
-"""Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, and by them CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
+"""Acceptance tests of the archive of the host's part, which CI puts on the repository's GitHub release (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, and by them CI-36; › Installation and running: what the host's part is; SECURITY.md: CI-51): the job of tests.yml that may write the repository's
 contents, run as GitHub runs it after the images' (ci_registry.py), with stand-ins of docker, gh and the registry. The release is called `main` and its tag `archive`: a tag of the branch's name would stand in for the branch in `git fetch origin main`. The archive has one folder, `claude-sandbox-<commit>`, and in
-it images.json, `{<image>: "sha256:…"}`. The last test asks a real registry for the digests; what the installers and run.sh do out of an archive: test_stack_archive.py."""
+it images.json, `{<image>: "sha256:…"}`. That the installers, run.sh and the broker have in it all that they need, is tried here on a host of stand-ins (tests/acceptance/installers.py); the last test asks a real registry for the digests."""
 import gzip
 import io
 import json
+import os
 import re
 import subprocess
+import sys
 import tarfile
 import zlib
 
 import pytest
 
 from acceptance import real_docker
-from acceptance.test_ci_pull_request import mapping, steps
-from real.acceptance.repository.ci_registry import EVERY, LABEL, OWN, OWNER, RUNS, SERVICES, SHARED, TOKEN, Real, append, archiving_job, event, every_job, git, installs, permissions, pushing_job, registry, starts, template
+from acceptance.stack_stub import template_version
+from test_ci_pull_request import mapping, steps
+from ci_registry import EVERY, LABEL, OWN, OWNER, ROOT, RUNS, SERVICES, SHARED, TOKEN, Real, append, archiving_job, event, every_job, git, installs, permissions, pushing_job, registry, starts, template
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 ARCHIVE, RELEASE, TAG = "claude-sandbox.tar.gz", "main", "archive"
@@ -86,6 +89,93 @@ def test_CI_49_it_has_what_the_host_needs_and_nothing_else_of_the_sandbox(pushed
     assert wanted <= files, f"CI-49: it lacks {sorted(wanted - files)}"
     others = [p for p in files if re.match(r"(plugins|agents|drivers/(?!cli/)[^/]+)/.*(?<!plugin\.json)(?<!driver\.json)(?<!setup\.sh)$|web/|lab/|research/|\.github/|spec/", p) or re.search(r"(^|/)(tests|spec)/|README\.md$|Dockerfile$", p)]
     assert not others, f"CI-49: it has {sorted(others)[:10]}"
+
+
+DIGESTS = {image: "sha256:" + f"{n}{n}" * 32 for n, image in enumerate(EVERY, 1)}
+
+
+def made(root, folder, digests=DIGESTS) -> bytes:
+    """What `archive.py make` makes of the commit that `root` is checked out at."""
+    file = folder / "made.tar.gz"
+    done = subprocess.run([sys.executable, "-I", root / ".github/archive.py", "make", file, json.dumps(digests)], capture_output=True, text=True)
+    assert done.returncode == 0, f"CI-49: {done.stderr}"
+    return file.read_bytes()
+
+
+def test_CI_49_make_makes_the_archive_that_is_published_and_list_names_the_files_in_it(pushed, tmp_path):
+    """CI-49: `archive.py make FILE DIGESTS`, by which the tests of the stack get theirs, makes the same archive as `publish` puts on the release, and the same again; `archive.py list` names what is in it but images.json."""
+    archived(pushed)
+    one = made(pushed.root, tmp_path, of_main(pushed))
+    assert unpacked(one, pushed.commit).keys() == unpacked(there(pushed), pushed.commit).keys() and one == there(pushed) == made(pushed.root, tmp_path, of_main(pushed)), "CI-49"
+    listed = subprocess.run([sys.executable, "-I", ".github/archive.py", "list"], cwd=pushed.root, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert sorted([*listed, "images.json"]) == sorted(unpacked(one, pushed.commit)), "CI-49"
+
+
+def test_CI_49_what_the_hosts_part_newly_needs_comes_into_it(registry, tmp_path):
+    """CI-49: a module that a program of the host's part imports, one that this one imports, a script that an installer runs and a new driver's manifest are in the archive of the commit that brings them, with no change of CI; a module that nobody of the host's part imports is not."""
+    def change(root):
+        (root / "src/common/host/of_new.py").write_text("from common.host import beneath_new  # noqa: F401\n")
+        (root / "src/common/host/beneath_new.py").write_text("")
+        (root / "src/common/host/of_nobody.py").write_text("")
+        (root / "src/broker/new.sh").write_text("#!/bin/sh\n")
+        (root / "drivers/brand-new").mkdir()
+        (root / "drivers/brand-new/driver.json").write_text("{}")
+        broker, installer = root / "src/broker/broker.py", root / "install-host.sh"
+        broker.write_text(broker.read_text() + "\n\ndef _new():\n    from common.host import of_new  # noqa: F401\n")
+        installer.write_text(installer.read_text() + '\nsh "$here/src/broker/new.sh"\n')
+    files = unpacked(made(registry.root, tmp_path), registry.commit)
+    new = {"src/common/host/of_new.py", "src/common/host/beneath_new.py", "src/broker/new.sh", "drivers/brand-new/driver.json"}
+    assert not new & set(files)
+    commit = registry.push(change)
+    assert set(unpacked(made(registry.root, tmp_path), commit)) - set(files) == new, "CI-49"
+
+
+@pytest.fixture
+def host_of_it(host, registry, tmp_path):
+    """A host of stand-ins with nothing of the sandbox's but the folder that the archive of this repository unpacks to: `.root_`, with the Python environment that install.sh would make (.venv)."""
+    folder = tmp_path / "downloaded"
+    folder.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(made(registry.root, tmp_path))) as tar:
+        tar.extractall(folder, filter="data")
+    [host.root_] = folder.iterdir()
+    (host.root_ / ".venv").symlink_to(ROOT / ".venv")
+    return host
+
+
+def test_CI_49_the_installers_and_run_sh_run_out_of_it_alone(host_of_it):
+    """CI-49: with nothing of the repository's beside it: install-host.sh, as root, writes the compose file's template out; install.sh then builds no image and hands `stack.up` the digest of each that images.json has; run.sh says how it is used. None misses a file."""
+    host = host_of_it
+    host.root()
+    first = host.install_host("--network-range", "10.231.0.0/16", root=host.root_)  # one that the machine this runs on is not in
+    assert first.returncode == 0 and (host.compose / "compose.yml").is_file(), f"CI-49: {first.stdout[-1500:]}{first.stderr[-2500:]}"
+    host.session()
+    host.stack.template = template_version(host.root_) or 1
+    second = host.install(root=host.root_, env={})
+    assert second.returncode == 0, f"CI-49: {second.stdout[-1500:]}{second.stderr[-2500:]}"
+    [asked] = [a for a in host.stack.asked if a["op"] == "stack.up"]
+    assert asked["args"].get("images") == DIGESTS and not host.stack.built, f"CI-49: {asked['args'].get('images')}, built: {host.stack.built}"
+    used = subprocess.run([host.root_ / "run.sh", "--help"], cwd="/", capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(host.home)})
+    assert used.returncode == 0 and "run.sh --import FILE" in used.stdout + used.stderr, f"CI-49: {used.stdout[-500:]}{used.stderr[-1500:]}"
+    for done in (first, second, used):
+        assert not re.search(r"No such file or directory|ModuleNotFoundError|Traceback", done.stdout + done.stderr), f"CI-49: {done.stdout[-1500:]}{done.stderr[-2500:]}"
+
+
+@pytest.mark.parametrize("program", ["src/broker/broker.py", "src/broker/stack.py"])
+def test_CI_49_roots_programs_find_all_they_import_in_it(host_of_it, program):
+    """CI-49: each module that the broker and root's program import, wherever in their code, and that is the sandbox's own, is one of the archive's: loaded there with nothing of the repository's on the path."""
+    script = """if True:
+        import ast, importlib, sys
+        from pathlib import Path
+        root, program = Path(sys.argv[1]), Path(sys.argv[2])
+        sys.path[:0] = [str(root / "src"), str(program.parent)]
+        ours = {p.stem for p in program.parent.glob("*.py")} | {p.name for p in (root / "src").iterdir()}
+        wanted = {n.module for n in ast.walk(ast.parse(program.read_text())) if isinstance(n, ast.ImportFrom) and n.module and not n.level} | {a.name for n in ast.walk(ast.parse(program.read_text())) if isinstance(n, ast.Import) for a in n.names}
+        for name in sorted(w for w in wanted if w.split(".")[0] in ours) + [program.stem]:
+            its = importlib.import_module(name)
+            assert Path(its.__file__ or root).resolve().is_relative_to(root.resolve()), its
+    """
+    done = subprocess.run([sys.executable, "-I", "-c", script, host_of_it.root_, host_of_it.root_ / program], cwd="/", capture_output=True, text=True)
+    assert done.returncode == 0, f"CI-49: {done.stderr[-2000:]}"
 
 
 # --- when it is made ------------------------------------------------------------------------------------------------------

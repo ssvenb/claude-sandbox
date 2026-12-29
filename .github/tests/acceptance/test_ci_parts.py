@@ -1,4 +1,4 @@
-"""How CI shares the tests out (.github/ci.py, the `ci.json` beside a component's acceptance tests; CMP-14, issues #461 and #510, no other requirement):
+"""How CI shares the tests out (.github/ci.py, the `ci.json` beside a component's acceptance tests; CI-05, CI-58, issues #461 and #510):
 parts side by side, each test of the repository in one and in no other, only the parts with tests to run started; four pytest-xdist workers, each file on
 one of them but where a part says otherwise, the image's and the model check's tests one after another; the image's layers cached per agent and day,
 with the agent's latest CLI."""
@@ -14,13 +14,13 @@ import pytest
 
 from support.harness import REPO
 
-from acceptance.ci_tree import PAGES
-from acceptance import ci_tree
-from acceptance.test_ci_pull_request import jobs
+from ci_tree import PAGES
+import ci_tree
+from test_ci_pull_request import jobs
 
 SCRIPT = REPO / ".github/ci.py"
 WORKFLOW = (REPO / ".github/workflows/tests.yml").read_text()
-TESTS_WORKFLOW = ".github/workflows/tests.yml"  # what a pull request changes to run every test (CI-12)
+DEPENDENCIES = "pyproject.toml"  # what a pull request changes to run every test (CI-12)
 AGENT = min(d.parent.name for d in (REPO / "agents").glob("*/agent.json"))
 
 
@@ -48,21 +48,40 @@ def splits() -> dict:
 @pytest.fixture(scope="module")
 def every():
     """The parts of a pull request that runs every test."""
-    return parts(asked("pull", TESTS_WORKFLOW))
+    return parts(asked("pull", DEPENDENCIES))
 
 
 # --- the parts ------------------------------------------------------------------------------------
 
-def test_no_part_names_a_component_where_ci_would_have_to_be_changed_for_a_new_one():
-    """CMP-14: neither ci.py nor the workflow names a plugin, an agent or a driver by its path, and the agents that the image is built for are those there are."""
-    kinds = {kind: [d.name for d in (REPO / kind).iterdir() if d.is_dir()] for kind in ("plugins", "agents", "drivers")}
-    for text in (SCRIPT.read_text(), WORKFLOW):
-        assert not [f"{kind}/{name}" for kind, names in kinds.items() for name in names if re.search(rf"\b{kind}/{re.escape(name)}\b", text)]
-    assert json.loads(asked("pull", TESTS_WORKFLOW)["agents"]) == sorted(d.parent.name for d in (REPO / "agents").glob("*/agent.json"))
+PROGRAMS = sorted(p.relative_to(REPO).as_posix() for p in [*(REPO / ".github").glob("*.*"), *(REPO / ".github/workflows").iterdir()] if p.suffix in (".py", ".yml", ".yaml", ".sh"))
+
+
+def names_there_are() -> dict:
+    """{what names a plugin, an agent or a driver, a pattern: whom}: its path, its section of the settings and its name as a word, one that its manifest says is an ordinary word too only in quotes or beside `plugin`, `agent` or `driver`."""
+    found = {}
+    for kind in ("plugins", "agents", "drivers"):
+        for manifest in sorted((REPO / kind).glob(f"*/{kind[:-1]}.json")):
+            c, name, one = f"{kind}/{manifest.parent.name}", re.escape(manifest.parent.name), kind[:-1]
+            found[rf"(?<![\w-]){kind}/{name}(?![\w-])|(?<![\w-]){kind}\.{name}(?![\w-])"] = c
+            found[rf"([\"'`]){name}\1|(?<![\w-]){name}(?:'s)? {one}\b|\b{one} {name}(?![\w-])" if json.loads(manifest.read_text()).get("ordinaryWord") else rf"(?<![\w-]){name}(?![\w-])"] = c
+    return found
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_ci_58_no_workflow_or_program_of_ci_s_names_a_plugin_an_agent_or_a_driver(program):
+    """CI-58: else it would have to be changed for a new one."""
+    lines = (REPO / program).read_text().splitlines()
+    named = [f"{program}:{n}: names {whom}: {line.strip()[:120]}" for n, line in enumerate(lines, 1) for pattern, whom in names_there_are().items() if re.search(pattern, line)]
+    assert not named, "\n".join(named)
+
+
+def test_ci_58_the_agents_that_the_image_is_built_for_are_those_there_are():
+    """CI-58: read from the tree."""
+    assert json.loads(asked("pull", DEPENDENCIES)["agents"]) == sorted(d.parent.name for d in (REPO / "agents").glob("*/agent.json"))
 
 
 def test_a_new_plugin_agent_and_driver_have_their_tests_run_with_no_change_of_ci(tmp_path):
-    """CMP-14."""
+    """CI-58."""
     ci_tree.write(tmp_path)
     for kind, manifest in (("plugins", "plugin"), ("agents", "agent"), ("drivers", "driver")):
         for file, text in ((f"{manifest}.json", "{}"), ("x.py", ""), ("tests/unit/test_u.py", ""), ("tests/acceptance/test_a.py", "")):
@@ -97,6 +116,15 @@ def test_every_test_runs_in_one_part_and_in_no_other(every):
     assert len({part["part"] for part in every}) == len(every), "two parts of one name"
 
 
+def test_ci_05_pytest_collects_every_test_of_ci_s_own_from_the_folders_it_is_given():
+    """CI-05: pytest leaves a folder out whose name begins with a dot, as `.github` does, unless it is named: each file of CI's own tests, the unit tests and the others, has tests among those collected from what the jobs give it."""
+    said = asked("pull", ".github/ci.py")
+    given = [*said["unit"].split(), *(w for p in parts(said) for w in p["tests"].split())]
+    done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *(w for w in given if not w.startswith("--ignore="))], cwd=REPO, capture_output=True, text=True)
+    collected = {line.partition("::")[0] for line in done.stdout.splitlines() if "::" in line}
+    assert done.returncode == 0 and collected == {p.relative_to(REPO).as_posix() for p in (REPO / ".github/tests").rglob("test_*.py")}, done.stdout[-1500:] + done.stderr[-1500:]
+
+
 def test_the_files_a_part_takes_are_there_and_none_is_taken_twice():
     """One renamed would run with the rest, whose length it would add to."""
     assert splits()
@@ -129,7 +157,7 @@ def test_the_tests_that_need_the_pages_run_where_they_are_built(every):
     needing = {str(base) for base, its in splits().items() if its.get("needs") == "pages"} | {
         f"{base}/{t}" for base, its in splits().items() for p in its.get("parts", []) if p.get("needs") == "pages" for t in p["take"]}
     assert needing
-    said = asked("pull", TESTS_WORKFLOW)
+    said = asked("pull", DEPENDENCIES)
     given = {job: {f[:f.index(b) + len(b)] for p in json.loads(said[job]) for f in _files(p["tests"].split()) for b in needing if f.startswith(b + "/")} for job in ("tests", "pages")}
     assert given == {"tests": set(), "pages": needing}
 
@@ -210,7 +238,7 @@ def test_the_image_and_model_check_jobs_stay_serial(job):
 def test_tests_side_by_side_take_no_fixed_port_of_one_another():
     """No two files of one part that needs the pages take the web UI's own port, 8787; and a part whose tests are dealt out one by one has no file on a fixed port,
     this or a development server's (5173)."""
-    for part in json.loads(asked("pull", TESTS_WORKFLOW)["pages"]):
+    for part in json.loads(asked("pull", DEPENDENCIES)["pages"]):
         for port in (8787,) if part["dist"] != "load" else (5173, 8787):
             on_it = [f for f in _files(part["tests"].split()) if re.search(rf"(?<=[\"', (:]){port}(?=[)/\"'])", (REPO / f).read_text())]
             assert len(on_it) <= (part["dist"] != "load"), f"{part['part']}: on port {port}: {on_it}"

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""What CI runs of the tests (REQUIREMENTS.md, "Tests in CI"): on a push to another branch than the default one, which
+"""What CI runs of the tests (spec/REQUIREMENTS.md beside this, "Tests in CI"): on a push to another branch than the default one, which
 runs none (CI-57), the unit tests of each
 component it changes (CI-03), and no integration or acceptance test (CI-10); on a pull request that is not
-a draft, every test of the components it changes and of those built on them (CI-05, CI-53), and the tests
+a draft, every test of the components it changes and of those built on them (CI-05, CI-53), but for CI's own and the examples', which
+are built on every other and tested for their own changes alone, and the tests
 across components where it changes the core or the root (CI-54).
 
     ci.py changed BRANCH CHOOSES    the files a push to BRANCH changes since its last commit whose run of this workflow
@@ -14,11 +15,11 @@ across components where it changes the core or the root (CI-54).
                                     tests= and pages= (the integration and acceptance tests, the second
                                     those that need the installed sandbox and its pages: each a JSON matrix
                                     of parts side by side), image= and agents= (the image's tests, the agents it is built
-                                    for), installers= (the installers for real)
+                                    for), installers= (the installers for real), commands= (the check of SVC-52: CI-60)
     ci.py pull                      the same of a pull request that is not a draft
     ci.py units                     unit= and vitest= of every component and across them (once a week: CI-47)
 
-It knows no component by its name but the pages' folder (CMP-14): which there are it reads from the tree (CMP-01), what
+It knows no component by its name but the pages' folder, CI's own and the examples' (CI-58): which there are it reads from the tree (CMP-01), what
 is built on what from the rules in tests/unit/test_architecture.py and the manifests (CI-53), and how a component's
 tests are shared out from the `ci.json` in its `acceptance/` folder, where it has one:
 
@@ -46,10 +47,12 @@ ROOT = "."  # the root as a component: the tests across components are its
 KINDS = ("plugins", "agents", "drivers")  # a component each directory in them (CMP-01)
 GROUPS = ("src/services", "src/interfaces")  # and in these; every other directory of src/ is one itself
 PAGES = Path("web/").name  # the pages' folder
+CI, EXAMPLES = ".github", "examples"  # built on every other component (CMP-22), and tested for no change of one (CI-05)
+TOPS = (PAGES, CI, EXAMPLES)  # the components that are a folder of the root's each
 RULES = "tests/unit/test_architecture.py"
 CONTRACT = "host/contract.py"  # a service's ops, with their arguments and limits (CI-55)
-CHECK = ("spec/check.py", "spec/tests/", "pyproject.toml", "uv.lock", ".github/workflows/tests.yml")  # SPEC-10: the model check's own
-EVERYTHING = ("pyproject.toml", "uv.lock", ".github/workflows/tests.yml")  # CI-12, with the harness
+CHECK = ("spec/check.py", "spec/tests/", "pyproject.toml", "uv.lock")  # SPEC-10: the model check's own
+EVERYTHING = ("pyproject.toml", "uv.lock")  # CI-12, with the harness
 DOCUMENTS = ("REQUIREMENTS.md", "SECURITY.md")
 
 
@@ -70,14 +73,14 @@ def component(path: str) -> str | None:
         if own not in GROUPS:
             return own
         return "/".join(parts[:3]) if len(parts) > 3 else None
-    return PAGES if parts[0] == PAGES and len(parts) > 1 else None
+    return parts[0] if parts[0] in TOPS and len(parts) > 1 else None
 
 
 def every_component(root: Path) -> list:
     """Every component there is, in order."""
     found = [d for top in (*KINDS, *GROUPS, "src") if (root / top).is_dir() for d in sorted((root / top).iterdir())]
     found = [d.relative_to(root).as_posix() for d in found if d.is_dir() and d.name != "tests" and not d.name.startswith(("_", "."))]
-    return [c for c in found if c not in GROUPS] + [PAGES] * (root / PAGES).is_dir()
+    return [c for c in found if c not in GROUPS] + [c for c in TOPS if (root / c).is_dir()]
 
 
 def rules(root: Path):
@@ -184,7 +187,7 @@ def folder(path: str) -> str | None:
 
 
 def stage(components, root: Path) -> list:
-    """These components' integration and acceptance folders (CI-05), the pages' in a browser among them (CI-02); of the root's also the
+    """These components' integration and acceptance folders (CI-05), the pages' in a browser among them (CMP-21); of the root's also the
     tests of the real plugins, agents and drivers together and the image's (CI-54)."""
     return [f"{t}/{kind}" for t in dict.fromkeys(t for c in components for t in tests_of(c, root))
             for kind in ("integration", "acceptance", *(("real", "e2e") if t == "tests" else ("e2e/integration", "e2e/acceptance"))) if (root / t / kind).is_dir()]
@@ -261,7 +264,7 @@ def model_check(paths, root: Path) -> dict:
 
 def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: the unit tests of the components it changes (CI-03), those across
-    components for a file of the root's (CI-18), all of them for the harness (CI-17); nothing for an acceptance folder (CI-09, CI-10)."""
+    components for a file of no component's (CI-18), all of them for the harness (CI-17); nothing for an acceptance folder (CI-09, CI-10)."""
     paths, changed = [p.strip() for p in paths if p.strip()], []
     for path in paths:
         c = component(path)
@@ -274,7 +277,8 @@ def push(paths, root: Path = Path(".")) -> dict:
 
 def pull(paths, root: Path = Path(".")) -> dict:
     """What a pull request that changes `paths` and is no draft runs: every test of the components it changes and of those built
-    on them (CI-05, CI-55), of all where it changes what they all share (CI-12), and those across components for the core and the root (CI-54)."""
+    on them (CI-05, CI-55), but for CI's own and the examples', of all where it changes what they all share (CI-12), and those across components
+    for the core and the root (CI-54); and the check of SVC-52 for any file but CI's own and the examples' (CI-60)."""
     paths = [p.strip() for p in paths if p.strip()]
     chosen, across = [], any(harness(p) or p in EVERYTHING for p in paths)
     if across:
@@ -287,11 +291,11 @@ def pull(paths, root: Path = Path(".")) -> dict:
                 across = across or not path.endswith(".md") and not path.startswith(("spec/", "lab/", "research/"))
             elif not path.startswith(f"{c}/spec/"):
                 apart = c.startswith("src/services/") and c != "src/services/interface" and not shared(path, c, root)
-                higher = [] if apart else sorted(on.get(c, ()))
+                higher = [] if apart else sorted(on.get(c, set()) - {CI, EXAMPLES})
                 chosen += [c, *higher]
                 across = across or c.startswith("src/") and bool(higher)
     chosen += [ROOT] * across
-    return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across}
+    return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across, "commands": ["true"] * any(component(p) not in (CI, EXAMPLES) for p in paths)}
 
 
 def outputs(unit_of, found, paths, root: Path) -> dict:
@@ -301,7 +305,7 @@ def outputs(unit_of, found, paths, root: Path) -> dict:
         image += [d.relative_to(root).as_posix() for d in sorted(root.glob("*/*/tests/acceptance/image"))]
     made = parts([f for f in found if f not in image], root)
     return {**units(unit_of, root), **{name: json.dumps(its) for name, its in made.items()}, "image": image,
-            "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], **model_check(paths, root)}
+            "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], "commands": [], **model_check(paths, root)}
 
 
 def git(*args) -> str:

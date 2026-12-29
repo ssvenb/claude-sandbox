@@ -22,11 +22,11 @@ from types import SimpleNamespace
 import pytest
 
 from acceptance import real_docker
-from acceptance.ci_tree import gh_of_runs
-from acceptance.test_ci_auto_merge import code, section
-from acceptance.test_ci_pull_request import block, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from ci_tree import gh_of_runs
+from test_ci_auto_merge import code, section
+from test_ci_pull_request import block, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github/workflows"
 TOKEN, ACTOR = "the-runs-own-token", "a-person"
 OWNER = "ghcr.io/an-owner"  # the owner's name is An-Owner: a registry's names have no capitals

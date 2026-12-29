@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 GIST = "https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f"
 RESEARCH = re.compile(r"`research/(\*\*)?`")
 

@@ -1,4 +1,4 @@
-"""Fixtures of the acceptance tests of the real plugins, agents and drivers together (CI-54): the shared ones (tests/acceptance/), over this checkout's own."""
+"""Fixtures of the acceptance tests of the real plugins, agents and drivers together (CMP-20): the shared ones (tests/acceptance/), over this checkout's own."""
 import json
 import shutil
 

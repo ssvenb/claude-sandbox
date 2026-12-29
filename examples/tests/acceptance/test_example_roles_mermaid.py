@@ -1,4 +1,4 @@
-"""Acceptance tests of REQUIREMENTS.md's ORC-219: the example roles (examples/roles/*.json) that switch
+"""Acceptance tests of examples/spec/REQUIREMENTS.md's ORC-219: the example roles (examples/roles/*.json) that switch
 the mermaid plugin on: requirements-engineer, researcher, poc-engineer and coder in the plugins of every project
 group of their groupSettings (`"mermaid": {"enabled": true}`, MMD-01's per-role switch); every other
 example role for no project group."""

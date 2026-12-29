@@ -1,10 +1,10 @@
-"""Nobody names a component that it is not built on (REQUIREMENTS.md, "Components": CMP-07 to CMP-10): `tests/unit/test_mentions.py`, run as CI runs it (CI-52),
+"""Nobody names a component that it is not built on (REQUIREMENTS.md, "Components": CMP-07 to CMP-10): `tests/unit/test_mentions.py`, run as CI runs it,
 fails naming the file, the line and the component.
 
 Read through the check itself, on a copy of this checkout (architecture.py) that Git tracks, made once for the module: with a plugin, an agent and a
 driver of the test's own, whose names nothing here has, a file for each way to name one, one line at a number the test knows, and beside them files that may
 name what they name, so the check is seen to fail on the first and to say nothing of the others in the same run. That it passes on this checkout is
-CI's own check (CI-52).
+CI's own check.
 
 A setting's key counts as a name by itself where it is compound: where it has a capital letter, `_` or `-` after its first character (`burrowDepth`,
 `burrow_depth`); a plain word (`depth`) counts in its plugin's section of the settings alone."""
@@ -37,7 +37,8 @@ MANIFESTS = {
     "drivers/numbat/driver.json": {"name": "numbat", "description": "A stand-in.", "flags": [{"name": "--numbat-port", "value": "N", "help": "its port"}, {"name": "--burrow", "value": "N", "help": "its burrow"}],
                                    "launchers": [{"name": "numbat-dig", "command": "run.sh"}]},
 }
-SPECS = {"plugins/quokka": "QKA-01", "agents/bilby": "BLB-01", "drivers/numbat": "NMB-01", PAGES: "ZWB-01"}
+CI, EXAMPLES = ".github", "examples"
+SPECS = {"plugins/quokka": "QKA-01", "agents/bilby": "BLB-01", "drivers/numbat": "NMB-01", PAGES: "ZWB-01", CI: "ZCI-01", EXAMPLES: "ZEX-01"}
 
 # What names a component: {id: (the file, the line, the component as the check is to name it)}. `#` begins a comment in all of them.
 OFFENDING = {
@@ -60,6 +61,11 @@ OFFENDING = {
     "an agent's requirement": ("src/common/host/zz_agents_id.py", "# (BLB-01)", "bilby"),
     "a driver's requirement": ("src/common/host/zz_drivers_id.py", "# (NMB-01)", "numbat"),
     "the pages' requirement": ("src/common/host/zz_pages_id.py", "# (ZWB-01)", PAGES),
+    "a requirement of CI's": ("src/common/host/zz_ci_id.py", "# (ZCI-01)", CI),
+    "a requirement of the examples'": ("src/common/host/zz_examples_id.py", "# (ZEX-01)", EXAMPLES),
+    "a requirement of CI's, in a test of the root's": ("tests/acceptance/test_zz_ci.py", "# (ZCI-01)", CI),
+    "a requirement of CI's, in the root's documents": ("spec/zz_ci.md", "It is so (ZCI-01).", CI),
+    "a requirement of CI's, in a plugin": ("plugins/quokka/zz_ci.py", "# (ZCI-01)", CI),
     # an ordinary word (CMP-09)
     "an ordinary word in quotes": ("src/common/host/zz_quoted.py", 'NAME = "lantern"', "lantern"),
     "an ordinary word in backticks": ("src/common/host/zz_backticks.py", "# see `lantern`", "lantern"),
@@ -79,12 +85,11 @@ OFFENDING = {
     "the root's documents": ("spec/zz.md", "It is what quokka asks for.", "quokka"),
     "a component's model": ("src/common/spec/models/zz/zz.smt2", "; what quokka asks for", "quokka"),
     "a file at the root": ("zz.md", "Switch quokka on.", "quokka"),
-    "a workflow": (".github/workflows/zz.yml", "# with quokka", "quokka"),
-    "what CI runs": (".github/zz.py", "# with quokka", "quokka"),
     "a shell script": ("src/common/container/zz.sh", "# with quokka", "quokka"),
     "a page": (f"{PAGES}/src/lib/zz.ts", "// with quokka", "quokka"),
     "what a model of the root's says besides": ("spec/models/zz-says/zz.smt2", "; what quokka asks for", "quokka"),
     "what its README says besides": ("spec/models/zz-says/README.md", "It is what quokka asks for.", "quokka"),
+    "a test of the root's, whatever its name": ("tests/acceptance/test_example_zz.py", "# with quokka on", "quokka"),
     # who names whom
     "another plugin": ("plugins/wallaby/zz.py", "# as quokka does", "quokka"),
     "an agent that names a plugin": ("agents/bilby/zz.py", "# as quokka does", "quokka"),
@@ -92,6 +97,7 @@ OFFENDING = {
     "a driver that names what is built on it": ("drivers/numbat/zz_above.py", "# as wallaby asks", "wallaby"),
     "a plugin that names an agent": ("plugins/quokka/zz.py", "# bilby alone can", "bilby"),
     "a plugin that names a driver it is not built on": ("plugins/quokka/zz_driver.py", "# numbat starts it", "numbat"),
+    "an example that names CI, which it is not built on": ("examples/zz_ci.md", "It is so (ZCI-01).", CI),
 }
 # What names nobody, or may: {id: (the file, the line)}.
 ALLOWED = {
@@ -109,11 +115,14 @@ ALLOWED = {
     "the folders of the components": ("src/common/host/zz_folders.py", "# plugins/<name>, agents/, a plugin, an agent's"),
     "an experiment": ("lab/zz/README.md", "quokka, bilby and numbat"),
     "a page of research": ("research/zz.md", "quokka, bilby and numbat"),
-    "an example": ("examples/zz.md", "quokka, bilby and numbat (QKA-01)"),
+    "an example, built on every other but CI": ("examples/zz.md", "quokka, bilby and numbat (QKA-01, ZEX-01)"),
+    "a test of the examples": ("examples/tests/acceptance/test_zz.py", "# quokka, bilby and numbat (QKA-01)"),
+    "a workflow: CI is built on every other": (".github/workflows/zz.yml", "# with quokka (QKA-01, ZEX-01, ZCI-01)"),
+    "a test of CI's": (".github/tests/acceptance/test_zz.py", f"# quokka, bilby, numbat and {PAGES}/src (QKA-01)"),
+    "the place of CI and of the examples": ("src/common/host/zz_places.py", "# .github/ci.py, .github/workflows/tests.yml, examples/roles/, `examples/README.md`"),
     "what a model of the root's holds against each other": ("spec/models/zz-holds/zz.smt2", "(clause QKA-01@0123456789ab (= a b) (x yes))"),
     "its README, by the IDs": ("spec/models/zz-holds/README.md", "| QKA-01, BLB-01 | what digs |"),
     "the highest IDs": ("spec/models/ids.txt", "QKA-01"),
-    "a test of the example roles": ("tests/acceptance/test_example_zz.py", "# quokka, bilby and numbat (QKA-01)"),
     "a plugin that names a service": ("plugins/quokka/zz_service.py", "# src/services/sandbox, the sandbox service"),
     "a test of the real ones together": ("tests/real/zz.py", "# quokka, bilby and numbat (QKA-01)"),
 }
@@ -167,7 +176,7 @@ def test_cmp_07_naming_a_component_one_is_not_built_on_fails_with_the_file_the_l
     assert verdict.code == 1, f"the check passes, though {path} says {line!r}"
     said = naming(verdict, path, 3)
     assert said, f"{path}:3 says {line!r}, and the check does not name it:\n{verdict.out[-3000:]}"
-    assert any(re.search(rf"\b{name}\b", one.replace(path, "").replace(line, "")) for one in said), f"the component {name} is not named: {said}"
+    assert any(re.search(rf"(?<!\w){re.escape(name)}\b", one.replace(path, "").replace(line, "")) for one in said), f"the component {name} is not named: {said}"
 
 
 @pytest.mark.parametrize("key", ALLOWED)

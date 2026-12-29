@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from acceptance.test_example_role_researcher import bullets, has, matches, token
+from test_example_role_researcher import bullets, has, matches, token
 
 # "any spec/ folder, the root's or a component's", however it is said.
 EACH_SPEC = r"\b(any|every|each|all)\b[^.;]{0,60}`(\*\*/)?spec/[^`]*`|`(\*\*/)?spec/[^`]*`[^.;]{0,120}\bcomponents?\b|\bcomponents?\b[^.;]{0,120}`(\*\*/)?spec/[^`]*`"
@@ -23,6 +23,8 @@ def saying(name, *patterns) -> list:
       ("REQUIREMENTS.md", "SECURITY.md", "ARCHITECTURE.md", "models/its/its.smt2", "models/exempt.txt")),
     ("spec/check.py", False), ("spec/tests/test_check.py", False), ("spec/FORMAL_MODEL.md", False), ("plugins/a-plugin/spec/notes.md", False),
     ("plugins/a-plugin/README.md", False), ("REQUIREMENTS.md", False), ("plugins/a-plugin/REQUIREMENTS.md", False), ("README.md", False), ("src/common/host/x.py", False),
+    *((f".github/spec/{file}", True) for file in ("REQUIREMENTS.md", "SECURITY.md", "ARCHITECTURE.md", "models/ci/ci.smt2")),
+    (".github/tests/acceptance/test_x.py", False), (".github/workflows/tests.yml", False),
     ("tests/acceptance/test_x.py", False), (".github/ci.py", False),
     ("lab/001-x/spec/REQUIREMENTS.md", False), ("lab/001-x/spec/models/its/its.smt2", False), ("research/spec/SECURITY.md", False),
 ])

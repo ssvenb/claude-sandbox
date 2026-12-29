@@ -61,11 +61,11 @@ DIGESTS = {image: "sha256:" + f"{n}{n}" * 32 for n, image in enumerate(BUILT, 1)
 
 @pytest.fixture
 def unpacked(host):
-    """The host of `user`, whose checkout is what CI's archive of this repository is unpacked to (CI-49), with DIGESTS as its list of images."""
+    """The host of `user`, whose checkout is what CI's archive of this repository is unpacked to, with DIGESTS as its list of images."""
     host.session()
     archive, there = host.tmp / "claude-sandbox.tar.gz", host.tmp / "unpacked"
     made = subprocess.run([sys.executable, "-I", REPO / ".github/archive.py", "make", archive, json.dumps(DIGESTS)], capture_output=True, text=True)
-    assert made.returncode == 0, f"CI-49: {made.stderr}"
+    assert made.returncode == 0, f"{made.stderr}"
     there.mkdir()
     subprocess.run(["tar", "-xzf", archive, "-C", there], check=True)
     [host.root_] = there.iterdir()

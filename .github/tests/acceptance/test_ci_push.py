@@ -1,8 +1,8 @@
-"""Acceptance tests of what CI runs on a push (REQUIREMENTS.md, "Tests in CI": CI-03, CI-06, CI-08 to CI-10, CI-17, CI-18), through
+"""Acceptance tests of what CI runs on a push (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-03, CI-06, CI-08 to CI-10, CI-17, CI-18), through
 the "What changed" job's push step of .github/workflows/tests.yml as CI runs it: its script, and the .github/ci.py it calls, in a small
 repository of stand-in components (ci_tree.py) whose branch makes the push's changes; what the step writes to
 GITHUB_OUTPUT is what the push's jobs run (test_ci_pull_request.py runs the jobs). A push to the default branch runs none of it (CI-57):
-real/acceptance/repository/test_ci_default_branch.py. A stand-in `gh` on PATH answers any question to GitHub's API
+test_ci_default_branch.py. A stand-in `gh` on PATH answers any question to GitHub's API
 about the open pull requests (none, unless a test names them); what a push changes (CI-06) depends on none of them. CI-06's tests push to a bare
 repository of their own, as GitHub holds it, and run the step in a clone of it, as CI's checkout makes it."""
 import json
@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from acceptance import ci_tree as tree
-from acceptance.ci_tree import AGENT, BROKER, BUILT_ON, CODE, COMMON, EVERY, PAGES, PLUGIN, RUNS_ASKED, gh_of_runs
-from acceptance.test_ci_pull_request import condition, env_of, mapping, run_script, scalar, steps
-from acceptance.test_ci_pull_request import jobs as jobs_of
+import ci_tree as tree
+from ci_tree import AGENT, BROKER, BUILT_ON, CI, CODE, COMMON, EVERY, EXAMPLES, PAGES, PLUGIN, RUNS_ASKED, gh_of_runs
+from test_ci_pull_request import condition, env_of, mapping, run_script, scalar, steps
+from test_ci_pull_request import jobs as jobs_of
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 WORKFLOW = REPO / ".github/workflows/tests.yml"
 # Every component's unit tests there (CI-17), pytest's and the page test runner's, and the tests across components'.
 ALL_PYTEST = {f"{c}/tests/unit" for c in EVERY - {PAGES}} | {"tests/unit"}
@@ -128,6 +128,13 @@ def test_ci_03_a_push_changing_a_component_s_spec_alone_runs_no_tests(tmp_path, 
     assert (got["unit"], got["vitest"], got["acceptance"]) == ([], [], []) and got["spec"], got
 
 
+@pytest.mark.parametrize("c, path", [(CI, ".github/workflows/tests.yml"), (CI, ".github/workflows/new.yml"), (CI, ".github/CODEOWNERS"), (CI, ".github/tests/unit/test_unit.py"), (EXAMPLES, "examples/README.md"), (EXAMPLES, "examples/groups/new.json")])
+def test_ci_03_ci_08_ci_18_a_push_of_ci_s_files_or_of_the_examples_alone_runs_that_one_s_unit_tests(tmp_path, c, path):
+    """CI-03, CI-08, CI-18: `.github` and `examples` are components (CMP-01): no unit test across components, no other's, and no model check (SPEC-10)."""
+    got = push(tmp_path, added=[path])
+    assert (got["unit"], got["vitest"], got["acceptance"], got["spec"]) == ([f"{c}/tests/unit"], [], [], []), got
+
+
 # --- CI-17: a push changing the shared test harness runs every component's unit tests -----------------
 
 @pytest.mark.parametrize("harness", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py"])
@@ -140,7 +147,7 @@ def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_c
 
 # --- CI-18: a push changing a file of no component runs the unit tests across components --------------
 
-@pytest.mark.parametrize("path", ["examples/roles/r.json", "spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml", ".github/ci.py", ".github/workflows/new.yml",
+@pytest.mark.parametrize("path", ["spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml",
                                   "run.sh", "install.sh", "README.md", "tests/unit/test_links.py", "tests/integration/test_i.py"])
 def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across_components(tmp_path, path):
     """CI-18: tests/unit, and (CI-08) no component's unit tests."""
@@ -149,18 +156,18 @@ def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across
 
 
 def test_ci_18_with_a_component_s_file_it_runs_that_component_s_too_and_no_other_s(tmp_path):
-    got = push(tmp_path, changed=["examples/roles/r.json", CODE[BROKER]])
+    got = push(tmp_path, changed=["run.sh", CODE[BROKER]])
     assert (set(got["unit"]), got["vitest"]) == ({f"{BROKER}/tests/unit", "tests/unit"}, []), got
 
 
-# --- CI-01: the model check's tests run on no push but in its own job ------------------------------------------
+# --- CMP-20, SPEC-10: the model check's tests run on no push but in its own job ------------------------------------------
 
 @pytest.mark.parametrize("changed", [
     ["spec/tests/acceptance/test_coverage.py"],
     ["spec/tests/test_check.py", "spec/tests/acceptance/test_coverage.py", "spec/check.py", "spec/REQUIREMENTS.md"],
 ], ids=["its acceptance folder", "the check and all its tests"])
-def test_ci_01_a_push_changing_spec_runs_none_of_its_tests(tmp_path, changed):
-    """CI-01: the model check's tests in spec/tests/ run in no unit or acceptance job of a push (its own job runs them, SPEC-10)."""
+def test_spec_10_a_push_changing_spec_runs_none_of_its_tests(tmp_path, changed):
+    """SPEC-10: the model check's tests in spec/tests/ run in no unit or acceptance job of a push (its own job runs them, SPEC-10)."""
     got = push(tmp_path, changed=changed)
     assert not [f for key in ("unit", "vitest", "acceptance") for f in got[key] if f.startswith("spec")], got
     assert set(got["unit"]) <= {"tests/unit"} and got["spec"] == ["all"], got  # CI-18 runs tests/unit
@@ -172,7 +179,7 @@ ACCEPTANCE = [*(f"{c}/tests/acceptance/test_acceptance.py" for c in sorted(EVERY
               "tests/acceptance/test_t.py", "tests/real/acceptance/test_r.py", "tests/e2e/acceptance/test_e.py"]
 
 
-@pytest.mark.parametrize("path", [*ACCEPTANCE, "examples/tests/acceptance/test_x.py"])
+@pytest.mark.parametrize("path", ACCEPTANCE)
 def test_ci_10_ci_09_a_push_changing_an_acceptance_folder_runs_no_tests(tmp_path, path):
     """CI-10: not that folder's, a component's, the root's or the image's, and no other's; CI-09: no unit tests, those across components (CI-18) among them."""
     got = push(tmp_path, added=[path])

@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from acceptance.test_example_role_researcher import matches, role, token
+from test_example_role_researcher import matches, role, token
 
 GITHUB = re.compile(r"`\.github/(\*\*)?`")  # `.github/` itself, not `.github/workflows/` alone
 
@@ -21,7 +21,7 @@ def bullets(name) -> list:
     return [" ".join(b.split()) for b in out if b.strip()]
 
 
-# --- ORC-135: the quality engineer may push acceptance/ folders and everything under .github/, nothing else
+# --- ORC-135: the quality engineer may push acceptance/ folders and everything under .github/ but its spec/, nothing else
 
 @pytest.mark.parametrize("path, allowed", [
     ("tests/acceptance/test_x.py", True),
@@ -29,15 +29,25 @@ def bullets(name) -> list:
     (".github/workflows/tests.yml", True),
     (".github/ci.py", True),  # a script CI runs
     (".github/actions/setup/action.yml", True),
+    (".github/tests/unit/test_ci.py", True),  # CI's own tests, of every kind
+    (".github/spec/REQUIREMENTS.md", False),  # the requirements engineer's
+    (".github/spec/models/ci/ci.smt2", False),
+    ("lab/001-x/tests/acceptance/test_x.py", False),
     ("src/broker/x.py", False),
     ("tests/unit/test_ci.py", False),
     ("spec/REQUIREMENTS.md", False),
     (".githubx/ci.py", False),
 ])
 def test_orc_135_the_quality_engineer_may_push_acceptance_folders_and_github_alone(path, allowed):
-    """ORC-135: `allowedPaths` lets a push change this file, or refuses it."""
-    globs = token("quality-engineer")["allowedPaths"]
-    assert any(matches(g, path) for g in globs) is allowed, f"{path} against {globs}"
+    """ORC-135: `allowedPaths` and `deniedPaths` let a push change this file, or refuse it."""
+    its = token("quality-engineer")
+    may = any(matches(g, path) for g in its["allowedPaths"]) and not any(matches(g, path) for g in its.get("deniedPaths", []))
+    assert may is allowed, f"{path}: allowed {its['allowedPaths']}, denied {its.get('deniedPaths')}"
+
+
+def test_orc_135_the_push_paths_are_those_the_requirement_names():
+    its = token("quality-engineer")
+    assert set(its["allowedPaths"]) == {"**/acceptance/**", ".github/**"} and set(its["deniedPaths"]) == {".github/spec/**", "lab/**"}
 
 
 def test_orc_135_the_quality_engineer_is_briefed_to_change_acceptance_folders_and_github_alone():
@@ -58,7 +68,7 @@ def test_orc_143_the_quality_engineer_is_briefed_that_it_owns_everything_under_g
 
 
 def test_orc_143_the_quality_engineer_is_briefed_that_the_integration_stage_is_a_pull_request_not_a_draft():
-    """ORC-143: where the integration stage runs is a pull request that is not a draft (CI-05, CI-11), no
+    """ORC-143: where the integration stage runs is a pull request that is not a draft, no
     longer a pull request or a push to an integration branch as the repository has it."""
     stage = [b for b in bullets("quality-engineer") if re.search(r"integration stage", b, re.I)]
     assert stage, "no bullet of the briefing names the integration stage"

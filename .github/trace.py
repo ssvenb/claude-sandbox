@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The trace check between research/, lab/ and the requirements (REQUIREMENTS.md, CI-23).
+"""The trace check between research/, lab/ and the requirements (.github/spec/REQUIREMENTS.md, CI-23).
 
     trace.py [ROOT]      check the repository at ROOT (default .); exit 1 where a trace is broken,
                          each broken trace a GitHub error annotation line

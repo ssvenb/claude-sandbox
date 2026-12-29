@@ -1,4 +1,4 @@
-"""Acceptance tests of what a push to the default branch runs (REQUIREMENTS.md, "Tests in CI": CI-57, and by it CI-03, CI-06, CI-10, CI-13, CI-14, CI-17, CI-18, CI-23, CI-24, CI-52 and SPEC-10): the images and then the archive, and nothing else.
+"""Acceptance tests of what a push to the default branch runs (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-57, and by it CI-03, CI-06, CI-10, CI-13, CI-14, CI-17, CI-18, CI-23, CI-24, CI-52 and SPEC-10): the images and then the archive, and nothing else.
 Which workflows start, by their triggers; which jobs of tests.yml run, by a run of its job `changes` and every job's `needs` and `if:` as GitHub goes through them (ci_registry.py's whole_run()). What the two jobs do: test_ci_images.py and
 test_ci_archive.py."""
 import json
@@ -7,15 +7,15 @@ from fnmatch import fnmatchcase
 
 import pytest
 
-from acceptance.test_ci_auto_merge import code, section, triggers
-from acceptance.test_ci_pull_request import mapping, scalar
-from real.acceptance.repository.ci_registry import EVERY, OWN, SERVICES, WORKFLOWS, append, archiving_job, event, permissions, pushing_job, registry, template, whole_run
+from test_ci_auto_merge import code, section, triggers
+from test_ci_pull_request import mapping, scalar
+from ci_registry import EVERY, OWN, SERVICES, WORKFLOWS, append, archiving_job, event, permissions, pushing_job, registry, template, whole_run
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 IMAGES = {"changes", "images", "archive"}
 CHECKS = {"lint", "trace", "architecture"}
 # What a push changes that on another branch has CI run something (CI-03, CI-17, CI-18, SPEC-10), and one that changes an image.
-CHANGES = {"a document": "README.md", "the shared harness": "conftest.py", "the model check's workflow": ".github/workflows/tests.yml", "a component": "src/broker/broker.py", "an image": OWN[SERVICES]}
+CHANGES = {"a document": "README.md", "the shared harness": "conftest.py", "the tests' own workflow": ".github/workflows/tests.yml", "a component": "src/broker/broker.py", "an image": OWN[SERVICES]}
 
 
 def started_by_a_push(ref: str) -> set:

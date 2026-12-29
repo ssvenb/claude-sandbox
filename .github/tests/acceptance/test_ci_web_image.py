@@ -1,4 +1,4 @@
-"""Acceptance tests of the web server's image, the one of a driver's own that has a recipe (STK-30), which CI pushes to GitHub's container registry beside the sandbox's own, each by itself (REQUIREMENTS.md, "Tests in CI": CI-46, and by it CI-32,
+"""Acceptance tests of the web server's image, the one of a driver's own that has a recipe (STK-30), which CI pushes to GitHub's container registry beside the sandbox's own, each by itself (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-46, and by it CI-32,
 CI-33, CI-41 and CI-43; STK-33, STK-34; SECURITY.md, "Tests in CI": CI-38, CI-39): the job of test_ci_images.py, run for that one, with the same stand-ins (ci_registry.py). What is asked of every image is there; here, what this one is built from and
 what it may hold. The last test is on a real Docker and a registry of its own, under the name ghcr.io to the job alone."""
 import json
@@ -7,7 +7,7 @@ import re
 import pytest
 
 from acceptance import real_docker
-from real.acceptance.repository.ci_registry import ACTOR, LABEL, OWNER, TOKEN, WEB, Real, anew, append, installs, planted, registry, template
+from ci_registry import ACTOR, LABEL, OWNER, TOKEN, WEB, Real, anew, append, installs, planted, registry, template
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 AT = f"{OWNER}/{WEB}"

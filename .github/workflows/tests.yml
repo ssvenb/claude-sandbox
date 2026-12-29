@@ -1,11 +1,11 @@
 name: tests
 
-# Two stages (REQUIREMENTS.md, "Tests in CI"). Every push to another branch than the default one, pull request or not: the unit tests of each
+# Two stages (.github/spec/REQUIREMENTS.md, "Tests in CI"). Every push to another branch than the default one, pull request or not: the unit tests of each
 # component it changes (CI-03), and no integration or acceptance test (CI-10), what it changes taken
 # against the branch's last commit whose run finished (CI-06), so that nothing of a cancelled run's is left out. A pull request that is not a draft, this repository's
 # integration stage: the unit, integration and acceptance tests of the components it changes and of those
 # built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
-# the root (CI-54); a draft runs none of them until it is marked ready for review (CI-11). On each of these events:
+# the root (CI-54); of one that changes .github/ alone, this file too, or examples/ alone, that one's own tests and no others (CI-05); a draft runs none of them until it is marked ready for review (CI-11). On each of these events:
 # the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say. A push to the default branch runs none of all this,
 # only the images and then the archive (CI-57). Once a week, on the default branch's head:
 # every unit test, then every image built anew for Debian's updates (CI-47).
@@ -25,9 +25,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Each component's tests live beside it, split into unit/, integration/ and acceptance/ (CI-01); tests/ holds
+# Each component's tests live beside it, split into unit/, integration/ and acceptance/ (CMP-20); tests/ holds
 # the shared harness and the tests that span components (tests/unit/test_architecture.py among them: the
-# layering); the image's tests are tests/e2e and the pages' in a browser the pages' own tests/e2e (CI-02).
+# layering); the image's tests are tests/e2e and the pages' in a browser the pages' own tests/e2e (CMP-21).
 # A job skipped because an event has no tests for it counts as passed.
 jobs:
   changes:
@@ -46,6 +46,7 @@ jobs:
       image: ${{ steps.pull.outputs.image }}
       agents: ${{ steps.pull.outputs.agents || '[]' }}
       installers: ${{ steps.pull.outputs.installers }}
+      commands: ${{ steps.pull.outputs.commands }}
       spec: ${{ steps.push.outputs.spec || steps.pull.outputs.spec }}
       spec_models: ${{ steps.push.outputs.spec_models || steps.pull.outputs.spec_models }}
       spec_shards: ${{ steps.push.outputs.spec_shards || steps.pull.outputs.spec_shards || '[0]' }}
@@ -112,11 +113,12 @@ jobs:
       - uses: actions/checkout@v5
       - run: python3 -I .github/trace.py
 
-  # SVC-52, on a pull request that is not a draft, whatever it changes (an acceptance test, so on no push: CI-10): each file that a container of the stack runs, a service's or a driver's, is in the
+  # SVC-52, on a pull request that is not a draft and changes a file outside .github/ and examples/, whatever else it changes, and on no push (CI-60; an acceptance test: CI-10): each file that a container of the stack runs, a service's or a driver's, is in the
   # tree and executable there; a failure names the container and the file.
   unit-commands:
     name: Unit commands (SVC-52)
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.commands == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -344,7 +346,7 @@ jobs:
           SANDBOX_E2E_IMAGE: sandbox-e2e:${{ matrix.agent }}
           SANDBOX_E2E_AGENT: ${{ matrix.agent }}
 
-  # The requirements' model check (REQUIREMENTS.md, "The requirements' formal model"; FORMAL_MODEL.md), with the Z3 that the spec group
+  # The requirements' model check (spec/REQUIREMENTS.md, "The requirements' formal model"; spec/FORMAL_MODEL.md), with the Z3 that the spec group
   # pins (pyproject.toml, its checksum in uv.lock), on a push to another branch than the default one and a pull request that is not a draft (SPEC-10): of the components
   # whose spec/ the event changes, with the root's models that name what it changes of them; of every one where it changes the root's; and
   # where it changes the check itself, the check's own tests too, on a push but those of its acceptance/ folder (CI-10). A failure in any shard fails the event's check (SPEC-11).

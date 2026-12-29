@@ -1,4 +1,4 @@
-"""REQUIREMENTS.md › Plugins › orchestrator › Example roles: what the example roles
+"""examples/spec/REQUIREMENTS.md › Example roles: what the example roles
 (`examples/roles/*.json`) brief their agents to do, read in the briefing's text (whitespace folded,
 lower case), as test_example_lead_waits.py does."""
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-ROLES = Path(__file__).resolve().parents[2] / "examples/roles"
+ROLES = Path(__file__).resolve().parents[3] / "examples/roles"
 POC = r"\bpoc[- ]engineer"
 
 
@@ -390,11 +390,11 @@ def test_orc_134_the_example_quality_engineer_is_no_longer_told_that_its_tests_m
 
 
 def test_orc_136_the_example_quality_engineer_ends_its_turn_after_each_push_until_messaged_that_ci_finished():
-    """ORC-136 (changed): CI runs none of its acceptance tests on its push (CI-10); end its turn after each push
+    """ORC-136 (changed): CI runs none of its acceptance tests on its push (ORC-143); end its turn after each push
     until it is messaged that CI has finished on its head commit."""
     b = _briefing("quality-engineer")
-    assert re.search(r"\bci runs none (of your acceptance tests )?on (a|that|your|each) push\b", b), "ORC-136, CI-10"
-    assert "ci runs your acceptance tests on that push" not in b and "the tests of each `acceptance/` folder the branch changes" not in b, "ORC-136, CI-10: it still says that a push runs them"
+    assert re.search(r"\bci runs none (of your acceptance tests )?on (a|that|your|each) push\b", b), "ORC-136"
+    assert "ci runs your acceptance tests on that push" not in b and "the tests of each `acceptance/` folder the branch changes" not in b, "ORC-136: it still says that a push runs them"
     assert "gh run watch" not in b, "ORC-136: the quality engineer still watches its CI run"
     hit = [p for p in _paragraphs("quality-engineer") if re.search(r"\bafter (each|every) push\b", p) and ends_turn_until_messaged(p)]
     assert hit, "ORC-136: no bullet of the quality engineer's ends its turn after each push until it is messaged"
@@ -554,7 +554,7 @@ def test_orc_107_the_example_lead_finds_which_files_conflict_with_each_pull_requ
 
 def test_orc_107_the_example_lead_picks_the_role_by_where_the_conflicted_files_lie():
     """ORC-107: the quality engineer brings the branch up to date with that base branch where every
-    conflicted file lies under its push paths (`acceptance/` folders and `.github/`, ORC-135), the
+    conflicted file lies under its push paths (`acceptance/` folders and `.github/`, ORC-135; its `spec/` apart: test_example_roles_ci.py), the
     coder where none lies under them or `lab/`, and the lead asks the user which role does it where
     they lie both under the quality engineer's push paths and outside them."""
     b = _briefing("lead")

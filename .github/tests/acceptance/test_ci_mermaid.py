@@ -1,4 +1,4 @@
-"""Acceptance tests of the Mermaid check (REQUIREMENTS.md, "Tests in CI": CI-14, CI-15, CI-16), through
+"""Acceptance tests of the Mermaid check (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-14, CI-15, CI-16), through
 .github/workflows/mermaid.yml as GitHub runs it: the job's `if:`, then its steps (a `uses:` step's: none)
 up to the one that lists the Markdown files to parse, run in a clone of a small repository of their own as
 actions/checkout makes it; which files the parsing step would parse (none where it does not run) is what
@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from acceptance.ci_tree import gh_of_runs
-from acceptance.test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from ci_tree import gh_of_runs
+from test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[3]
 WORKFLOW = REPO / ".github/workflows/mermaid.yml"
 ZERO = "0" * 40
 DIAGRAM = "# doc\n\n```mermaid\nflowchart LR\n  a --> b\n```\n"

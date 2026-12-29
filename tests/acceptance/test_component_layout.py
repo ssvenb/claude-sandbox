@@ -1,8 +1,8 @@
-"""Each component stands on its own (REQUIREMENTS.md, "Components": CMP-01, CMP-02, CMP-12, CMP-14; "Tests in CI": CI-01, CI-55): what lies with it, that its
+"""Each component stands on its own (REQUIREMENTS.md, "Components": CMP-01, CMP-02, CMP-12, CMP-14, CMP-20 to CMP-22; SVC-89): what lies with it, what is built on it, that its
 unit tests pass without the plugins, agents and drivers that it is not built on, that its tests take nothing of another's, that the compose file
-has a driver's containers from its manifest, and that each service says its ops in its shared part.
+has a driver's containers from its manifest, and that each service says its ops in its shared part and has a unit test that holds them to it.
 
-What is built on what is .github/ci.py's to say, which reads it from the architecture check's rules and the manifests (CI-53)."""
+What is built on what is .github/ci.py's to say, which reads it from the architecture check's rules and the manifests (CMP-22)."""
 import ast
 import importlib.util
 import json
@@ -15,8 +15,8 @@ import pytest
 
 from support.harness import REPO
 
-from acceptance.ci_tree import PAGES
 from acceptance import architecture as arch
+from acceptance.installers import PAGES
 from acceptance.services import Daemon, prepare
 
 _spec = importlib.util.spec_from_file_location("ci", REPO / ".github/ci.py")
@@ -24,13 +24,14 @@ ci = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ci)
 
 KINDS = ("plugins", "agents", "drivers")
+CI, EXAMPLES = ".github", "examples"
 
 
 def components() -> list:
     """CMP-01, from the tree."""
     def inside(folder, but=()):
         return [f"{folder}/{d.name}" for d in sorted((REPO / folder).iterdir()) if d.is_dir() and d.name not in ("tests", "__pycache__", *but)]
-    return [*(c for kind in KINDS for c in inside(kind)), PAGES, *inside("src", ("services", "interfaces")), *inside("src/services"), *inside("src/interfaces")]
+    return [*(c for kind in KINDS for c in inside(kind)), PAGES, CI, EXAMPLES, *inside("src", ("services", "interfaces")), *inside("src/services"), *inside("src/interfaces")]
 
 
 COMPONENTS = components()
@@ -42,14 +43,14 @@ def tracked(under="") -> list:
     return [f for f in listed.stdout.splitlines() if (REPO / f).is_file()]
 
 
-# --- CMP-01, CMP-02, CI-01: what lies with a component -------------------------------------------------------------------------
+# --- CMP-01, CMP-02, CMP-20, CMP-21: what lies with a component -------------------------------------------------------------------------
 
 @pytest.mark.parametrize("c", COMPONENTS)
 def test_cmp_02_a_component_has_its_spec_its_readme_and_its_tests_beside_it(c):
-    """CMP-02: beside its tests/ a README.md of its own and, where it has requirements, models or architecture of its own, a spec/ of these files and no other; CI-01: its tests split into unit/, integration/ and
-    acceptance/, but for what they share and the pages' in a browser (CI-02)."""
+    """CMP-02: beside its tests/ a README.md of its own and, where it has requirements, models or architecture of its own, a spec/ of these files and no other; CMP-20: its tests split into unit/, integration/ and
+    acceptance/, but for what they share and the pages' in a browser (CMP-21). CI's has no README.md: GitHub would show it on the repository's front page in place of the root's."""
     files = [f.removeprefix(f"{c}/") for f in tracked(c)]
-    assert "README.md" in files, f"{c} has no README.md of its own"
+    assert ("README.md" in files) is (c != CI), f"{c} has {'a' if c == CI else 'no'} README.md of its own"
     spec = [f for f in files if f.startswith("spec/")]
     other = [f for f in spec if not re.fullmatch(r"spec/((REQUIREMENTS|SECURITY|ARCHITECTURE)\.md|models/.+)", f)]
     assert not other, f"{c}/spec/ has besides: {other}"
@@ -58,14 +59,45 @@ def test_cmp_02_a_component_has_its_spec_its_readme_and_its_tests_beside_it(c):
     assert any(f.startswith("tests/") for f in files) and not apart, f"{c}: tests outside unit/, integration/ and acceptance/: {apart}"
 
 
-def test_ci_01_no_tests_lie_where_there_is_no_component():
-    """CI-01, CMP-01: each component's beside it, those across components in the root's tests/, and the model check's; none for a folder of components."""
+def test_cmp_20_no_tests_lie_where_there_is_no_component():
+    """CMP-20, CMP-01: each component's beside it, those across components in the root's tests/, and the model check's; none for a folder of components."""
     apart = {f.split("/tests/")[0] for f in tracked() if "/tests/" in f and not f.startswith(("lab/", "tests/", "spec/")) and not any(f.startswith(f"{c}/tests/") for c in COMPONENTS)}
     assert not apart, f"tests of no component: {sorted(apart)}"
 
 
+def test_cmp_20_cmp_21_the_root_s_tests_are_split_as_a_component_s_are():
+    """CMP-20: those across components into unit/, integration/ and acceptance/, and those that run the real ones together in real/; CMP-21: the image's in e2e/, and the pages' in a browser in their own e2e/, each with its acceptance tests in an acceptance/ folder there."""
+    files = [f for f in tracked("tests") if re.search(r"/test_[^/]*\.py$", f)]
+    apart = [f for f in files if not re.match(r"tests/(unit|integration|acceptance|real|e2e)/", f)]
+    assert files and not apart, f"tests of the root's outside these: {apart}"
+    for folder in ("tests/e2e", f"{PAGES}/tests/e2e"):
+        assert [f for f in tracked(folder) if re.search(r"/test_[^/]*\.py$", f)] and [f for f in tracked(f"{folder}/acceptance") if re.search(r"/test_[^/]*\.py$", f)], f"CMP-21: {folder}"
+
+
 def test_cmp_01_ci_knows_the_components_there_are():
     assert sorted(ci.every_component(REPO)) == sorted(COMPONENTS)
+
+
+# --- CMP-22: what is built on what ------------------------------------------------------------------------------------------------
+
+def test_cmp_22_ci_is_built_on_every_other_component_and_the_examples_on_every_one_but_ci():
+    """CMP-22: by ARCHITECTURE.md's rules as tests/unit/test_architecture.py has them (its `allowed(user, used)`, for `.github` and `examples`), and nothing is built on CI, nor anything but CI on the examples."""
+    on = ci.built_on(REPO)
+    assert on[CI] == set() and on[EXAMPLES] == {CI}, f"on {CI}: {sorted(on[CI])}, on {EXAMPLES}: {sorted(on[EXAMPLES])}"
+    others = [c for c in COMPONENTS if c not in (CI, EXAMPLES)]
+    lacking = {c: sorted({CI, EXAMPLES} - on[c]) for c in others if not {CI, EXAMPLES} <= on[c]}
+    assert not lacking, f"not built on them: {lacking}"
+
+
+def test_cmp_22_what_is_built_on_the_others_is_as_it_was():
+    """CMP-22, but for the two above: on a plugin, an agent, the pages' folder and a driver none, or what its manifest or the plugin's says; on the driver interface each driver."""
+    on = {c: its - {CI, EXAMPLES} for c, its in ci.built_on(REPO).items()}
+    read = {c: json.loads((REPO / c / f"{c.split('/')[0][:-1]}.json").read_text()) for c in COMPONENTS if c.split("/")[0] in KINDS}
+    wanted = {c: {p for p, its in read.items() if its.get("builtOn") == c} | ({PAGES} if read[c].get("pages") else set()) for c in read}
+    assert {c: on[c] for c in read} == wanted and on[PAGES] == set()
+    drivers = {c for c in read if c.startswith("drivers/")}
+    assert on["src/interfaces/driver"] == drivers.union(*(wanted[d] for d in drivers))
+    assert on["src/common"] == {c for c in COMPONENTS if c not in ("src/common", CI, EXAMPLES)}
 
 
 # --- CMP-12: by itself -----------------------------------------------------------------------------------------------------------
@@ -95,7 +127,11 @@ def shared_by(file: str) -> list:
     own = ci.component(file) or ""
     tree = ast.parse((REPO / file).read_text())
     docstrings = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body and isinstance(n.body[0], ast.Expr)}
-    said = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings]
+    if own in (CI, EXAMPLES):  # whose tests say of paths which tests CI runs and who may push there: of theirs what loads a file counts alone
+        loading = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) in ("load", "import_module", "spec_from_file_location")]
+    else:
+        loading = [tree]
+    said = [n.value for part in loading for n in ast.walk(part) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstrings]
     said += [n.module.replace(".", "/") for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module]
     said += [a.name.replace(".", "/") for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
     return sorted({c for c in COMPONENTS if c != own for text in said if re.search(rf"(?<![\w/-])({re.escape(c)}|{re.escape(c.removeprefix('src/'))})/tests\b", text)})
@@ -160,14 +196,14 @@ def test_cmp_14_neither_the_installers_nor_the_compose_file_s_template_names_a_p
     assert not own & set(re.findall(r"^  ([a-z][a-z0-9-]*):", template, re.M)), "the template has containers that a driver's manifest declares"
 
 
-# --- CI-55: a service's shared part -------------------------------------------------------------------------------------------------
+# --- SVC-89: a service's shared part -------------------------------------------------------------------------------------------------
 
 BASE = {"hello", "ping", "open_run", "hold_run", "close_run", "forget_run"}  # what every service has of the service interface (SVC-15, SVC-35, SVC-36)
 
 
 @pytest.mark.parametrize("c", SERVICES)
-def test_ci_55_a_service_has_the_ops_that_its_shared_part_says(c, tmp_path):
-    """CI-55: src/services/<name>/host/contract.py says its ops, `OPS`, by their names, and `declared(op)` each one's arguments, {name: its JSON type, or
+def test_svc_89_a_service_has_the_ops_that_its_shared_part_says(c, tmp_path):
+    """SVC-89: src/services/<name>/host/contract.py says its ops, `OPS`, by their names, and `declared(op)` each one's arguments, {name: its JSON type, or
     (type, False) where it may be left out}; the service's hello answers the same, but for what every service has."""
     assert (REPO / c / "host/contract.py").is_file(), f"{c} says nowhere apart what its ops are (host/contract.py): each change of it counts for all that is built on it"
     sys.path[:0] = [str(REPO / "src")]
@@ -186,8 +222,32 @@ def test_ci_55_a_service_has_the_ops_that_its_shared_part_says(c, tmp_path):
     assert {op: has.get(op) for op in said} == said
 
 
+# What parts a service's ops from what its contract says, each a change of one of the two: {what the contract then has: (the file, the change)}.
+APART = {"an op more": ("contract.py", lambda text: text + '\n\nOPS = {**OPS, "zz_new": {}}\n'), "an op less": ("contract.py", lambda text: text + "\n\nOPS = dict([*OPS.items()][1:])\n"),
+         "arguments that the service's ops lack": ("daemon.py", lambda text: re.sub(r'args=contract\.declared\("\w+"\)', "args={}", text))}
+
+
+@pytest.fixture(scope="module")
+def copy(tmp_path_factory):
+    return arch.copy_checkout(tmp_path_factory.mktemp("contracts"))
+
+
 @pytest.mark.parametrize("c", SERVICES)
-def test_ci_55_a_service_has_a_test_of_its_own_that_holds_its_ops_to_its_shared_part(c):
-    """CI-55: one of its unit tests, which run with every change of it, names the requirement and its contract."""
-    found = [f for f in tracked(f"{c}/tests/unit") if f.endswith(".py") and "CI-55" in (text := (REPO / f).read_text()) and "contract" in text]
-    assert found, f"no unit test of {c} holds its ops to its shared part"
+def test_svc_89_a_service_has_a_unit_test_of_its_own_that_fails_where_its_ops_are_not_what_its_shared_part_says(copy, c):
+    """SVC-89: the unit tests of the service's own that name the requirement pass as the checkout has them, and fail where its contract says an op more or one less than the service has, or arguments that its ops lack."""
+    own = [f for f in tracked(f"{c}/tests/unit") if f.endswith(".py") and "SVC-89" in (REPO / f).read_text()]
+    assert own, f"no unit test of {c} names SVC-89"
+
+    def run():
+        return subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "--tb=line", "-p", "no:cacheprovider", *own], cwd=copy, capture_output=True, text=True, timeout=300)
+    done = run()
+    assert done.returncode == 0, f"as it is: {done.stdout[-1500:]}"
+    for what, (name, change) in APART.items():
+        file = copy / c / "host" / name
+        was = file.read_text()
+        assert change(was) != was, f"the check itself: nothing to change in {name}"
+        try:
+            file.write_text(change(was))
+            assert run().returncode == 1, f"{c}: its contract has {what}, and its own unit tests pass"
+        finally:
+            file.write_text(was)

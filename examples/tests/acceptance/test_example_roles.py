@@ -481,6 +481,23 @@ def test_orc_166_the_example_requirements_engineer_changes_architecture_only_whe
     assert "where the requirements leave it stale, name what and ask" in b
 
 
+def test_orc_312_the_example_requirements_engineer_keeps_architecture_to_diagrams_structure_and_schemas():
+    """ORC-312: `ARCHITECTURE.md` holds diagrams, structure and schemas (tables of fields and types), with as
+    little text as possible, in the manner of the file's existing sections."""
+    missing = close(_briefing("requirements-engineer"), r"`architecture\.md`", r"\bdiagrams\b", r"\bstructure\b",
+                    r"\bschemas\b", r"\bfields and (their )?types\b", r"\bas little text as possible\b", r"\bexisting sections\b")
+    assert not missing, f"ORC-312: around `ARCHITECTURE.md` the briefing lacks {missing}"
+
+
+def test_orc_313_the_example_requirements_engineer_writes_rules_and_values_as_requirements_not_into_architecture():
+    """ORC-313: each behavioural rule, limit, default value, command and decision goes into `REQUIREMENTS.md`, as a
+    requirement with an ID, and not into `ARCHITECTURE.md`, also where the task itself names that file."""
+    missing = close(_briefing("requirements-engineer"), r"\bbehaviou?ral rules?\b", r"\blimits?\b", r"\bdefault values?\b",
+                    r"\bcommands?\b", r"\bdecisions?\b", r"`requirements\.md`", r"\brequirements? with an id\b",
+                    r"\b(not|never|none|nothing)\b[^.;]*`architecture\.md`", r"\btask\b[^.;]*\bnames?\b[^.;]*(`architecture\.md`|\bit\b|\bthat file\b)")
+    assert not missing, f"ORC-313: around the behavioural rules the briefing lacks {missing}"
+
+
 def test_orc_167_the_example_requirements_engineer_writes_one_bullet_per_requirement_with_a_stable_id():
     """ORC-167."""
     b = _briefing("requirements-engineer")
@@ -784,7 +801,7 @@ SAYS = {"github.pr.ci-passed": r"\bpass|\bgreen\b|\bsucce", "github.pr.ci-failed
 REVIEWS = {"github.pr.approved", "github.pr.changes-requested", "github.pr.commented"}
 PULL_EVENTS = {"github.pr.ci-passed", "github.pr.ci-failed", *REVIEWS}  # ORC-277
 REVIEWER_EVENTS = {"github.pr.pushed", "github.pr.ready", "github.pr.ci-passed", "github.pr.ci-failed"}  # ORC-278
-BRANCH_EVENTS = {"github.branch.ci-passed", "github.branch.ci-failed"}  # ORC-279
+BRANCH_EVENTS = {"github.branch.ci-passed", "github.branch.ci-failed"}  # ORC-277, ORC-279
 
 
 def _triggers(name):
@@ -800,24 +817,27 @@ def _triggers(name):
 
 def _check_triggers(name, events, placeholders):
     """The role has a trigger for each of `events` and for no other; each message says which happened
-    and names `placeholders` (and `{reviewer}` for a review)."""
+    and names `placeholders` (a tuple, or a function of the event; and `{reviewer}` for a review)."""
     triggers = _triggers(name)
     assert {t["event"] for t in triggers} == events, f"{name}'s triggers are for {sorted(t['event'] for t in triggers)}"
     for t in triggers:
         message = t["message"].lower()
         assert re.search(SAYS[t["event"]], message), f"{name}: the message for {t['event']} does not say it: {t['message']}"
-        wanted = placeholders + (("{reviewer}",) if t["event"] in REVIEWS else ())
+        wanted = (placeholders(t["event"]) if callable(placeholders) else placeholders) + (("{reviewer}",) if t["event"] in REVIEWS else ())
         for p in wanted:
             assert p in t["message"], f"{name}: the message for {t['event']} names no {p}: {t['message']}"
 
 
 @pytest.mark.parametrize("name", ["coder", "researcher", "poc-engineer"])
-def test_orc_277_the_example_coder_researcher_and_poc_engineer_have_triggers_for_their_pull_requests_ci_and_reviews(name):
+def test_orc_277_the_example_coder_researcher_and_poc_engineer_have_triggers_for_their_pull_requests_and_branchs_ci_and_reviews(name):
     """ORC-277: triggers for `github.pr.ci-passed`, `github.pr.ci-failed`, `github.pr.approved`,
     `github.pr.changes-requested` and `github.pr.commented`, each message saying which happened and
     naming the event's branch (`{branch}`, changed), the pull request's number (`{number}`) and head
-    commit (`{head}`), and the reviewer (`{reviewer}`) for a review."""
-    _check_triggers(name, PULL_EVENTS, ("{branch}", "{number}", "{head}"))
+    commit (`{head}`), and the reviewer (`{reviewer}`) for a review; and (changed) for
+    `github.branch.ci-passed` and `github.branch.ci-failed`, each message saying which happened and naming
+    the branch (`{branch}`), the head commit (`{head}`) and the run's URL (`{url}`)."""
+    _check_triggers(name, PULL_EVENTS | BRANCH_EVENTS,
+                    lambda event: ("{branch}", "{head}", "{url}") if event in BRANCH_EVENTS else ("{branch}", "{number}", "{head}"))
 
 
 def test_orc_278_the_example_reviewer_has_triggers_for_pushes_ready_and_ci():

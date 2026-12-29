@@ -1,11 +1,15 @@
 """Acceptance: REQUIREMENTS.md › Web UI › Dashboard, a project group's run started on one of the
 group's projects: the start box's **Repo** pick (WEB-207, WEB-307), its branch pick
-(WEB-30), what starting starts, and the orchestrators band (WEB-308); in a real
+(WEB-30), what starting starts, the orchestrators band (WEB-308) and the chat's header (WEB-345); in a real
 browser, on the dashboard of web/tests/e2e/conftest.py (`board`: project proj of group work beside
 group home, served with the stand-in run.sh and the stand-in polling job, web.json).
 
 The repo's default branch, as a forge's plugin names it in the project's view, is the branch
 of the view's `branches` marked `"default": true`."""
+
+import json
+import re
+import urllib.request
 
 from support.browser import choices, choose, opens_tab, state
 from support.harness import load
@@ -192,3 +196,75 @@ def test_WEB_308_ORC_232_a_group_run_on_a_project_is_in_the_orchestrators_band_w
     assert ON_REPO in shown, f"its window does not show its branch {ON_REPO}: {shown!r}"
     assert board.query_selector(".running :text('Orchestrating on proj')") is None, \
         "the group's run on proj is listed in running now"
+
+
+# --- WEB-345: the chat's header ---------------------------------------------------------------
+
+def started_chat(board, repo, branch=None):
+    """The group's run started as lead of work on `repo` (and `branch`): its session as /api/state lists it, and
+    what its chat's header says of whose it is, but its title, once it names the run."""
+    orchestrating(board)
+    choose(board, "Role", "Lead")
+    choose(board, "Group", "work")
+    repo_pick(board)
+    choose(board, "Repo", repo)
+    if branch:
+        choose(board, "Branch", branch)
+    started = start(board)
+    tab = next(p for p in board.context.pages if p.url.endswith(f"/chat#{started['id']}"))
+    tab.wait_for_selector(f"header .who:has-text('{started['run_id']}')")
+    tab.wait_for_selector(f"header .who:has-text('{board.agent}')")  # the agent has spoken: the header is whole
+    return started, tab.eval_on_selector("header .who", "w => [...w.children].filter(e => e.localName !== 'b').map(e => e.innerText).join(' ')")
+
+
+def test_WEB_345_the_chats_header_of_a_group_run_on_a_project_names_the_group_the_project_and_the_branch(board):
+    """WEB-345: the run of group work started on proj, on its branch fix/by-hand: its chat's header shows the
+    group's name, and beside it the project's and the branch."""
+    started, said_there = started_chat(board, "proj", "fix/by-hand")
+    assert (started["group"], started["project"], started["branch"]) == ("work", "proj", "fix/by-hand"), started
+    assert re.search(r"\bwork\b", said_there), f"the header does not name the project group: {said_there!r}"
+    assert re.search(r"\bproj\b", said_there), f"the header does not name project proj: {said_there!r}"
+    assert "fix/by-hand" in said_there, f"the header does not name the run's branch: {said_there!r}"
+
+
+def test_WEB_345_the_chats_header_names_the_branch_of_its_own_that_a_group_run_works_on(board, recorded):
+    """WEB-345: the run of group work on proj, on a branch of its own (New branch; RUN_BRANCH, as its record
+    keeps it), resumed: its chat's header shows group, project and that branch."""
+    kept = recorded("e00345", "--group", "work", "--project", "proj", "--role", "lead")
+    asked = urllib.request.Request(board.base + "/api/sessions", json.dumps(
+        {"group": "work", "project": "proj", "role": "lead", "kind": "resume", "run_id": "e00345"}).encode(), {"Content-Type": "application/json"})
+    resumed = json.load(urllib.request.urlopen(asked))
+    tab = sessions.chat(board, resumed)
+    tab.wait_for_selector("header .who:has-text('e00345')")
+    said_there = tab.inner_text("header .who")
+    own = kept["works_on"]
+    assert own.endswith("-e00345"), f"the run works on no branch of its own: {kept}"
+    assert re.search(r"\bwork\b", said_there) and re.search(r"\bproj\b", said_there), said_there
+    assert own in said_there, f"the header does not name the run's branch {own}: {said_there!r}"
+
+
+def test_WEB_345_the_chats_header_names_a_new_runs_branch_once_its_record_says_it(board):
+    """WEB-345: the run of group work just started on proj with New branch: the branch it works on is known once
+    the run has kept its record (SET-82), with its chat open already, whose header then shows it, not
+    reloaded."""
+    started, _ = started_chat(board, "proj")
+    own = f"an-agent/20261229-{started['run_id']}"
+    board.record(started["run_id"], branch=own, works_on=own, group="work", role="lead", on={"project": "proj", "branch": ""})
+    tab = next(p for p in board.context.pages if p.url.endswith(f"/chat#{started['id']}"))
+    for _ in range(150):
+        said_there = tab.inner_text("header .who")
+        if own in said_there:
+            break
+        tab.wait_for_timeout(100)
+    assert own in said_there, f"15 s after its record was kept, the header does not name the run's branch {own}: {said_there!r}"
+    assert re.search(r"\bwork\b", said_there) and re.search(r"\bproj\b", said_there), said_there
+
+
+def test_WEB_345_the_chats_header_of_a_group_run_on_no_project_names_the_group_alone(board):
+    """WEB-345: the run of group work started on All: its chat's header shows the group's name, no project's
+    (neither proj nor other) and no branch."""
+    started, said_there = started_chat(board, "All")
+    assert (started["group"], started["project"]) == ("work", ""), started
+    assert re.search(r"\bwork\b", said_there), f"the header does not name the project group: {said_there!r}"
+    assert not re.search(r"\b(proj|other)\b", said_there), f"the header names a project: {said_there!r}"
+    assert not re.search(r"\S/\S", said_there), f"the header names a branch: {said_there!r}"

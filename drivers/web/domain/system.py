@@ -6,7 +6,7 @@ from pathlib import Path
 from infra import paths
 
 UPDATE = ["git pull", "./install.sh"]  # run in the checkout, in a terminal: the server updates nothing itself; with the flags it was installed with
-# In place of the first, where the stack was brought up out of the archive of the host's part (CI-49): the newest one fetched and unpacked, beside those of before, and its folder, which its commit names.
+# In place of the first, where the stack was brought up out of the archive of the host's part: the newest one fetched and unpacked, beside those of before, and its folder, which its commit names.
 NEWEST = ["curl -fLO https://github.com/ssvenb/claude-sandbox/releases/download/archive/claude-sandbox.tar.gz", "tar -xzf claude-sandbox.tar.gz",
           'cd "$(tar -tzf claude-sandbox.tar.gz | head -n 1 | cut -d / -f 1)"']
 CLIENT = ("OAUTH2_PROXY_CLIENT_ID", "OAUTH2_PROXY_CLIENT_SECRET", "OAUTH2_PROXY_COOKIE_SECRET")  # what ./install.sh takes from its environment beside --sign-in

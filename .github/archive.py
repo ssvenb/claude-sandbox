@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The host's part of the sandbox as an archive on the repository's GitHub release `main`, whose tag is `archive`: a tag of the branch's name would stand in for the branch wherever git is
-asked for it (REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56; SECURITY.md: CI-51). Run by tests.yml after the job `images`, in a checkout of the default branch's commit.
+asked for it (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56; .github/spec/SECURITY.md: CI-51). Run by tests.yml after the job `images`, in a checkout of the default branch's commit.
 
     archive.py publish              makes the archive of this commit with the digests that the images' tags `main` name now, and puts it on the release in place of the one there, unless that one holds the same,
                                     or an image is not of this commit's inputs, whose build or push failed: what the archive names is to fit its host's part (CI-56)
@@ -139,7 +139,7 @@ def held(archive: bytes) -> dict | None:
 
 
 def images() -> list[str]:
-    """Each image of CI-32 and CI-46: the sandbox's, and those of the drivers' own with a recipe (CMP-14)."""
+    """Each image of CI-32 and CI-46: the sandbox's, and those of the drivers' own with a recipe (CI-58)."""
     containers = [c for file in sorted(ROOT.glob("drivers/*/driver.json")) for c in json.loads(file.read_text()).get("containers", {}).values()]
     return list(dict.fromkeys([*OF_THE_SANDBOX, *(c["image"] for c in containers if "recipe" in c)]))
 

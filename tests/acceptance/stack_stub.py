@@ -52,7 +52,7 @@ DRIVERS = {f.parent.name: json.loads(f.read_text()) for f in sorted((REPO / "dri
 # STK-30, CMP-14: each driver's containers, left out where it is skipped (INST-26); and apart those that are handed files of an option's, there with it alone (the sign-in's).
 OF_DRIVERS = {name: [c for c, its in d["containers"].items() if "handed" not in its] for name, d in DRIVERS.items() if d.get("containers")}
 WITH_THE_SIGN_IN = {name: [c for c, its in d["containers"].items() if "handed" in its] for name, d in DRIVERS.items() if d.get("containers")}
-[OF_THE_PAGES] = [name for name, d in DRIVERS.items() if d.get("pages")]  # the driver that hands out the pages (CI-53)
+[OF_THE_PAGES] = [name for name, d in DRIVERS.items() if d.get("pages")]  # the driver that hands out the pages (CMP-22)
 EVERY = [*IN_THE_STACK, *BESIDE, *(n for its in OF_DRIVERS.values() for n in its)]
 TEMPLATE = "src/broker/compose.yml"  # ARCHITECTURE.md, The stack
 VERSION = re.compile(r"^x-claude-sandbox-version:\s*(\d+)\s*$", re.M)  # the template's own line, which the file rendered from it keeps

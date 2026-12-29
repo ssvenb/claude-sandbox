@@ -8,7 +8,7 @@ import pytest
 
 from interfaces.driver.host import auth, catalog, config
 from interfaces.plugin.host import api, plugins
-from support.standins import A_DRIVER, A_PLUGIN, A_PROVIDER, AGENTS, AN_AGENT, ANOTHER_AGENT, ANOTHER_PLUGIN, DRIVERS, PLUGINS
+from support.standins import A_DRIVER, A_PLUGIN, A_PROVIDER, AGENTS, AN_AGENT, ANOTHER_AGENT, ANOTHER_PLUGIN, DRIVERS, PLUGINS, REPO, component_of
 
 
 @pytest.fixture
@@ -20,6 +20,15 @@ def standins(sb):
 
 def loaded(name):
     return api.load(next(p for p in plugins.discover(PLUGINS) if p.name == name), PLUGINS)
+
+
+@pytest.mark.parametrize("test, component", [
+    ("src/common/tests/unit/test_x.py", "src/common"), ("src/common/tests/integration/test_x.py", "src/common"), ("src/common/tests/acceptance/test_x.py", None),
+    ("tests/unit/test_x.py", None), ("examples/tests/unit/test_x.py", None), ("examples/tests/integration/test_x.py", None), (".github/tests/unit/test_x.py", ".github"),
+])
+def test_a_component_s_own_tests_have_them_but_the_examples_have_the_real_ones(test, component):
+    """CMP-12, CMP-22."""
+    assert component_of(REPO / test) == component
 
 
 def test_a_run_with_them_goes_through_its_host_stage(standins):

@@ -18,6 +18,7 @@ What `src/services/interface` shall do. What holds of more than one component is
 - **SVC-72** If an entry of `CLAUDE_SANDBOX_SERVICES` is not of the form SVC-71 gives, names no service of SVC-71 or names one a second time, then the process that looks up a service's address shall fail with an error message naming the variable and the entry, connecting to nothing and listening nowhere.
 - **SVC-73** If a service's manifest declares no port from 1024 to 32767, or two services' manifests declare the same one, then `tests/unit/test_manifests.py` shall fail, naming the manifests.
 - **SVC-74** If the port a service daemon is to listen on (SVC-12) is still in use in its container 5 s after its first try, then the service daemon shall refuse to start, naming the port, with exit status 1, and leave what listens there as it is.
+- **SVC-89** Each service shall have a unit test of its own that fails where its ops are not, by their names, arguments and limits, what the service's shared part says, that is its modules that the service client imports.
 
 ### The service interface's wire
 

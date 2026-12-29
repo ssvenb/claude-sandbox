@@ -360,7 +360,7 @@ def work_clone(tmp_path, base="main"):
     return work
 
 
-DOCUMENTS = ["**/spec/REQUIREMENTS.md", "**/spec/SECURITY.md", "**/spec/models/**"]  # ORC-165's
+DOCUMENTS = ["**/spec/REQUIREMENTS.md", "**/spec/SECURITY.md", "**/spec/models/**"]  # push paths such as a requirements engineer's
 
 
 @pytest.mark.parametrize("changed, refused", [

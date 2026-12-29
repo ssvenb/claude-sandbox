@@ -19,7 +19,7 @@ BASE = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL":
         "GIT_EDITOR": "true"}
 GUARDED = {**BASE, "AGENT_BRANCH": BRANCH,  # what agent-init.sh exports when the branch guard is on
            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": str(HOOKS)}
-QE_PATHS = json.dumps(["**/acceptance/**", ".github/**"])  # the quality engineer's push paths (ORC-135)
+QE_PATHS = json.dumps(["**/acceptance/**", ".github/**"])  # push paths such as a quality engineer's
 
 CI = ".github/workflows/ci.yml"
 APP = "src/app.py"

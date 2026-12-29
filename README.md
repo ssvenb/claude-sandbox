@@ -96,9 +96,10 @@ How it works, and its security model: [ARCHITECTURE.md](spec/ARCHITECTURE.md), [
 ## The auto-merge's settings on GitHub
 
 CI merges a pull request into `main` by itself once it is approved, its CI is green and it changes only
-files under `plugins/` and `web/` ([CI-24 to CI-27](spec/REQUIREMENTS.md#tests-in-ci),
-[CI-28 to CI-30](spec/SECURITY.md#tests-in-ci)). Any other change needs the approval of the code owner
-that [CODEOWNERS](.github/CODEOWNERS) names ([CI-31](spec/SECURITY.md#tests-in-ci)). The merge uses the
+files under `plugins/` and `web/`: the reviewer app's approval is enough, or that of a person with write access.
+A pull request from a fork it never merges. Any other change needs the approval of the code owner
+that [CODEOWNERS](.github/CODEOWNERS) names. The rules in full are in CI's own
+[requirements](.github/spec/REQUIREMENTS.md#tests-in-ci) and [security requirements](.github/spec/SECURITY.md#tests-in-ci). The merge uses the
 reviewer app, `agent-sandbox-reviewer-app`. The repository's owner sets up by hand:
 
 Before the workflow is on `main`:
@@ -121,7 +122,7 @@ Until the secrets exist and the app may write, nothing is merged: the log of the
 missing secret, and without the write permission its `Merge` job fails.
 
 The images' packages (`claude-sandbox-services`, `-runs`, `-drivers` and those of the drivers' own) are private when CI has first pushed them: the owner makes each public, once, on its page under
-Packages (Package settings > Change visibility). Until then no archive is put on the release, and CI's job for it fails, naming the image ([CI-50](spec/REQUIREMENTS.md#tests-in-ci)).
+Packages (Package settings > Change visibility). Until then no archive is put on the release, and CI's job for it fails, naming the image.
 
 ## Release notes
 

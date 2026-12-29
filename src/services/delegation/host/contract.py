@@ -91,7 +91,7 @@ TOOLS = {
 # The JSON type of each kind of argument: what the service interface's hello declares (SVC-15).
 TYPES = {"name": "string", "text": "string", "branch": "string", "effort": "string", "sid": "string", "sids": "array",
          "seconds": "integer", "index": "integer", "number": "integer", "answers": "object"}
-# The service's ops (CI-55), each with its arguments as the service interface declares them (Service.op), {name: type, or (type, False)}: the tools, what the run's host stage asks,
+# The service's ops (SVC-89), each with its arguments as the service interface declares them (Service.op), {name: type, or (type, False)}: the tools, what the run's host stage asks,
 # and what the driver does.
 OPS = {**{tool: {n: (TYPES[k.rstrip("?")], False) if k.endswith("?") else TYPES[k] for n, k in args.items()} for tool, args in TOOLS.items()},
        "delegation_serve": {"run": ("string", False), "max_sessions": ("integer", False), "roles": ("array", False), "close": ("boolean", False)},

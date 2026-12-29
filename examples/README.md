@@ -9,7 +9,8 @@ End to end, per repository, from the requirements to the merge. The `lead` role 
 narrows the task down with the user, starts each session in this order, hands each one's result to
 the next, leaves the review cycle to the coder and the reviewer, and only reads (it files issues for
 what lies outside the task). A task that changes no requirement (a bug fix) skips steps 1 and 2: the
-coder works on a branch of its own. Only where it needs a deeper technical analysis does the lead
+coder works on a branch of its own. What such a task changes under `.github/` (outside `.github/spec/`) is the
+quality engineer's all the same: it skips step 1 alone. Only where it needs a deeper technical analysis does the lead
 also start a `researcher`, which writes an LLM wiki under research/ and takes its pull request
 through the same review; only to test assumptions or concepts does it start a `poc-engineer`, which
 builds the smallest experiment for each under lab/ and takes its pull request through the same review.
@@ -31,14 +32,16 @@ and exactly one final pull request goes from it into the default branch. The rol
  2. ACCEPTANCE TESTS  (on the requirements engineer's branch)
 +------------------+   one test per added or changed requirement, through the interface it
 | quality-engineer |   names, as a first draft; only **/acceptance/** and .github/**
-+------------------+
++------------------+   without .github/spec/**. What is to change under .github/ it makes
+   |                   whole: tests of every kind, then the implementation
    |
    |  pushes, hands on its head commit and the tests it wrote
    v
  3. CODE  (same branch)
 +-------+   implements the branch's document changes, then the task; makes the
 | coder |   acceptance tests pass; unit tests, integration tests only where unit tests
-+-------+   cannot check it; never **/acceptance/** or .github/**
++-------+   cannot check it; never **/acceptance/** or .github/**: where all lies there,
+   |        it only opens the pull request and sees it through
    |
    |  opens a DRAFT pull request; CI: unit tests (+ model check)
    |  waits until it is green
@@ -121,7 +124,7 @@ and exactly one final pull request goes from it into the default branch. The rol
 
 ```
 coder ---- question about an acceptance test or .github/ ------> lead ----> quality-engineer
-  ^                                                                               |
+  ^        (a fix or a requested change there too)                                |
   +-------------- answer (and its new head commit, if it changed them) -----------+
                 (that commit to the reviewer too, once there is one)
 
@@ -137,8 +140,7 @@ own on top.
 ```
                           every push         pull request,     pull request, ready
                                              draft             (and on `gh pr ready`)
-unit tests                changed comps.     -                 -
-changed acceptance/       yes                -                 -
+unit tests                changed comps.     -                 changed + dependent comps.
 integration tests         -                  -                 changed + dependent comps.
 acceptance tests          -                  -                 changed + dependent comps.
 model check (spec/)       -                  if spec changed   if spec changed

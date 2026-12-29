@@ -14,7 +14,7 @@ process, each stopped after 60 s (SPEC-23) and the whole check after 10 min (SPE
     python3 -I spec/check.py --where ID...     the file and the line that hold each requirement
     python3 -I spec/check.py --next AREA       the ID after the highest ever used in the area
 
-Which components there are and what each is built on is .github/ci.py's to say (CI-53).
+Which components there are and what each is built on is .github/ci.py's to say (CMP-01, CMP-22).
 
 Exit status 0 when every model passes, 1 when the check fails (each failure said on stderr).
 """

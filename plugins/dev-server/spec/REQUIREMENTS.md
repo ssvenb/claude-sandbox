@@ -62,11 +62,6 @@ The plugin runs the project's server (`.plugins["dev-server"].command`) in the s
 - **DEV-100** Where the project's `.plugins["dev-server"]` sets no `port`, the dev-server plugin shall start no demo container for the run, whatever its role's `demo`.
 - **DEV-76** If a role's `demo` is set to anything but `true` or `false`, then the web UI server shall refuse to save the role and run.sh shall refuse the run, naming the role and `demo`.
 - **DEV-77** When a stopped run is resumed, the sandbox shall decide whether it has a demo by its role's `demo` and the project's dev-server `run`, `command` and `port` (DEV-74) as they are at the resume, not at its start.
-- **DEV-78** The example coding role (`examples/roles/coder.json`) shall have `demo` on.
-- **DEV-79** The example requirements-engineer, reviewer and orchestrator roles (`examples/roles/requirements-engineer.json`, `reviewer.json`, `lead.json`) shall leave `demo` unset.
-- **DEV-96** The example quality-engineer role (`examples/roles/quality-engineer.json`) shall leave `demo` unset.
-- **DEV-102** The example researcher role (`examples/roles/researcher.json`) shall leave `demo` unset.
-- **DEV-104** The example PoC-engineer role (`examples/roles/poc-engineer.json`) shall leave `demo` unset.
 
 #### One demo per branch
 

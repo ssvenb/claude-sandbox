@@ -83,6 +83,8 @@ def allowed(user: str, used: str) -> bool:
     """Whether code of `user` may use `used` (both: components, as component_of names them)."""
     if user == used:
         return True
+    if ".github" in (user, used) or "examples" in (user, used):  # CI runs and builds them all, the examples set them up; nothing is built on either (CMP-22)
+        return user == ".github" or user == "examples" and used != ".github"
     kind = user.split("/")[0]
     if kind == "drivers":
         return used == INTERFACE[kind]
@@ -125,7 +127,7 @@ def component_of(path: str):
 
 
 def checked(paths: list[str]) -> list[str]:
-    """lab/ is no component and CI checks none of its files (CI-22, CI-01): leave it out."""
+    """lab/ is no component and CI checks none of its files (CMP-01): leave it out."""
     return [p for p in paths if p.split("/", 1)[0] != "lab"]
 
 
@@ -881,6 +883,9 @@ MADE_UP = ("plugins/a-plugin", "plugins/another-plugin", "agents/an-agent", "dri
     ("drivers/a-driver", "drivers/another-driver", False),
     ("interfaces/driver", "drivers/another-driver", False),
     ("interfaces/plugin", "plugins/a-plugin", False),
+    (".github", "examples", True), (".github", "plugins/a-plugin", True), (".github", COMMON, True),  # CI: on every other (CMP-22)
+    ("examples", "plugins/a-plugin", True), ("examples", "drivers/a-driver", True), ("examples", "broker", True), ("examples", ".github", False),
+    ("plugins/a-plugin", "examples", False), ("drivers/a-driver", ".github", False), ("interfaces/driver", "examples", False), (COMMON, ".github", False),
 ])
 def test_what_may_use_what(user, used, ok):
     assert allowed(user, used) is ok

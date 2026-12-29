@@ -10,8 +10,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 CHECK = REPO / "spec/check.py"
-# The spec group's pinned solver: the model check's tests run only where it is (SPEC-10, CI-01: the model
-# check's job, on pull requests), so its absence fails them rather than skipping them (#410).
+# The spec group's pinned solver: the model check's tests run only where it is (the model
+# check's own job in CI), so its absence fails them rather than skipping them (#410).
 Z3 = shutil.which("z3") or str(Path(sys.executable).parent / "z3")
 
 REQS = """# Requirements

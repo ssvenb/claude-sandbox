@@ -1,4 +1,4 @@
-"""Each service holds its ops to its shared part (CI-55): what its hello answers beside what its host/contract.py says."""
+"""Each service holds its ops to its shared part (SVC-89): what its hello answers beside what its host/contract.py says."""
 from importlib import import_module
 
 # What the service interface gives every service: it is no service's own to say (SVC-15, SVC-35, SVC-36).

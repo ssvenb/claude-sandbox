@@ -14,10 +14,10 @@ from pathlib import Path
 
 from support.harness import REPO
 
-from acceptance.ci_tree import PAGES
 from acceptance.services import BLOCKS
 from acceptance.stack_stub import Stack
 
+PAGES = Path("web/").name  # the pages' folder
 # What the tests stand in for or take away; every other command is the system's.
 CONTROLLED = {"sudo", "git", "jq", "curl", "docker", "sysbox-runc", "uv", "apt-get", "dnf", "pacman", "zypper",
               "brew", "dpkg", "dpkg-query", "systemctl", "usermod", "gpasswd", "service", "id", "getent",

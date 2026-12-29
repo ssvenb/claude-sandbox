@@ -1,4 +1,4 @@
-"""The sandbox installed out of CI's archive, on a real Docker under a real systemd (stack_host.py, web_stack.py), for step 6.3 of stage 6 (REQUIREMENTS.md › The services' containers: STK-02, STK-05, STK-06, STK-07, STK-13, STK-28, STK-30, STK-38; › Installation and running: INST-25; › Tests in CI: CI-49; the web UI's WEB-335;
+"""The sandbox installed out of CI's archive, on a real Docker under a real systemd (stack_host.py, web_stack.py), for step 6.3 of stage 6 (REQUIREMENTS.md › The services' containers: STK-02, STK-05, STK-06, STK-07, STK-13, STK-28, STK-30, STK-38; › Installation and running: INST-25, and what the host's part is; the web UI's WEB-335;
 SECURITY.md: SEC-122): what whoever downloads the archive does, both installers and run.sh out of the folder that it unpacks to, with nothing of a clone's.
 
 The registry is one of the test's own on that host, in ghcr.io's place: Docker there takes its name for this machine's and trusts its certificate. What it has are the images that install.sh has built there first, in a clone, pushed under the names that the compose file's template gives (`ghcr.io/<owner>`); the archive is .github/archive.py's, of that
@@ -103,13 +103,13 @@ def runs(host) -> dict:
     return {name: [d.partition("@")[2] for d in json.loads(host.docker("image", "inspect", "--format", "{{json .RepoDigests}}", host.service(name)["Image"]))] for name in host.ids()}
 
 
-def test_CI_49_STK_02_both_installers_run_out_of_the_archive_alone(host):
-    """CI-49, STK-02, STK-06: each ends with exit status 0 where there is neither a clone nor an image on the machine; run.sh, out of the same folder, asks the services."""
-    assert host.prepared.status == 0, f"CI-49: install-host.sh: {host.prepared.said[-3000:]}"
-    assert host.installed.status == 0, f"CI-49: install.sh: {host.installed.said[-3000:]}"
+def test_STK_02_both_installers_run_out_of_the_archive_alone(host):
+    """STK-02, STK-06: each ends with exit status 0 where there is neither a clone nor an image on the machine; run.sh, out of the same folder, asks the services."""
+    assert host.prepared.status == 0, f"install-host.sh: {host.prepared.said[-3000:]}"
+    assert host.installed.status == 0, f"install.sh: {host.installed.said[-3000:]}"
     answering(host)
     done = host.run(f"cd / && {shlex.quote(host.checkout)}/run.sh --list", user=NAME)
-    assert done.status == 0 and "No sessions" in done.said, f"CI-49: run.sh: {done.said[-1500:]}"
+    assert done.status == 0 and "No sessions" in done.said, f"run.sh: {done.said[-1500:]}"
 
 
 def test_STK_05_STK_30_STK_38_each_container_runs_the_image_that_the_archives_list_gives(stack):

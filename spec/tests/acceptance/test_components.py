@@ -1,6 +1,6 @@
 """Acceptance tests of the model check over the root's `spec/` and every component's (SPEC-02, SPEC-06, SPEC-07, SPEC-12, SPEC-48 to SPEC-50, CMP-03 to
 CMP-05), through its command line: `spec/check.py --root ROOT …`, its exit status and what it prints. Each runs on a small repository of its own, which Git
-tracks, with two plugins, a driver that one of them is built on (`builtOn` of its manifest, CI-53) and the rules of this repository's architecture check.
+tracks, with two plugins, a driver that one of them is built on (`builtOn` of its manifest, CMP-22) and the rules of this repository's architecture check.
 
 What the requirements leave open and these tests fix: `spec/models/shared.txt` is written as the exempt list is, `(shared "FILE: Heading › Subheading"
 "reason")`; `spec/models/ids.txt` has a line for each area, the highest ID ever used in it (`AA-07`), and lines that begin with `;` for whoever reads it."""

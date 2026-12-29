@@ -40,7 +40,7 @@ spec = ["z3-solver==4.15.4.0"]
 package = false  # an application run from its checkout (run.sh, the drivers' programs), not a library
 
 [tool.pytest.ini_options]
-norecursedirs = [".*", "build", "dist", "node_modules", "lab", "research", "spec"]  # everything else: each component's tests/, and the shared ones; spec/ by its own job (SPEC-10)
+norecursedirs = [".git", ".[!g]*", "build", "dist", "node_modules", "lab", "research", "spec"]  # everything else: each component's tests/, .github's among them (so no plain ".*"), and the shared ones; spec/ by its own job
 pythonpath = ["tests"]  # its support package
 addopts = ["--import-mode=importlib"]  # the same file name may be a unit and an integration test
 

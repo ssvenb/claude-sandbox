@@ -52,7 +52,7 @@ def answer(one, question: str, **how) -> None:
 
 @pytest.mark.parametrize("sender", SENDERS)
 def test_SBX_61_a_prompt_sent_while_a_question_is_open_leaves_the_status_at_question(hand, sender):
-    """SBX-61: a question is open and a prompt is sent: the status is `question` before the agent has the prompt, and once its bridge has it and reports `working`, as claude's does; the prompt goes to the agent all the same (SBX-44)."""
+    """SBX-61: a question is open and a prompt is sent: the status is `question` before the agent has the prompt, and once its bridge has it and reports `working`; the prompt goes to the agent all the same (SBX-44)."""
     one, _, it = hand()
     asks(one, it, "q1")
     one.prompt(**SENDERS[sender])

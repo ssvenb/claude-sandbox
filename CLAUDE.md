@@ -15,3 +15,8 @@
   files) goes into one migration script at the repository's root. It says in its head which versions
   it migrates from and to, is safe to run twice, and is deleted from the repository once the
   migration is done. Future migrations do the same.
+
+# Rules for changes
+
+- A change touches only the component it belongs to and no other, not even a comment there: a change
+  in another component sets off CI runs that are not needed.

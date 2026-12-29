@@ -3,6 +3,7 @@ import json
 import os
 import pwd
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -15,6 +16,8 @@ import pytest
 from support.harness import REPO
 
 from acceptance import real_docker
+from acceptance.guard import LABEL
+from acceptance.services import GUARD
 
 ME = os.getuid()
 
@@ -26,6 +29,8 @@ class Broker:
 
     def __init__(self, cidr: str, engine=None):
         self.folder, self.mark = Path(tempfile.mkdtemp(prefix="brk-", dir="/tmp")), secrets.token_hex(3)
+        GUARD.removes(self.folder)  # killed, no test closes it
+        GUARD.holds(LABEL, f"claude-sandbox.contract={self.mark}")
         self.labels, self.made = {"claude-sandbox.contract": self.mark}, []
         self.path = self.folder / "broker.sock"
         more = ["--docker", engine.docker(), "--docker-socket", engine.path] if engine is not None else []
@@ -82,6 +87,7 @@ class Broker:
         self.proc.kill()
         self.proc.wait(10)
         self.said.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
         mine = f"label=claude-sandbox.contract={self.mark}"
         for cid in real_docker.docker("ps", "--all", "--quiet", "--filter", mine).split():
             real_docker.docker("rm", "--force", cid, check=False)

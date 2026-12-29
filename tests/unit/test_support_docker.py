@@ -66,3 +66,15 @@ def test_a_container_that_is_added_is_there_whole_or_not_at_all_and_none_is_lost
     over.set()
     reader.join()
     assert torn == [] and len(json.loads((tmp_path / "containers.json").read_text())) == 41
+
+
+def test_an_engine_that_is_stopped_writes_nothing_any_more(sb):
+    """How a container ended lies in the test's directory, which goes as soon as the test is over (#537)."""
+    fake = sb.docker()
+    containers = fake_engine._serving[sb.env["DOCKER_HOST"]].containers
+    ids = [f"{n:064x}" for n in range(8)]
+    for cid in ids:
+        containers.start(cid, False, ["sleep", "300"], dict(os.environ))
+    fake_engine.stop(sb.env["DOCKER_HOST"])
+    assert [cid for cid in ids if not (fake.dir / f"exit-{cid}").exists()] == [], "these are still to be written"
+    assert not [t for t in threading.enumerate() if getattr(getattr(t, "_target", None), "__module__", None) == "fake_engine" and t.name.startswith("container ")]

@@ -20,3 +20,6 @@
 
 - A change touches only the component it belongs to and no other, not even a comment there: a change
   in another component sets off CI runs that are not needed.
+- KEEP IT SIMPLE. If a change adds more logic than agreed, ask before implementation.
+- All existing requirements are not fixed and can be removed or simplified if they make a change
+  more complex. Just ask and we will work it out together.

@@ -1,0 +1,8 @@
+# 2026-12-30T15:34:11Z nested Docker 29.10.2 in a Sysbox sandbox, 8 CPUs, load 10.61 11.91 9.38
+stream 1: {"bytes": 2147483648, "seconds": 8.22, "MB_s": 261.2, "answer": {"sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c", "ok": true}}
+{"at": 247185.47, "what": "received", "bytes": 2147483648, "seconds": 8.22, "MB_s": 261.3, "sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c"}
+stream 2: {"bytes": 2147483648, "seconds": 8.07, "MB_s": 266.1, "answer": {"sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c", "ok": true}}
+{"at": 247196.36, "what": "received", "bytes": 2147483648, "seconds": 8.07, "MB_s": 266.3, "sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c"}
+stream 3: {"bytes": 2147483648, "seconds": 8.05, "MB_s": 266.7, "answer": {"sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c", "ok": true}}
+{"at": 247206.78, "what": "received", "bytes": 2147483648, "seconds": 8.05, "MB_s": 266.7, "sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c"}
+exit 0

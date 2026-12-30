@@ -1,0 +1,30 @@
+# 2026-12-30T15:38:54Z qemu-img version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1), kernel 6.8.0-163-generic
+as expected  backing.qcow2              0.1 s     11 MiB  other files read: none  REFUSED header: a backing file
+as expected  backing-json.qcow2         0.1 s     11 MiB  other files read: none  REFUSED header: a backing file
+as expected  backing-v2.qcow2           0.1 s     11 MiB  other files read: none  REFUSED header: a backing file
+as expected  datafile.qcow2             0.0 s     11 MiB  other files read: none  REFUSED header: an external data file
+as expected  datafile-nobit.qcow2       0.2 s     11 MiB  other files read: none  REFUSED qemu-img info: names another file
+as expected  huge.qcow2                 0.1 s     11 MiB  other files read: none  REFUSED virtual size 21.0 GiB, over 20
+as expected  exabyte.qcow2              0.2 s     11 MiB  other files read: none  REFUSED virtual size 1048576.0 GiB, over 20
+as expected  l1-huge.qcow2              0.1 s     11 MiB  other files read: none  REFUSED qemu-img info: exit 1: qemu-img: Could not open 'l1-huge.qcow2': Active L1 table too large
+as expected  refcount-huge.qcow2        0.1 s     11 MiB  other files read: none  REFUSED qemu-img info: exit 1: qemu-img: Could not open 'refcount-huge.qcow2': Reference count table too large
+as expected  snapshots.qcow2           24.7 s    350 MiB  other files read: none  OK qcow2 1.0 GiB
+as expected  l1-max.qcow2               0.2 s     40 MiB  other files read: none  OK qcow2 1.0 GiB
+as expected  snap-max.qcow2            30.1 s     15 MiB  other files read: none  REFUSED qemu-img info: over 30 s
+as expected  bitmaps.qcow2              0.1 s     11 MiB  other files read: none  REFUSED qemu-img info: exit 1: qemu-img: Could not open 'bitmaps.qcow2': bitmaps_ext: bitmap directory size (67108864) exceeds the maximum supported size (67107840)
+as expected  vmdk.img                   0.0 s     11 MiB  other files read: none  REFUSED header: vmdk is not taken
+as expected  short.qcow2                0.1 s     11 MiB  other files read: none  REFUSED header: cut short
+as expected  debian-13-genericcloud.qcow2   0.3 s     11 MiB  other files read: none  OK qcow2 3.0 GiB
+as expected  fedora-43.qcow2            0.1 s     11 MiB  other files read: none  OK qcow2 5.0 GiB
+as expected  ubuntu-24.04.img           0.1 s     11 MiB  other files read: none  OK qcow2 3.5 GiB
+as expected  raw-in-disguise as raw: OK raw 0.0 GiB; its first bytes are the qcow2 header itself, no file is followed; others: none
+--- controls: the same without the check
+QEMU's own block layer on backing.qcow2: 'READS THE SECRET'
+QEMU's own block layer on backing-json.qcow2: 'READS THE SECRET'
+QEMU's own block layer on datafile.qcow2: 'READS THE SECRET'
+qemu-img info, no format named, on vmdk.img: follows it: format vmdk
+as expected  a stand-in for qemu-img without end in memory: ended after at most 0.1 s, 'end(mmap.mmap(-1, 64 << 20))\n                         ~~~~~~~~~^^^^^^^^^^^^^^\nOSError: [Errno 12] Cannot allocate memory'
+as expected  a stand-in for qemu-img without end in CPU time: ended after at most 30.1 s, 'REFUSED qemu-img info: over 30 s'
+as expected  a stand-in for qemu-img without end in wall time: ended after at most 30.1 s, 'REFUSED qemu-img info: over 30 s'
+all as expected: 0
+exit 0

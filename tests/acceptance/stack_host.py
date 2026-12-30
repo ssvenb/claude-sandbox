@@ -4,8 +4,7 @@ and its install.sh as an ordinary user, as they are. What root's unit, root's co
 the machine the tests run on: neither its Docker, nor its systemd, nor a stack its user really runs (as lab/035 did it).
 
     needed()                 skips the test where this machine has no Docker that can run such a container; in CI, whose runners can, fails instead
-    Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`); with `of=<commit>` an earlier
-                             version's (BEFORE), as this repository's history has it, until `.updated()` puts this checkout in its place
+    Host()                   one, booted: a user NAME with lingering on, this checkout at `.checkout`, a git repository with one commit (`.commit`)
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip DRIVER … as NAME, without the driver that hands out the pages
       .enter()               what the directory SETTINGS on it holds (settings.json, projects/, auth.json …: entered.py, staged()) entered as a driver enters it; nothing before install.sh ran the first time, which does it
@@ -31,7 +30,6 @@ depends on is there, and `docker` where a package's scripts look for it.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -116,27 +114,6 @@ def image() -> str:
     return IMAGE
 
 
-# The version before (REQUIREMENTS.md › The migration script): the default branch's as it was before the restructuring. Every service a user unit on a unix socket, version 1 of the wire.
-BEFORE = "4aba9d06efb2cc1c0b965d5d6a5262fe61cdf2b8"
-
-
-def earlier(commit: str) -> bytes:
-    """What the sandbox was at that commit, as a tar, fetched where this clone's history does not reach it (a pull request's in CI has one commit)."""
-    git = ["git", "-C", str(REPO)]
-
-    def there() -> bool:
-        return subprocess.run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode == 0
-    with open(Path(tempfile.gettempdir()) / f"claude-sandbox-test-earlier-{os.getuid()}", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # git fetches for one at a time, and the tests run side by side
-        # One commit alone into a clone that is cut short already; a whole one, a developer's, is not to become such.
-        cut = subprocess.run([*git, "rev-parse", "--is-shallow-repository"], capture_output=True, text=True).stdout.strip() == "true"
-        done = None if there() else subprocess.run([*git, "fetch", "--quiet", "--no-tags", *(["--depth", "1"] if cut else []), "origin", commit], capture_output=True, text=True, timeout=300)
-        if done is not None and done.returncode:
-            assert not os.environ.get("CI"), f"the earlier version {commit} could not be fetched: {done.stderr}"
-            pytest.skip(f"the earlier version {commit} is not in this clone, and could not be fetched: {done.stderr.strip()}")
-    return subprocess.run([*git, "archive", commit, "--", ".", ":(exclude)lab", ":(exclude)research", ":(exclude)web"], capture_output=True, check=True).stdout
-
-
 def present() -> bytes:
     """What this checkout holds, as a tar: the files git knows, and those it does not that are not ignored."""
     listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, check=True).stdout
@@ -163,15 +140,14 @@ class Host:
     # Of the compose file's containers those that install.sh's flags leave out: `.install()` skips the driver that hands out the pages (INST-26); web_stack.py's hosts have it.
     left_out: tuple[str, ...] = tuple(c for its in (OF_DRIVERS, WITH_THE_SIGN_IN) for c in its[OF_THE_PAGES])
 
-    def __init__(self, of: str | None = None):
-        tar, self.of = earlier(of) if of else None, of
+    def __init__(self):
         cleared()
         self.id = f"cs-test-host-{secrets.token_hex(4)}"
         docker("run", "--detach", "--privileged", "--cgroupns", "private", "--name", self.id, "--hostname", "box", "--label", f"{LABEL}={os.getpid()}",
                "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--volume", "/var/lib/docker", image())
         try:
             self._booted()
-            self._checkout(tar)
+            self._checkout()
         except BaseException:
             self.close()
             raise
@@ -184,31 +160,14 @@ class Host:
             time.sleep(0.5)
         raise AssertionError(f"the test's host did not boot: {self.run('systemctl --failed; journalctl -b --no-pager | tail -40').said}")
 
-    def _checkout(self, tar: bytes | None = None) -> None:
-        self._unpacked(tar or present(), self.checkout)
+    def _checkout(self) -> None:
+        self._unpacked(present(), self.checkout)
         self.committed("the checkout")
 
     def _unpacked(self, tar: bytes, folder: str) -> None:
         self.sh(f"mkdir -p {shlex.quote(folder)}", user=NAME)
         done = subprocess.run(["docker", "exec", "-i", "-u", NAME, self.id, "tar", "-xf", "-", "-C", folder], input=tar, capture_output=True)
         assert done.returncode == 0, done.stderr
-
-    def updated(self) -> None:
-        """This checkout in the place of an earlier version's, as `git pull` leaves it, by git's own hand: a commit of it on top of what the checkout has, to which that is fast-forwarded. So a file that is another now is written then, and has
-        the time of it, by which install.sh knows which units run code of before (JOB-03, INST-152); one that is as it was keeps its time, one that is no more is gone, and what git does not know (.venv) stays."""
-        new, place = "/tmp/the-next-version", shlex.quote(self.checkout)
-        self._unpacked(present(), new)
-        self.sh(f"""set -e
-cd {new}
-export GIT_DIR={place}/.git GIT_WORK_TREE={new} GIT_INDEX_FILE={new}.index GIT_AUTHOR_NAME=n GIT_AUTHOR_EMAIL=n@x GIT_COMMITTER_NAME=n GIT_COMMITTER_EMAIL=n@x
-git add -A
-next=$(git commit-tree -p HEAD -m 'the next version' "$(git write-tree)")
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-cd {place}
-git merge --quiet --ff-only "$next"
-[ -z "$(git status --porcelain)" ]
-rm -rf {new} {new}.index""", user=NAME)
-        self.commit = self.sh(f"git -C {place} rev-parse HEAD", user=NAME).strip()
 
     def committed(self, message: str) -> str:
         """What the checkout holds now, committed: `.commit`."""
@@ -249,7 +208,7 @@ rm -rf {new} {new}.index""", user=NAME)
 
     def up_first(self, done: Done) -> Done:
         """After an install.sh: once the stack is up for the first time, what SETTINGS holds is entered. Never again by itself: what is there after another install.sh, or a boot, is what the services kept (CFG-29)."""
-        if done.status == 0 and not self.entered and self.of is None:
+        if done.status == 0 and not self.entered:
             self.entered = True
             self.enter()
         return done
@@ -375,15 +334,14 @@ print(json.dumps(said[-1].get("exit", said[-1])))
 # --- the stack's volume (STK-21) ------------------------------------------------------------------------------------------------
 
 def at_home(path: str) -> str:
-    """The place in NAME's home at which the sandbox had, until its containers got a home of their own, what it calls `path`: nothing of it is there (STK-21)."""
+    """The place in NAME's home that goes by the same path as the sandbox's `path`: nothing of it is there (STK-21)."""
     return HOME + path.removeprefix(INSIDE)
 
 
-HOME_STATE, HOME_WORKSPACES, HOME_DATA = map(at_home, (STATE, WORKSPACES, DATA))  # where a version of before stage 5 kept them
+HOME_STATE, HOME_WORKSPACES, HOME_DATA = map(at_home, (STATE, WORKSPACES, DATA))  # where nothing of the sandbox's is
 
 
 def kept(path: str) -> str:
-    path = INSIDE + path.removeprefix(HOME) if path.startswith(HOME) else path  # as an earlier version had it, in the home
     [(of, part)] = [(of, part) for of, part in PARTS.items() if path == of or path.startswith(of + "/")]
     return f"{KEPT}/{part}{path[len(of):]}"
 
@@ -421,11 +379,7 @@ DRIVER = f"{PROJECT}-sweep-1"  # the container of a driver that is always there 
 
 
 def as_a_driver(host, code: str, *args, timeout: int = 300) -> Done:
-    """A Python program as a driver's process runs one: in the container of the sweep, by the image's code (its first argument: the directory of it), with the token and the addresses that this container has. No other service than the sandbox's is reached from the host itself (STK-10). Where the installation has no such
-    container, the version before's (migrating.py), whose drivers ran on the host: there, as NAME, by the checkout's code."""
-    if host.service("sweep") is None:
-        place = shlex.quote(host.checkout)
-        return host.run(f"{place}/.venv/bin/python - {place} {shlex.join(map(str, args))}", user=NAME, input=code, timeout=timeout)
+    """A Python program as a driver's process runs one: in the container of the sweep, by the image's code (its first argument: the directory of it), with the token and the addresses that this container has. No other service than the sandbox's is reached from the host itself (STK-10)."""
     run = shlex.join(["docker", "exec", "-i", DRIVER, "/opt/venv/bin/python", "-", "/opt/claude-sandbox", *map(str, args)])
     host.until(lambda: (host.service("sweep") or {"State": {"Running": False}})["State"]["Running"], 60)  # made anew at this moment, maybe
     return host.run(run, input=code, timeout=timeout)

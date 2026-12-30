@@ -1,7 +1,9 @@
-"""No systemd unit of the user's (REQUIREMENTS.md › Installation and running: INST-57, INST-158; › Services: STK-30; › Plugins › orchestrator: ORC-76): the drivers' containers are the compose file's to give, and their manifests declare no unit.
-Through the manifests, and what install.sh leaves and asks of systemd over the host of stand-ins (installers.py). On a real systemd: test_stack_web.py, test_stack_orchestrator.py."""
+"""No systemd unit of the user's (REQUIREMENTS.md › Installation and running: INST-57, INST-158; › Services: STK-30; › Plugins › orchestrator: ORC-76): the drivers' containers are the compose file's to give, and their manifests declare no unit; and the product's code knows no unit but root's.
+Through the manifests and the code's files, and what install.sh leaves and asks of systemd over the host of stand-ins (installers.py). On a real systemd: test_stack_web.py, test_stack_orchestrator.py."""
 import json
 import os
+import re
+import subprocess
 
 import pytest
 from support.harness import REPO
@@ -9,6 +11,34 @@ from support.harness import REPO
 from acceptance.installers import calls
 
 MANIFESTS = sorted(REPO.glob("drivers/*/driver.json"))
+ROOTS = {"claude-sandbox-broker.service", "claude-sandbox-broker.socket", "claude-sandbox-stack.service"}  # the Docker broker's, and the stack's (STK-03)
+A_UNIT = r"claude-sandbox-[^\s\"'`/]*\.(?:service|socket|timer|path|target)\b"
+OF_THE_USERS = {
+    "the user's systemd": r"\b(?:systemctl|systemd-run|journalctl)\b[^#\n]*--user\b|\bsystemd/user\b|\buser@[^\s\"']*\.service\b|\bWantedBy=default\.target\b",
+    "a timer": r"\[Timer\]|\bOn(?:Calendar|BootSec|StartupSec|ActiveSec|UnitActiveSec|UnitInactiveSec)\b|\btimers\.target\b",
+    "lingering": r"\bloginctl\b|\blinger(?:ing)?\b|-linger\b"}
+
+
+def product() -> dict:
+    """{path: its text} of the product's code: no test, no document, nothing of lab/, research/, the examples and CI."""
+    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True, text=True, check=True).stdout.splitlines()
+    ours = [p for p in listed if re.search(r"\.(py|sh|mjs|js|ts|tsx|ya?ml|json|service|socket|timer)$|(^|/)Dockerfile[^/]*$", p)
+            and not re.search(r"(^|/)(tests|spec)/|^(lab|research|examples|\.github)/|(^|/)package-lock\.json$|^conftest\.py$", p) and (REPO / p).is_file()]
+    return {p: (REPO / p).read_text(errors="replace") for p in ours}
+
+
+def test_INST_158_the_products_code_knows_no_unit_but_roots_no_timer_and_no_lingering():
+    """INST-158, STK-03: no line of the product's code installs, enables or relies on a systemd user unit, a timer or lingering: none speaks to the user's systemd or names its directory, none names a unit of the sandbox's but the Docker broker's with its socket and the stack's, and there is no unit's file but of these."""
+    code, wrong = product(), []
+    assert {unit for text in code.values() for unit in re.findall(A_UNIT, text)} >= ROOTS, "the check itself: root's units are not found in the code"
+    for path, text in code.items():
+        if path.endswith((".service", ".socket", ".timer")) and path.rpartition("/")[2] not in ROOTS:
+            wrong.append(f"{path}: a unit's file")
+        for n, line in enumerate(text.splitlines(), 1):
+            found = [what for what, pattern in OF_THE_USERS.items() if re.search(pattern, line)] + [unit for unit in re.findall(A_UNIT, line) if unit not in ROOTS]
+            if found:
+                wrong.append(f"{path}:{n}: {', '.join(found)}: {line.strip()[:140]}")
+    assert not wrong, "INST-158:\n  " + "\n  ".join(wrong)
 
 
 @pytest.mark.parametrize("manifest", MANIFESTS, ids=lambda m: m.parent.name)

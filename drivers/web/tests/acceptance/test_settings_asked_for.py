@@ -150,7 +150,7 @@ def test_USR_01_USR_19_the_web_ui_server_opens_none_of_the_users_files_for_what_
 
 
 def test_WEB_06_CFG_29_SET_31_the_projects_are_those_the_sandbox_service_keeps_and_no_directory_of_the_homes(web):
-    """WEB-06, CFG-29: each project file that the sandbox service keeps is a project of the web UI's, one saved meanwhile among them; one of the user's `~/.config/claude-sandbox/projects`, where the version before had them, is none. SET-31: nor is
+    """WEB-06, CFG-29: each project file that the sandbox service keeps is a project of the web UI's, one saved meanwhile among them; one of the user's `~/.config/claude-sandbox/projects` is none. SET-31: nor is
     one of a directory that a variable of the server's names."""
     folder = web.home / ".config/claude-sandbox/projects"
     folder.mkdir(parents=True, exist_ok=True)

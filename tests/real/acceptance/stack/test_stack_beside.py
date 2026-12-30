@@ -125,7 +125,7 @@ def test_STK_30_JOB_03_SEC_110_SEC_129_USR_01_the_stacks_executor_has_nothing_of
 
 
 def test_USR_01_SEC_129_no_container_has_a_directory_or_a_file_of_the_home(stack, runs):
-    """USR-01, SEC-129: with a run up: by the kernel's own word nothing that a container of the stack or of the run has mounted begins in NAME's home; the settings directory of before, a login or anything else of NAME's own is in none."""
+    """USR-01, SEC-129: with a run up: by the kernel's own word nothing that a container of the stack or of the run has mounted begins in NAME's home; a settings directory, a login or anything else of NAME's own is in none."""
     runs.start().up()
     for name in names(stack):
         pid = json.loads(stack.docker("inspect", name))[0]["State"]["Pid"]

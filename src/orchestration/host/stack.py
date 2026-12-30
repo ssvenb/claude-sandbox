@@ -82,7 +82,7 @@ def check(root: Path) -> None:
         raise again("there is no Docker broker for you, which brings the sandbox's containers up")
     try:
         said = docker_stack.stack("status")
-    except runtime.Refused as e:  # no compose file, one that is not root's alone, or a broker from before there was a stack
+    except runtime.Refused as e:  # no compose file, or one that is not root's alone
         raise again(f"the sandbox's containers are not set up ({str(e).removeprefix('refused: ')})") from None
     found = VERSION.search(template(root))
     if said["template"] != (int(found[1]) if found else None):

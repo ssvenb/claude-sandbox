@@ -2,8 +2,6 @@
 
 [`installer.smt2`](installer.smt2) models one run of `install-host.sh` or `install.sh` (SPEC-09): REQUIREMENTS.md's Installation and running › install-host.sh, › install.sh, › Drivers, › Drivers › Systemd units, › The host services' environment and › Docker's build cache, and SECURITY.md's Installation and running › The host services' environment, › install-host.sh and › install.sh.
 
-The host is one without an installation of the default branch's version of before the restructuring: on such a one both scripts stop before they change anything and name the migration script (MIG-02, MIG-03, on the exempt list), which is not drawn.
-
 The diagrams show the steps in the requirements' order. A stop whose exit status the requirements do not give is labelled "error". Steps the model leaves unordered are drawn in a row.
 
 ## install-host.sh

@@ -1,6 +1,6 @@
 """USR-01 (REQUIREMENTS.md › Services): no code of the sandbox's opens a directory or a file of the user's home, or one that a setting names; `tests/unit/test_architecture.py` fails on code
-that does, naming the file and the line. What may is no part of these stand-ins: run.sh's export and import, what install.sh reads of the files its flags name and of the host's certificates, and
-the migration script. That no container has any of it mounted: test_stack_file.py (STK-14).
+that does, naming the file and the line. What may is no part of these stand-ins: run.sh's export and import, and what install.sh reads of the files its flags name and of the host's certificates.
+That no container has any of it mounted: test_stack_file.py (STK-14).
 
 Read through the check itself, as test_service_contracts.py reads SVC-82's: a copy of this checkout (architecture.py) with stand-ins, and the check run on it. Two copies, made once for the module:
 - BREAKING: every stand-in below with its breaking line;
@@ -25,7 +25,7 @@ GCLOUD = ".config/gcloud/application_default_credentials.json"
 # {id: (the stand-in's file, or "plugin" or "agent" for a plugin's or an agent's own start(run), "+setting" with a setting that names a path by the variable {var}, or "+" and a file of the checkout's own that
 # it is appended to; its breaking line, the line in its place)}
 STAND_INS = {
-    # what the version before had the user's executor read: nobody does any more, the code that works a plan or a project's catalog out among it
+    # the driver interface, whose code the jobs of the stack's executor run: the code that works a plan or a project's catalog out among it
     "executor-the-settings": ("src/interfaces/driver/host/stand_in_usr.py", f"({SETTINGS % 'settings.json'}).read_text()", f"str({SETTINGS % 'settings.json'})"),
     "executor-the-projects-listed": ("src/interfaces/driver/host/stand_in_usr_b.py", f"list(({SETTINGS % 'projects'}).iterdir())", f"print({SETTINGS % 'projects'})"),
     "executor-the-authentications-saved": ("src/interfaces/driver/host/stand_in_usr_c.py", f'({SETTINGS % "auth.json"}).write_text("{{}}")', f"str({SETTINGS % 'auth.json'})"),
@@ -126,7 +126,7 @@ def test_USR_01_the_check_passes_on_the_like_that_may_and_on_comments_and_tests(
 @pytest.mark.parametrize("key", STAND_INS)
 def test_USR_01_the_check_fails_naming_the_file_and_the_line(key, breaking):
     """USR-01: code of a service, a driver, the driver interface (the jobs of the stack's executor among it), a plugin or an agent that opens, saves, lists or looks at a file or a directory of the user's home (the
-    settings directory of the version before, an agent's own directory, gcloud's), at its place or by a variable that names one, or a path that a setting names: the check fails, naming the file and the line."""
+    directory `~/.config/claude-sandbox`, an agent's own directory, gcloud's), at its place or by a variable that names one, or a path that a setting names: the check fails, naming the file and the line."""
     placed, verdict = breaking
     where, line = placed[key], STAND_INS[key][1]
     assert verdict.code != 0, f"USR-01: the check passes, though {where.path}:{where.line} has `{line}`"

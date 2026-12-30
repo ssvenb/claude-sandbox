@@ -1,5 +1,5 @@
 """One Docker volume for what the sandbox keeps (REQUIREMENTS.md › The services' containers: STK-21, STK-22; › Runtime port: RTM-13; › Workspace mirror: MIR-01, MIR-04, MIR-05; › Plugins › data-mounts: DM-03; SECURITY.md: SEC-109, SEC-128), for step 5.1 of stage 5, on a host of the test's own (stack_host.py: a real Docker
-under a real systemd) on which the sandbox is installed for the first time: the volume starts empty. What each service's container has of it: test_stack.py; where the broker takes a mount from: test_stack_broker.py; every kind of a run's containers: test_stack_boundaries.py; what an earlier version kept in the home: test_migration.py, on which nothing here depends.
+under a real systemd) on which the sandbox is installed for the first time: the volume starts empty. What each service's container has of it: test_stack.py; where the broker takes a mount from: test_stack_broker.py; every kind of a run's containers: test_stack_boundaries.py.
 
 The first row of ARCHITECTURE.md's table "To be shown first" in stage 5 is shown here (the volume outlives what happens to the stack), in test_stack_docker_restart.py (what install-host.sh does, Sysbox and Docker's restart among it) and in test_stack_two_networks.py (a volume and a secret of it in a container, one under Sysbox too)."""
 import json

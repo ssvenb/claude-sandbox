@@ -1307,7 +1307,7 @@ class Pending:
             self.agent.start()
 
     def lay_authentications(self, entries: dict) -> None:
-        """The authentication file holds this, which no save would take (an entry that lacks a field, say, as the migration may leave one, MIG-19): laid while the credentials service is stopped."""
+        """The authentication file holds this, which no save would take (an entry that lacks a field, say): laid while the credentials service is stopped."""
         (self.folder() / "auth.json").write_text(json.dumps(entries))
         if self.daemon is None or not entered.keeps(self.daemon.home):
             return

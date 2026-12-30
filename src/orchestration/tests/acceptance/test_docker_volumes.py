@@ -71,7 +71,7 @@ def test_RTM_13_a_label_that_would_lead_elsewhere_is_refused_and_makes_nothing(p
 
 @pytest.fixture
 def old(workspaces) -> Path:
-    """A mirror a sandbox before stage 4 left (no labels beside the state), another run's, and a directory of the user's."""
+    """A mirror with no labels beside the state, another run's, and a directory of the user's."""
     for name in (f"my-app-20251231-{RUN}", "widget-20260101-ffffff", "the-users-own"):
         (workspaces / name / "src").mkdir(parents=True)
         (workspaces / name / "src/file").write_text(name)
@@ -79,7 +79,7 @@ def old(workspaces) -> Path:
 
 
 def test_RTM_13_a_mirror_of_any_age_is_a_volume_with_the_labels_its_directorys_name_says(port, old):
-    """RTM-13, MIR-11: volume.list gives a mirror from before there were labels, its two labels read off its name, and finds it by one;
+    """RTM-13, MIR-11: volume.list gives a mirror that has no labels beside the state, its two labels read off its name, and finds it by one;
     the user's own directory beside it, of another form, is no volume."""
     listed = {v["name"]: v["labels"] for v in port.ok("volume.list")}
     assert set(listed) == {MIRROR, "workspace/ffffff"}, f"RTM-13: {listed}"

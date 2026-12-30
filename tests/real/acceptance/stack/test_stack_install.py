@@ -1,7 +1,7 @@
 """What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15 to STK-17, STK-21, STK-28, STK-30, STK-38, STK-39; ›
 Service daemons: SVC-05; › Image build: INST-135; › Jobs: JOB-03), for stage 4, steps 5.3, 5.6 and 5.7 of stage 5 and step 6.3 of stage 6, over a host of stand-ins (installers.py) whose Docker broker and services are
 stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. From a clone of the repository (`user`), where it builds the images, and out of CI's archive (`unpacked`), whose images.json,
-`{<image>: "sha256:…"}`, says that it is one, where it hands their digests over as the option `images` of the stack's. What it hands over besides: test_stack_options.py. The same on a real Docker: test_stack.py, test_stack_archive.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
+`{<image>: "sha256:…"}`, says that it is one, where it hands their digests over as the option `images` of the stack's. What it hands over besides: test_stack_options.py. The same on a real Docker: test_stack.py, test_stack_archive.py."""
 import json
 import os
 import re
@@ -18,7 +18,7 @@ from acceptance.services import EXECUTORS_LINES, where_to_look
 from acceptance.stack_stub import BUILT, DRIVERS_IMAGE, IN_THE_STACK, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, template_version, texts
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
-UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers any more
+UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
 STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".local/share/claude-sandbox"
 

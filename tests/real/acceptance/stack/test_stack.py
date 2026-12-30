@@ -24,7 +24,7 @@ HERE = [n for n in EVERY if n not in OF_DRIVERS["web"]]  # this file's host is i
 # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
 KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
            "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), WORKSPACES, DATA]}
-UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation has any more
+UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation has
 AUTHORITY = "stand-in authority of the host"  # a certificate authority that this host trusts, and nobody else (STK-16)
 
 @pytest.fixture(scope="module")
@@ -128,7 +128,7 @@ def test_INST_158_there_is_no_unit_of_the_sandboxs_but_roots(stack):
     """INST-158, STK-01, STK-30, JOB-03, SVC-63: a fresh installation has registered no systemd user unit, of a service's, a driver's, the stack's executor's or the sweep's, nor a timer; root's are the Docker broker's service with its sockets and the stack's, and no other."""
     left = stack.sh("systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; "
                     f"find {HOME}/.config/systemd/user 2>/dev/null; true", user=NAME)
-    assert "claude-sandbox" not in left, f"INST-158: of NAME's there are, {[unit for unit in UNITS if unit in left]} of before among them:\n{left}"
+    assert "claude-sandbox" not in left, f"INST-158: of NAME's there are, {[unit for unit in UNITS if unit in left]} among them:\n{left}"
     roots = {line.split()[0] for line in stack.sh("systemctl list-unit-files --no-legend 'claude-sandbox*'; systemctl list-units --all --no-legend --plain 'claude-sandbox*'").splitlines() if line.strip()}
     others = {unit for unit in roots if unit != "claude-sandbox-stack.service" and not re.fullmatch(r"claude-sandbox-broker[a-z-]*\.socket|claude-sandbox-broker(@.*)?\.service", unit)}
     assert {"claude-sandbox-stack.service", "claude-sandbox-broker.socket", "claude-sandbox-broker.service"} <= roots and not others, f"INST-158: of root's there are {sorted(roots)}"

@@ -79,8 +79,8 @@ def error(said, what: str = "USR-19") -> dict:
 
 
 def keeps(home) -> bool:
-    """Whether the services of `home` keep what the user has entered (step 6.2): the credentials service has the op `settings`. Without, a test's settings lie where the version before reads
-    them, and there is nothing to enter: what fails then is what the test looks at, and not every test at its first line."""
+    """Whether the services of `home` keep what the user has entered (step 6.2): the credentials service has the op `settings`. Without, a test's settings lie in its settings directory
+    alone, and there is nothing to enter: what fails then is what the test looks at, and not every test at its first line."""
     from acceptance.services import address_of, driver_token, greeted
     try:
         with greeted(address_of(home, CREDENTIALS), driver_token(home)) as w:

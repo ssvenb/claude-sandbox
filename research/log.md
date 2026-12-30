@@ -209,3 +209,7 @@ branches). Took the three non-blocking findings of the review of #591 (options.m
 ## [2026-12-30] ingest | existing-projects: plugins and agents under OpenShell
 
 New page 14 with the lead's proposal, checked against our code and OpenShell v0.1.15; nothing of it is decided or tested. Page 13 names the VPN proxy as a single point of failure; options.md's first paragraph reordered (both from the review of #596).
+
+## [2026-12-30] lint | existing-projects: plugins and agents, review round 1
+
+One finding, taken. gcp-vm's broker puts credentials too (VM-73): an SSH key, for which no placeholder does, new for each VM. The call stays, and page 14 says what it needs.

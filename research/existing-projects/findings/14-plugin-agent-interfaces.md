@@ -97,11 +97,11 @@ Left the proposal, right what the check against our code at `f091ae43` and OpenS
 | `pass_env`, `pass_files`, `pass_volume` | by the adapter into the sandbox | **The list is too short:** `pass_value` is the one used most; `pass_build_arg`, `pass_data_dir`, `workspace_mirror` and `plugin_volume` are missing too. Volumes need OpenShell's approving label ([os-runtimes]). It has no mount for single files, so `pass_files` becomes an upload or a volume |
 | `credential_proxy_serve` | sign-ins stay; routes with a key can become policy and provider | Holds. Users are the three agents and `upstream-proxy`. The project's code then calls the real host, no longer a port of `127.0.0.1` |
 | `credential`, timed | the token goes to the gateway, the agent has a placeholder | Two users: `github` and `token-auth`. [Below](#timed-credentials) |
-| `put_credential` | not named | Only `vpn` uses it; goes with it into the VPN proxy |
+| `put_credential`, `remove_credential` | not named | **Has to stay, in some form.** `vpn`'s use goes into the VPN proxy. **`gcp-vm`'s does not:** its broker hands the agent an SSH key ([below](#a-secret-the-agent-must-hold)) |
 | `pass_feature` | gone | Holds: only `virtualization` (`sysbox`, `kvm`) and `vpn` (`tun`) use it |
 | `root-init.sh` | gone | Six plugins have one, as said. [Below](#without-a-root-stage) |
 | `install.sh` | stays | Holds: it runs as root while the image is built |
-| `agent-init.sh`, `launch.sh`, `chat.mjs` | stay; started by OpenShell's exec | They stay, but `github`'s and `token-auth`'s read token files and have to change. The agent could also be the sandbox's **main process**, which keeps the proxy variables that an exec has to set anew ([lab/050](../../../lab/050-open-internet-proxy/README.md)). Input and output are open either way: **ASM-84**, the biggest open point here |
+| `agent-init.sh`, `launch.sh`, `chat.mjs` | stay; started by OpenShell's exec | They stay, but three read `/run/credentials` and have to change: `github`'s, `token-auth`'s and `gcp-vm`'s. The agent could also be the sandbox's **main process**, which keeps the proxy variables that an exec has to set anew ([lab/050](../../../lab/050-open-internet-proxy/README.md)). Input and output are open either way: **ASM-84**, the biggest open point here |
 
 <a id="timed-credentials"></a>
 ### Timed credentials
@@ -109,8 +109,17 @@ Left the proposal, right what the check against our code at `f091ae43` and OpenS
 **The proposal has Google wrong, in our favour.** **Fact** ([os-google]): OpenShell emulates Google's metadata server and gives the client libraries placeholders, so they need no real token. It would take the place of `token-auth`'s own stand-in (TOK-31).
 
 - `gcloud` reads a token from a file (TOK-30). The placeholder in that file should do, as `gcloud` only sends it on. **Inference**, low.
-- **What does need the real token** is a program that computes with it, reads its content or sends it by another way than HTTP. We found none among our plugins, but a project's code may.
+- **What does need the real token** is a program that computes with it, reads its content or sends it by another way than HTTP. Among our plugins that is `gcp-vm`'s SSH key, next; a project's code may have more.
 - Our own identity at Google stays ours: our service mints and hands the token to the gateway.
+
+<a id="a-secret-the-agent-must-hold"></a>
+### A secret the agent must hold: gcp-vm's SSH key
+
+**Fact:** the broker makes a new key for each VM, puts it into `/run/credentials` as the VM is created and removes it with the VM (VM-73). `ssh vm` signs with it, so **a placeholder does not do**. And it comes and goes while the
+sandbox runs. This matters more now that a VM is to take KVM's place.
+
+Ways, all **inference**, none tried: the adapter writes the file into the running sandbox and removes it, by exec or an upload ([os-sandboxes]); or the broker does the login itself and the agent never has a key, which changes `ssh vm`. The first is
+closer to today. The key is good for one VM and 5 hours at most (VM-82). So the interface needs a neutral call "put and remove a secret file at run time".
 
 <a id="without-a-root-stage"></a>
 ### Without a root stage

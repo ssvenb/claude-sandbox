@@ -1,0 +1,4 @@
+# The stock supervisor's image with one variable set: which name server the supervisors ask.
+FROM quay.io/ai-openshell/supervisor:0.1.15
+ARG DNS
+ENV OPENSHELL_TRUSTED_DNS_SERVER=$DNS

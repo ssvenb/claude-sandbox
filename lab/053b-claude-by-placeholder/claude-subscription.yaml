@@ -1,0 +1,19 @@
+id: claude-subscription
+display_name: Claude Code on a subscription token
+category: agent
+credentials:
+  - name: oauth_token
+    env_vars: [CLAUDE_CODE_OAUTH_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: api.anthropic.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: {method: POST, path: "/v1/messages"}
+      - allow: {method: POST, path: "/v1/messages/count_tokens"}
+      - allow: {method: GET, path: "/v1/models"}
+binaries: ["/usr/local/bin/claude", "/usr/bin/curl"]

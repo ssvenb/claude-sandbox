@@ -1,0 +1,41 @@
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64
+created: r3=Ready r1=Ready r2=Ready 
+== planned restart, try 1
+stopped after 1 s: r3=Stopped r1=Stopped r2=Stopped 
+new gateway: r3=Stopped r1=Stopped r2=Stopped 
+started after 3 s: r3=Ready r1=Ready r2=Ready 
+files: r1: planned-1-r1 /tmp:planned-1-r1 main:0s; r2: planned-1-r2 /tmp:planned-1-r2 main:0s; r3: planned-1-r3 /tmp:planned-1-r3 main:1s; 
+== planned restart, try 2
+stopped after 1 s: r3=Stopped r1=Stopped r2=Stopped 
+new gateway: r3=Stopped r1=Stopped r2=Stopped 
+started after 4 s: r3=Ready r1=Ready r2=Ready 
+files: r1: planned-2-r1 /tmp:planned-2-r1 main:0s; r2: planned-2-r2 /tmp:planned-2-r2 main:0s; r3: planned-2-r3 /tmp:planned-2-r3 main:1s; 
+== planned restart, try 3
+stopped after 1 s: r3=Stopped r1=Stopped r2=Stopped 
+new gateway: r3=Stopped r1=Stopped r2=Stopped 
+started after 5 s: r3=Ready r1=Ready r2=Ready 
+files: r1: planned-3-r1 /tmp:planned-3-r1 main:2s; r2: planned-3-r2 /tmp:planned-3-r2 main:2s; r3: planned-3-r3 /tmp:planned-3-r3 main:2s; 
+== SIGKILL of the gateway, try 1
+the gateway answers again after 4 s; phases from then on, nothing done:
+  0 s: r3=Ready r1=Ready r2=Ready 
+  14 s: r3=Error r1=Error r2=Error 
+  Not ready: StartFailed: Failed to start sandbox during gateway startup: Docker supervisor exited before becoming ready; log tail: 2026-12-30T14:14:34.183Z INFO openshell_supervisor: Starting sandbox supervision
+usable as they are: r1: ; r2: ; r3: ; 
+repaired after 7 s: r3=Ready r1=Ready r2=Ready 
+files: r1: killed-1-r1 /tmp:killed-1-r1 main:2s; r2: killed-1-r2 /tmp:killed-1-r2 main:3s; r3: killed-1-r3 /tmp:killed-1-r3 main:2s; 
+== SIGKILL of the gateway, try 2
+the gateway answers again after 5 s; phases from then on, nothing done:
+  0 s: r3=Ready r1=Ready r2=Ready 
+  14 s: r3=Error r1=Error r2=Error 
+  Not ready: StartFailed: Failed to start sandbox during gateway startup: Docker supervisor exited before becoming ready; log tail: 2026-12-30T14:15:05.833Z INFO openshell_supervisor: Starting sandbox supervision
+usable as they are: r1: ; r2: ; r3: ; 
+repaired after 5 s: r3=Ready r1=Ready r2=Ready 
+files: r1: killed-2-r1 /tmp:killed-2-r1 main:2s; r2: killed-2-r2 /tmp:killed-2-r2 main:0s; r3: killed-2-r3 /tmp:killed-2-r3 main:1s; 
+== SIGKILL of the gateway, try 3
+the gateway answers again after 3 s; phases from then on, nothing done:
+  0 s: r3=Ready r1=Ready r2=Ready 
+  15 s: r3=Error r1=Error r2=Error 
+  Not ready: StartFailed: Failed to start sandbox during gateway startup: Docker supervisor exited before becoming ready; log tail: 2026-12-30T14:15:30.346Z INFO openshell_supervisor: Starting sandbox supervision
+usable as they are: r1: ; r2: ; r3: ; 
+repaired after 5 s: r3=Ready r1=Ready r2=Ready 
+files: r1: killed-3-r1 /tmp:killed-3-r1 main:1s; r2: killed-3-r2 /tmp:killed-3-r2 main:1s; r3: killed-3-r3 /tmp:killed-3-r3 main:1s; 

@@ -334,11 +334,11 @@ print(json.dumps(said[-1].get("exit", said[-1])))
 # --- the stack's volume (STK-21) ------------------------------------------------------------------------------------------------
 
 def at_home(path: str) -> str:
-    """The place in NAME's home at which the sandbox had, until its containers got a home of their own, what it calls `path`: nothing of it is there (STK-21)."""
+    """The place in NAME's home that goes by the same path as the sandbox's `path`: nothing of it is there (STK-21)."""
     return HOME + path.removeprefix(INSIDE)
 
 
-HOME_STATE, HOME_WORKSPACES, HOME_DATA = map(at_home, (STATE, WORKSPACES, DATA))  # where a version of before stage 5 kept them
+HOME_STATE, HOME_WORKSPACES, HOME_DATA = map(at_home, (STATE, WORKSPACES, DATA))  # where nothing of the sandbox's is
 
 
 def kept(path: str) -> str:

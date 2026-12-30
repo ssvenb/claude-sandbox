@@ -282,7 +282,7 @@ def start(run):
 
 
 def test_RTM_13_an_installations_files_are_used_where_they_lie(looked, mine):
-    """RTM-13, AGS-06: a home copy and a project's data directory as a sandbox before stage 4 left them: the run
+    """RTM-13, AGS-06: a home copy and a project's data directory that are there already: the run
     resumed mounts those directories, with what is in them; nothing is moved, and nothing new is made beside them."""
     run_id, home = looked.sb.env["RUN_ID"], looked.sb.home
     old = home / f".local/state/claude-sandbox/agent/homes/mine/{run_id}"

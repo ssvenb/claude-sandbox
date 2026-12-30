@@ -18,7 +18,7 @@ from acceptance.services import EXECUTORS_LINES, where_to_look
 from acceptance.stack_stub import BUILT, DRIVERS_IMAGE, IN_THE_STACK, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, template_version, texts
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
-UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers any more
+UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
 STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".local/share/claude-sandbox"
 

@@ -400,7 +400,7 @@ JOURNAL = "sudo journalctl -t claude-sandbox-credentials"  # STK-11: the service
 def test_TOK_17_LOG_04_the_run_names_the_credentials_services_journal_when_it_first_mints_its_tokens(run):
     """TOK-17, LOG-04: the line the run shows when it first mints its tokens names its credentials
     and `sudo journalctl -t claude-sandbox-credentials`, where its refreshes are logged now that the service runs
-    in the stack (STK-11), not the journal of a user unit there is no more (STK-01); no refresh log any more."""
+    in the stack (STK-11), not a user unit's journal (STK-01); no refresh log any more."""
     done = run.ok(run(config=run.tokens(GH, kept=True), PROBE_ASK=""))
     named = [line for line in done.stdout.splitlines() if JOURNAL in line]
     assert len(named) == 1, f"TOK-17: no one line naming `{JOURNAL}`:\n{done.stdout}"

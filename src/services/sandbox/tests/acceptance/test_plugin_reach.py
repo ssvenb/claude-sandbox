@@ -84,7 +84,7 @@ def not_its_own(port) -> dict:
     home, state = port.sb.home, port.sb.home / STATE
     volume = port.have("plugin_volume", {"name": "data"})
     assert volume == f"plugin/p/{RUN_ID}/data"
-    sockets = made(state / f"sessions/runs/{rt.RUN}/sockets/1a2b3c4d")  # where a service of before part 4.4 made one for a socket of the run's
+    sockets = made(state / f"sessions/runs/{rt.RUN}/sockets/1a2b3c4d")  # a directory in the run's own, as for a socket
     outside = home / "way-in"  # a link of the plugin's making
     outside.symlink_to(state)
     return {

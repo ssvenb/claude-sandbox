@@ -1,0 +1,13 @@
+# this engineer's sandbox, a Sysbox container (kernel 6.8.0-163-generic)
+plain filter: ok, returned 0
+filter with a listener: errno 16 Device or resource busy
+# in a privileged, unconfined container of its Docker
+plain filter: ok, returned 0
+filter with a listener: errno 16 Device or resource busy
+# openshell-sandbox v0.1.15 there
+Error:   × seccomp notification probe
+  ╰─▶ Resource busy (os error 16)
+# the virtual machine (no Sysbox around it)
+6.12.122+deb13-cloud-amd64
+plain filter: ok, returned 0
+filter with a listener: ok, returned 3

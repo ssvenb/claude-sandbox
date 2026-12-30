@@ -1,0 +1,10 @@
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /etc, /proc, /dev/urandom, /var/log, /opt]
+  read_write: [/tmp, /dev/null]
+network_policies:
+  open_internet:                      # everything else: our forward proxy, any program
+    endpoints:
+      - {host: host.openshell.internal, port: 3128, protocol: tcp}
+    binaries: [{path: "/**"}]

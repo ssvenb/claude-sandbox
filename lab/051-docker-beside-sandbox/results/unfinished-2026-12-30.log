@@ -1,0 +1,5 @@
+# UNFINISHED: stopped by hand (restart of the sandbox for KVM) in the middle of the run; no verdict rests on this
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64, sidecar's runtime sysbox-runc version: 	0.7.2
+sidecar: user namespace  0 165536 65536, port range 42000 42009, privileged: false
+
+== jobs seen: 051-docker-beside-sandbox.out queue.out 

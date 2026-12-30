@@ -1,0 +1,7 @@
+# The agent's image with Claude Code (its native build, pinned).
+FROM lab-openshell-agent:1
+USER 0
+RUN curl -fsSL -o /tmp/c.tgz https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz \
+ && echo "849ceaecafa85b02d901ee95969080be4d961376502b26f34af7811376bef550f920240792873e279c2ed5a89a6c9b9369f308987112f62f4241823a2df17528  /tmp/c.tgz" | sha512sum -c - \
+ && tar -C /tmp -xzf /tmp/c.tgz && install -m755 /tmp/package/claude /usr/local/bin/claude && rm -r /tmp/c.tgz /tmp/package
+USER 1000:1000

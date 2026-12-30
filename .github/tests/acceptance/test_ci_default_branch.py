@@ -13,9 +13,8 @@ from ci_registry import EVERY, OWN, SERVICES, WORKFLOWS, append, archiving_job, 
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 IMAGES = {"changes", "images", "archive"}
-CHECKS = {"lint", "trace", "architecture"}
 # What a push changes that on another branch has CI run something (CI-03, CI-17, CI-18, SPEC-10), and one that changes an image.
-CHANGES = {"a document": "README.md", "the shared harness": "conftest.py", "the tests' own workflow": ".github/workflows/tests.yml", "a component": "src/broker/broker.py", "an image": OWN[SERVICES]}
+CHANGES = {"a document": "README.md", "the shared harness": "conftest.py", "the tests' own workflow": ".github/workflows/tests.yml", "a component": "src/broker/broker.py", "a requirement": ".github/spec/REQUIREMENTS.md", "an image": OWN[SERVICES]}
 
 
 def started_by_a_push(ref: str) -> set:
@@ -73,15 +72,24 @@ def test_CI_57_CI_49_the_archive_comes_after_the_images_whichever_of_them_fails(
 
 @pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/main/x", "refs/tags/main"])
 @pytest.mark.parametrize("what", ["the shared harness", "a component"])
-def test_CI_03_CI_13_CI_17_CI_23_CI_52_a_push_elsewhere_runs_its_unit_tests_and_the_checks_and_no_image(registry, ref, what):
-    """CI-03, CI-17, CI-13, CI-23, CI-52, CI-36: as before."""
+def test_CI_03_CI_13_CI_17_CI_52_a_push_elsewhere_runs_its_unit_tests_and_the_checks_and_no_image(registry, ref, what):
+    """CI-03, CI-17, CI-13, CI-52, CI-36."""
     before = registry.commit
     registry.push(append(CHANGES[what]))
     done = whole_run(registry, event(ref=ref, sha=registry.commit), finished=[(before, "success")])
     assert not done.changes.failed, done.changes.said
-    assert done.ran == {"changes", "unit", *CHECKS}, f"a push to {ref} that changes {what} runs {sorted(done.ran)}"
+    assert done.ran == {"changes", "unit", "lint", "architecture"}, f"a push to {ref} that changes {what} runs {sorted(done.ran)}"
     folders = set(done.changes.outputs["unit"].split())
     assert (folders == {"src/broker/tests/unit"}) if what == "a component" else ({"src/broker/tests/unit", "src/common/tests/unit"} < folders), folders
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/main/x", "refs/tags/main"])
+def test_CI_23_a_push_elsewhere_that_changes_a_requirement_runs_the_trace_check(registry, ref):
+    """CI-23, SPEC-10, CI-52; CI-13: and no lint."""
+    before = registry.commit
+    registry.push(append(CHANGES["a requirement"]))
+    done = whole_run(registry, event(ref=ref, sha=registry.commit), finished=[(before, "success")])
+    assert done.ran == {"changes", "trace", "architecture", "spec"}, f"{done.results}\n{done.changes.said}"
 
 
 def test_CI_06_a_failed_lookup_fails_the_run_of_a_push_elsewhere_and_no_test_runs(registry):

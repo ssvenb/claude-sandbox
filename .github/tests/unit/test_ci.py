@@ -82,9 +82,10 @@ def test_a_change_of_ci_s_files_or_the_examples_alone_runs_their_own_tests_alone
 
 
 def test_any_other_file_of_a_pull_request_has_the_commands_checked(tmp_path):
-    """CI-60."""
+    """CI-60: but a Markdown file."""
     root = tree(tmp_path, ".github/ci.py")
-    assert ci.pull([".github/ci.py\n", "README.md\n"], root)["commands"] == ["true"] and ci.push(["run.sh\n"], root)["commands"] == []
+    assert ci.pull([".github/ci.py\n", "README.md\n"], root)["commands"] == []
+    assert ci.pull([".github/ci.py\n", "run.sh\n"], root)["commands"] == ["true"] and ci.push(["run.sh\n"], root)["commands"] == []
 
 
 def test_a_push_changing_a_file_of_the_root_runs_the_unit_tests_across_components(tmp_path):
@@ -107,9 +108,10 @@ def test_a_push_runs_no_acceptance_tests_and_no_unit_tests_for_the_acceptance_fo
     assert (got["unit"], got["vitest"], got["tests"], got["pages"], got["image"]) == ([], [], "[]", "[]", [])
 
 
-@pytest.mark.parametrize("lines", [[], ["\n"]])
-def test_a_push_changing_nothing_runs_no_tests(tmp_path, lines):
-    got = ci.push(lines, tree(tmp_path, "src/broker/tests/unit/test_a.py"))
+@pytest.mark.parametrize("lines", [[], ["\n"], ["CLAUDE.md\n", "spec/REQUIREMENTS.md\n"]])
+def test_a_push_changing_nothing_or_markdown_files_of_the_root_runs_no_tests(tmp_path, lines):
+    """CI-09, CI-18."""
+    got = ci.push(lines, tree(tmp_path, "src/broker/tests/unit/test_a.py", "tests/unit/test_e.py"))
     assert (got["unit"], got["vitest"], got["tests"]) == ([], [], "[]")
 
 
@@ -128,6 +130,19 @@ def test_the_model_check_is_given_the_components_whose_documents_change_or_all_f
     root = tree(tmp_path, "plugins/a/spec/REQUIREMENTS.md", "spec/REQUIREMENTS.md")
     assert ci.push(["plugins/a/spec/REQUIREMENTS.md\n"], root)["spec"] == ["plugins/a"]
     assert ci.push(["spec/tests/acceptance/test_coverage.py\n"], root)["spec"] == ["all"] and ci.push(["run.sh\n"], root)["spec"] == []
+
+
+@pytest.mark.parametrize("path, lint, trace", [
+    ("src/broker/x.py", True, False), ("uv.lock", True, False), (".github/trace.py", True, True), ("lab/001-x/x.py", False, True), ("research/assumptions.md", False, True),
+    ("plugins/a/spec/SECURITY.md", False, True), ("spec/REQUIREMENTS.md", False, True), ("plugins/a/REQUIREMENTS.md", False, False), ("CLAUDE.md", False, False),
+])
+def test_the_lint_and_the_trace_check_run_where_what_they_read_changes(tmp_path, path, lint, trace):
+    """CI-13, CI-23: on each event; of a draft nothing else is said (CI-11)."""
+    wanted = {"lint": ["true"] * lint, "trace": ["true"] * trace}
+    root = tree(tmp_path, "src/broker/x.py")
+    assert ci.draft([f"{path}\n"], root) == wanted
+    for event in (ci.push, ci.pull):
+        assert {name: its for name, its in event([f"{path}\n"], root).items() if name in wanted} == wanted
 
 
 def test_the_script_writes_github_outputs(tmp_path):

@@ -200,3 +200,8 @@ sandbox by lab/054. Added ASM-83 (both proxies in one gateway) and ASM-84 (a ses
 ## [2026-12-30] lint | existing-projects: after the PoC, review round 1
 
 One finding, taken. options.md said both that only A serves the aim of maintaining less and that step 4 of B saves more code; the second was never measured. It now says what each option takes off us, as inference.
+
+## [2026-12-30] ingest | existing-projects: the container layout
+
+New page 13 with the layout that the user worked out with the lead: what is decided, what is proposed, where the diagram differs from lab/054 and OpenShell's documentation, and how the gateway would mint GitHub tokens. Added ASM-99 (ASM-85..ASM-98 are taken on other
+branches). Took the three non-blocking findings of the review of #591 (options.md, index.md, page 04).

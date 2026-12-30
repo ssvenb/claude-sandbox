@@ -10,14 +10,14 @@ The four conflicts: [the broker](findings/06-broker.md) · [Docker beside the ag
 [VPN at the proxy](findings/08-vpn-upstream.md) · [restarts](findings/09-restarts.md)
 
 After the user's answers: [the answers and what they change](findings/10-users-answers.md) · [one shared container for trusted code](findings/11-shared-trusted.md) ·
-[**towards a PoC of OpenShell**](findings/12-poc-openshell.md)
+[towards a PoC of OpenShell, and its results](findings/12-poc-openshell.md) · [the container layout, if it is adopted](findings/13-container-layout.md)
 
 ## Answer
 
 **Not yet, but possible.** The [PoC of OpenShell](findings/12-poc-openshell.md#results) refuted nothing. Docker, restarts and the VPN by policy work; open internet and Claude's subscription work as far as they could be tried.
 
 - **Recommendation:** build first what both ways need, close [four small gaps](options.md#still-to-be-shown-smallest-step-first), then bring OpenShell in beside today's way for one project group, and only then decide.
-- **It would not save much code:** under a tenth of ours, with work for each of its weekly releases. What it saves is keeping up the wall around the agent ourselves ([costs](options.md#what-a-costs)).
+- **It would not save much code:** by our estimate (inference, medium) under a tenth of ours, with work for each of its weekly releases. What it saves is keeping up the wall around the agent ourselves ([costs](options.md#what-a-costs)).
 - **It cannot run in our own sandboxes** (Sysbox); work on it needs a virtual machine.
 
 **Without OpenShell: keep our architecture, move Docker, the VPN and the GitHub token out of the agent's container, and let trusted code share containers.**
@@ -48,7 +48,7 @@ Six were answered on 2026-12-30 ([answers](findings/10-users-answers.md#the-answ
 
 ## What we could not find out
 
-- Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 and ASM-82 to ASM-84.
+- Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 and ASM-82 to ASM-84 and ASM-99.
 - When OpenShell will allow any public host (#3856) or fix a crashed gateway (#4910); neither has a date.
 - Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
 - Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.

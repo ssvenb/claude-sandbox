@@ -30,11 +30,11 @@ flowchart LR
 
 | Need | How | Confidence |
 |---|---|---|
-| **Client to daemon** | `DOCKER_HOST=tcp://…`. Attach, exec and BuildKit's session upgrade the HTTP connection and then use it raw ([moby-hijack]); on a plain network nothing is in the way | high |
+| **Client to daemon** | `DOCKER_HOST=tcp://…`. Attach, exec and BuildKit's session upgrade the HTTP connection and then use it raw ([moby-hijack]); on a plain network nothing is in the way. With our egress proxy the agent has proxy variables, which the client obeys for its ordinary calls ([moby-conn]): the daemon's name belongs in `NO_PROXY` | high |
 | **Published ports** | Two ways, below | medium |
 | **Bind mounts** | The daemon looks a path up on **its** side, so the same volume at the same path in both. A demo gets the mirror at `/workspace` that way already (DEV-54). Tests that bind files from `/tmp` need that shared too. Every other path of the agent's fails or is empty | high |
 | **File owners** | Sysbox maps IDs on mounts, so user 1000 is the same on both sides ([sysbox-storage]). What a test container writes as root belongs to root, and the agent removes it by `docker run`, not `rm` | high |
-| **Build, compose** | The client sends the build context; compose is a client plugin | high |
+| **Build, compose** | The build context comes from the client's side ([buildkit-sync]); compose is a plugin of the client ([compose-readme]) | high |
 | **Testcontainers** | `DOCKER_HOST` and, where needed, `TESTCONTAINERS_HOST_OVERRIDE` ([tc-config]). Its docs demand the source directory at the same path ([tc-dind]) | medium |
 | **Who starts it** | The virtualization plugin by `register_container`, as a demo: tied to the session and removed with it (SBX-13, SBX-14). A demo already gets Sysbox (DEV-65) | high |
 | **Images between runs** | A plugin volume at `/var/lib/docker` keeps them for a resume; two daemons may never share one ([sysbox-dind]) | high |
@@ -46,7 +46,7 @@ flowchart LR
 | A port of a test container is at | `docker:5432` | **`localhost:5432`**, as on a laptop |
 | Breaks | tests and `.env` files that say `localhost` | nothing known |
 | Needs | NET-02 and NET-03 to allow this one container on the agent's network | the same, and a new typed option of the broker: "the network of that container of the same run" |
-| Tried by others | GitLab's `docker:dind` service: `tcp://docker:2376`, or 2375 without TLS ([gitlab-dind]) | the containers of a Kubernetes pod share a network this way |
+| Tried by others | GitLab's `docker:dind` service: `tcp://docker:2376`, or 2375 without TLS ([gitlab-dind]) | the containers of a Kubernetes pod share a network namespace and reach each other at `localhost` ([k8s-pods]); not with Sysbox for one of them alone |
 
 **Recommendation: B, if ASM-66 holds** (an ordinary container in a Sysbox container's network namespace), else A.
 
@@ -92,7 +92,7 @@ The workload has no network; each TCP connection goes through the supervisor.
 |---|---|---|
 | **Docker's API** | **Should work, as `protocol: tcp`**, which relays bytes | With `rest` it cannot: requests with `Upgrade` get 403 ([os-rules]) |
 | **Reaching the daemon** | **Awkward** with the stock driver | The supervisor is on the host's network or Docker's default bridge ([os-docker-src]), where our networks' names do not resolve. Left is a port on the host as `host.openshell.internal`, which every local user reaches, so mutual TLS (`tls: skip`) is a must |
-| **Proxy variables** | A trap | OpenShell sets them, and Docker's client obeys them for ordinary calls but dials directly for attach and exec ([moby-conn], [moby-hijack]): two ways, both needing the rule |
+| **Proxy variables** | Not in the way | OpenShell removes them from the agent and its commands ([os-process]), so Docker's client dials the daemon directly for every call |
 | **Published ports** | **Only listed ones** | A `tcp` endpoint needs a host and each port ([os-schema]); we found no ranges. Docker picks random ports from the kernel's range ([moby-ports]), which can be narrowed in the sidecar and listed whole |
 | **`localhost`, UDP** | **No** | The sandbox's sockets are its own loopback ([os-matrix]); only TCP and DNS are carried. A small forwarder in the sandbox could restore `localhost` for TCP |
 | **Bind mounts** | Yes | A labelled volume in both ([os-runtimes]) |
@@ -110,7 +110,7 @@ The workload has no network; each TCP connection goes through the supervisor.
 | **Testcontainers Cloud** ([tc-cloud]) | An SSH tunnel to a daemon at Docker's. Code and images leave the machine; no `docker run` by hand; paid |
 | **OpenShell's VM driver** | **Does not help.** The agent in the VM has no root and no capability either ([os-vm]); one gateway has one driver ([os-runtimes]) |
 | **Rootless Docker or Podman in the sandbox** | Not under OpenShell, which blocks mounts and new namespaces ([os-security]) |
-| **BuildKit alone** | Builds, but runs no test containers |
+| **BuildKit alone** | **Inference:** it builds images ([buildkit]) and has no API of Docker's to run test containers |
 | **The daemon in a small VM** in place of Sysbox | The same sidecar with a kernel of its own. Later, if Sysbox is no longer enough; needs `/dev/kvm` |
 
 ## Requirements that would change

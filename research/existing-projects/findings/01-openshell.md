@@ -61,7 +61,7 @@ flowchart LR
   in an orderly way, and starts them again afterwards ([os-shutdown], [os-docker-src]). This is design, not a bug.
 - **Fact.** The new start has failed for users: every sandbox in `Error` after a restart, on v0.1.5 (#4910) and on v0.1.14 (#6945). Both are open.
 - **Fact.** If the supervisor goes, the agent is frozen, and ended after 30 s by default unless it is recovered ([os-recovery]).
-- **More precisely** (2026-12-30): #4910 is a **crashed** gateway, #6945 an orderly restart with a supervisor shared by all sandboxes; orderly restarts with one
+- **More precisely** (2026-12-30): #4910 is a **crashed** gateway, #6945 a restart, orderly or not, with a supervisor shared by all sandboxes; orderly restarts with one
   supervisor for each came back 12 of 12 times. See [09](09-restarts.md#what-the-two-issues-mean).
 - **Inference** (high confidence): every update of the gateway ends the agents' processes. That contradicts SVC-38.
 

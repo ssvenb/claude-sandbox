@@ -52,7 +52,7 @@ A container of the run's own, trusted, holds the VPN client; the run's egress pr
 |---|---|---|
 | **HTTP, HTTPS** | the proxy variables | The proxy resolves the name, so inside names work. By `iron-proxy` or ours alike |
 | **ssh, git over ssh** | `ProxyCommand` through the proxy's `CONNECT` or SOCKS5 | As `ssh vm` does already (VM-76). `iron-proxy` has such a listener, but **expects** HTTP or TLS in it ([iron]); whether it relays anything else is open |
-| **Databases** | **declared forwards**: `db.example.edu:5432` in the project's settings, a relay on the agent's network that has that name | Most database clients know no proxy. Two hosts with the same port need two addresses |
+| **Databases** | **declared forwards**: `db.example.edu:5432` in the project's settings, a relay on the agent's network that has that name | **Inference** (medium, from experience, no source): most database clients know no proxy. Two hosts with the same port need two addresses |
 | **A whole network by address** (`10.0.0.0/8`) | no | The agent can no longer scan or reach what nobody declared. **That is the gain, and the loss** |
 | **UDP, ping** | no | |
 | **Names** | resolved at the proxy's side alone | The agent's own `dig` does not see them |

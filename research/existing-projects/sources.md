@@ -76,6 +76,10 @@ OpenShell's paths are at v0.1.14 as above, the driver's at `94d6a576` of os-desk
 | os-5197, os-5380, os-5796, os-6524 | https://github.com/ai-openshell/openshell/issues/5197, https://github.com/ai-openshell/openshell/issues/5380, https://github.com/ai-openshell/openshell/issues/5796, https://github.com/ai-openshell/openshell/issues/6524 |
 | os-5937 | https://github.com/ai-openshell/openshell/pull/5937 |
 | moby-hijack, moby-conn, moby-ports | https://github.com/moby/moby/blob/master/client/hijack.go, https://github.com/docker/go-connections/blob/main/sockets/sockets.go, https://github.com/moby/moby/blob/master/daemon/libnetwork/portallocator/portallocator_linux.go |
+| os-process | `crates/openshell-sandbox/src/process.rs`, `PROXY_ENV_VARS` and `strip_proxy_env`; `crates/openshell-sandbox/src/boundary_exec.rs`, line 213 |
+| buildkit, buildkit-sync | https://github.com/moby/buildkit (README), https://github.com/moby/buildkit/blob/master/session/filesync/filesync.go ("sending files from client") |
+| compose-readme | https://github.com/docker/compose/blob/main/README.md (installed into `~/.docker/cli-plugins`) |
+| k8s-pods | https://kubernetes.io/docs/concepts/workloads/pods/ ("shares the network namespace") |
 | docker-dproxy, docker-cproxy | https://docs.docker.com/engine/daemon/proxy/, https://docs.docker.com/engine/cli/proxy/ |
 | sysbox-storage, sysbox-dind | https://github.com/nestybox/sysbox/blob/master/docs/user-guide/storage.md, https://github.com/nestybox/sysbox/blob/master/docs/user-guide/dind.md; last release v0.7.2 (2026-11-23), Apache-2.0, 228 open issues and pull requests |
 | gitlab-dind | https://docs.gitlab.com/ci/docker/docker_in_docker/ |

@@ -50,14 +50,15 @@ sequenceDiagram
 
 | | #4910 | #6945 |
 |---|---|---|
-| When | the gateway **crashes** or is killed | an **orderly** restart, with one supervisor shared by all sandboxes |
+| When | the gateway **crashes** or is killed | **any** restart with one supervisor shared by all sandboxes: orderly in most reports, and its reporter saw the same error after a `SIGKILL` |
 | How often | 9 of 9 on v0.1.9; 10 of 10 sandboxes on v0.1.11. Orderly restarts came back 12 of 12 | 10 of 10 on v0.1.15-pre.5; on Podman and the VM driver too |
 | Cause | the new supervisor may not take over the old one's sandbox | a record left in the gateway's database |
 | Lost | running commands; files survive | the same |
 | Repair | `stop`, then `start`, for each sandbox; about 6.5 s each | the same; or one supervisor for each sandbox |
 | State | open; someone who works on OpenShell called it still relevant on 2026-12-19 | open, a fix is offered |
 
-Sources: [os-4910], [os-6945]. **This sharpens [01](01-openshell.md#restarts)**, which had both as failures of any restart.
+Sources: [os-4910], [os-6945]. So what tells them apart is the supervisor, one for each sandbox or one for all, more than the kind of restart. **This sharpens
+[01](01-openshell.md#restarts)**: with a supervisor for each sandbox, orderly restarts work.
 
 - **With `supervisor_network_mode = "bridge"`** each sandbox has a supervisor of its own ([os-docker-src]), and we want that mode anyway (CPX-10). So #6945 should not meet us. **Inference**, medium.
 - **For a crash** our service watches for sandboxes in `Error` with the reason `StartFailed`, and stops and starts them. That is a small loop, and it needs no fix from them.

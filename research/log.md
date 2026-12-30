@@ -167,3 +167,8 @@ Docker sidecar and the VPN at the proxy, both worth doing without OpenShell. Add
 
 Two claims of the day before corrected. The gateway need not hold Docker's socket, since the stock driver runs apart (02, conflict 1). #4910 is a crashed gateway and #6945 a shared
 supervisor, not any restart (01). ASM-45 and ASM-46 stay open but decide nothing any more.
+
+## [2026-12-30] lint | existing-projects: review round 1
+
+Three findings, all taken. OpenShell removes the proxy variables from the agent, it does not set them (07, ASM-73). #6945 also meets a killed gateway; what sets it apart
+from #4910 is the shared supervisor (09, 01), which replaces what the entry above says of the two. Four claims without a source were sourced or marked as inference.

@@ -27,6 +27,7 @@ stateDiagram-v2
     Range --> Sysbox: the runs' address range set (INST-144)
     Sysbox --> DockerGroup: Sysbox missing or only begun (INST-153), no containers but the services': those removed, install, pinned with --sysbox-version, those brought up again (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
     DockerGroup --> DaemonJson: --remove-from-docker-group, NAME in group: removed (INST-14)
+    DaemonJson --> DaemonJson: daemon.json readable, /dev/kvm there: entry for the agent's user under Sysbox and its udev rule set (INST-165), an earlier run's for another ID removed (INST-168) · no range of sysbox's that holds NAME's uid: none left, said (INST-167)
     DaemonJson --> [*]: daemon.json unreadable / error, file unchanged (INST-104)
     DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, those removed, Docker restarted (INST-15, INST-39, INST-49, INST-151)
     DaemonJson --> [*]: cache under 40 GB, others running / unchanged, said (INST-41), status 0

@@ -45,6 +45,7 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-14** Where `--remove-from-docker-group` is given, install-host.sh shall, in a run as root that none of INST-10, INST-59, INST-145 and INST-146 has stopped, remove user NAME from the `docker` group.
 - **INST-17** install-host.sh shall need nothing from the checkout's environment (only the system's `python3 -I`), so that root can run it from a copy it owns, a release or a pinned ref rather than from a checkout NAME can write.
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
+- **INST-168** When install-host.sh sets the entry of INST-165, install-host.sh shall open `/dev/kvm` to no other user ID, the sandbox's root (the start of `sysbox`'s range, as which a container of the sandbox's own Docker may run) among them, remove the entry that an earlier run set for another ID, and leave the device's owner, its group and what its mode gives others as they are: every sandbox under Sysbox shares that range, so the entry holds for the agent's user of each, and what keeps the device from a sandbox is that it is not passed to it.
 
 ## Installation and running › The migration script
 

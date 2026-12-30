@@ -49,7 +49,7 @@
 ; install-host.sh's.
 (declare-const user-root Bool)       ; --user names root, a user whose uid is 0 (INST-10)
 (declare-const no-python3 Bool)      ; the host has no python3
-(declare-const tools-missing Bool)   ; the host lacks git, jq, curl, python3 or Docker
+(declare-const tools-missing Bool)   ; the host lacks git, jq, curl, python3 or Docker, or, where it has /dev/kvm, setfacl
 (declare-const pin Bool)             ; --sysbox-version VERSION --sysbox-sha256 HASH
 (declare-const sysbox-ok Bool)       ; Sysbox is installed (with pin: the pinned version)
 (declare-const sysbox-half Bool)     ; the package manager has Sysbox's package as begun, not as installed (INST-153)
@@ -64,6 +64,10 @@
 (declare-const start-fails Bool)     ; a start of Docker that install-host.sh asks for does not succeed (INST-149)
 (declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146)
 (declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host but those of a prefix of /0 or /1 (its default one, a VPN's two halves) and the sandbox's own networks' (INST-145)
+(declare-const kvm-dev Bool)          ; the host has the character device /dev/kvm (INST-165)
+(declare-const kvm-range Bool)        ; /etc/subuid gives sysbox a range that holds NAME's uid, once the run is done with Sysbox (INST-167)
+(declare-const kvm-there Bool)        ; the entry on /dev/kvm and its udev rule are there already, as INST-165 and INST-166 have them
+(declare-const kvm-earlier Bool)      ; an entry of an earlier run's is there that is not the one INST-165 gives now
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
 
 ; install.sh's.
@@ -96,6 +100,8 @@
 (assert (=> no-python3 tools-missing))
 (assert (=> sysbox-half (not sysbox-ok)))
 (assert (=> services-gone (and cut-short (not services-run))))
+(assert (=> kvm-there (and kvm-dev kvm-range)))
+(assert (=> kvm-earlier kvm-dev))
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
 
@@ -111,6 +117,9 @@
 ; A run no error stops.
 (define-fun ih-no-stop () Bool (and ih-checks-pass (not daemon-bad)))
 
+; INST-165, INST-167: the entry on /dev/kvm, in a run that INST-104 has not stopped either.
+(define-fun ih-kvm () Bool (and ih-no-stop kvm-dev))
+
 ; INST-150: a Docker that has failed, which no change of daemon.json has started anew.
 (define-fun ih-starts-docker () Bool (and ih-checks-pass (= docker d-failed) (or (= cache enough) (= cache gc-off))))
 
@@ -121,6 +130,8 @@
   (or sysbox-ok containers)
   (or (not (= cache low)) containers)
   (=> remove-group (not in-group))
+  (=> (and kvm-dev kvm-range) kvm-there)
+  (not kvm-earlier)
   (not tools-missing))))
 
 ; --- install.sh: where its steps are reached ---------------------------------------------------------------
@@ -169,6 +180,10 @@
 (outcome ih-status (zero one) false)
 (outcome net-range (set as-was) (and ih (or (not root) user-root ih-manifests-pass)))   ; the range the broker takes the networks from
 
+(outcome kvm-entry (set none as-was) (and ih-kvm (or (and kvm-range (not kvm-there)) (and (not kvm-range) kvm-earlier))))  ; the entry on /dev/kvm for the agent's user under Sysbox, with its udev rule
+(outcome kvm-other (removed as-was) (and ih-kvm kvm-earlier))   ; an earlier run's entry for another ID
+(outcome kvm-said (no-range) false)
+
 ; install.sh
 (outcome is-stops (yes no) false)
 (outcome is-status (zero one) false)
@@ -189,7 +204,7 @@
 ; --- install-host.sh -------------------------------------------------------------------------------------
 
 (clause INST-10@a8f9464d5474 (and ih (or (not root) user-root))
-  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was) (ih-changes none))
+  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was) (kvm-entry as-was) (kvm-other as-was) (ih-changes none))
 (clause INST-10@a8f9464d5474 (and ih root user-root) (ih-stops yes) (ih-status one))
 (clause INST-11@5528aad09b83 (and ih-reaches-packages tools-missing) (packages installed) (ih-changes some))
 (clause INST-11@5528aad09b83 (and ih-checks-pass (not sysbox-ok) (not containers)) (sysbox installed) (ih-changes some))
@@ -201,20 +216,26 @@
 (clause INST-153@954d200f8991 (and ih-checks-pass sysbox-half (not containers))
   (sysbox installed) (sysbox-runtime listed) (ih-changes some))
 (clause INST-18@9643eb3a9498 ih-rerun
-  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was))
+  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (kvm-entry as-was) (kvm-other as-was))
 (clause INST-18@9643eb3a9498 (and ih-rerun (not ih-starts-docker))
   (docker-restart no) (ih-changes none))
 
 (clause INST-144@74b13ef1cebe ih-checks-pass (net-range set))
 (clause INST-145@4ab083d2138a (and ih-manifests-pass range-bad)
-  (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
+  (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was) (kvm-entry as-was) (kvm-other as-was))
 (clause INST-146@44609fabf9d1 (and ih-manifests-pass engine-old)
-  (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
+  (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was) (kvm-entry as-was) (kvm-other as-was))
+
+(clause INST-165@52b9ee27e0bb (and ih-kvm kvm-range (not kvm-there)) (kvm-entry set) (ih-changes some))
+(not-modelled INST-166@9cb555fa31bd "what the entry outlasts once it is set (udev's events, a reboot), not what a run does")
+(clause INST-167@e1b775df959a (and ih-kvm (not kvm-range)) (kvm-said no-range))
+(clause INST-167@e1b775df959a (and ih-kvm (not kvm-range) kvm-earlier) (kvm-entry none) (kvm-other removed) (ih-changes some))
 
 (not-modelled INST-13@f0bd273a705f "a standalone fact of the sandbox at large, not of an installer run")
 (clause INST-14@dd1ad8fd8ac3 (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
 (not-modelled INST-17@ff95e7c38d28 "how install-host.sh is run (what it needs), not what a run does")
 (not-modelled INST-81@e1f4aa7743fd "a standalone fact (no driver code as root): drivers have no hook the model could run")
+(clause INST-168@f9558286409e (and ih-kvm kvm-range kvm-earlier) (kvm-other removed) (ih-changes some))
 
 ; --- install.sh ------------------------------------------------------------------------------------------
 
@@ -245,9 +266,9 @@
 (not-modelled INST-58@c6c9c44e7155 "a directory with no manifest is no driver the model's situations hold")
 (clause INST-59@ef217bfd0b94 (and is manifest-bad) (is-stops yes) (is-changes none))
 (clause INST-59@ef217bfd0b94 (and ih manifest-bad (not no-python3))
-  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (ih-changes none))
+  (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was) (kvm-entry as-was) (kvm-other as-was) (ih-changes none))
 (clause INST-59@ef217bfd0b94 (and ih root (not user-root) manifest-bad no-python3)
-  (packages installed) (sysbox as-was) (daemon as-was) (docker-group as-was))
+  (packages installed) (sysbox as-was) (daemon as-was) (docker-group as-was) (kvm-entry as-was) (kvm-other as-was))
 (clause INST-60@c1243df81169 (and is dup-declared) (is-stops yes) (is-changes none))
 (clause INST-61@b98d988176b2 (and is bad-arg) (is-stops yes) (is-status one) (is-changes none))
 (not-modelled INST-62@7c78de011756 "what --help prints, not what it changes (INST-103 is)")

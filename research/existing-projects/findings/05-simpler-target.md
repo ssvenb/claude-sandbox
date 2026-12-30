@@ -5,7 +5,10 @@
 The user's idea: one boundary, untrusted against trusted. Plugins are trusted, so a run's trusted processes may share a container; the demo and VS Code stay
 outside the agent's. This page asks what that saves and costs, whatever is done about OpenShell. Code read at `e11ef753`.
 
+<a id="one-trusted-container-for-each-run"></a>
 ## One trusted container for each run
+
+**Superseded 2026-12-30** by [11](11-shared-trusted.md): the user allows one container for the trusted code of all runs. The point on the listener beside the keys still holds there.
 
 **Fact.** Only one plugin starts a process of its own: gcp-vm (`plugins/gcp-vm/plugin.py:88`). So merging saves **one container, in runs with gcp-vm
 only**, and the code around `start_process` (SBX-38, SBX-39, SBX-56).

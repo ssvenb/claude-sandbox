@@ -2,43 +2,44 @@
 
 # Could an existing project replace what we wrote ourselves?
 
-Analysis of 2026-12-29, with a follow-up of 2026-12-30. [Plan](plan.md) · [OpenShell](findings/01-openshell.md) · [Our parts against it](findings/02-mapping.md) ·
+Analysis of 2026-12-29, with follow-ups of 2026-12-30. [Plan](plan.md) · [OpenShell](findings/01-openshell.md) · [Our parts against it](findings/02-mapping.md) ·
 [The others](findings/03-others.md) · [What adopting would mean](findings/04-adopting.md) · [The simpler target](findings/05-simpler-target.md) ·
 [Options](options.md) · [Sources](sources.md)
 
-The four conflicts, resolved: [the broker](findings/06-broker.md) · [Docker beside the agent](findings/07-docker-sidecar.md) ·
+The four conflicts: [the broker](findings/06-broker.md) · [Docker beside the agent](findings/07-docker-sidecar.md) ·
 [VPN at the proxy](findings/08-vpn-upstream.md) · [restarts](findings/09-restarts.md)
+
+After the user's answers: [the answers and what they change](findings/10-users-answers.md) · [one shared container for trusted code](findings/11-shared-trusted.md)
 
 ## Answer
 
-**No. Keep our architecture and give the agent a guarded way out. New: move Docker and the VPN out of its container too.**
+**No. Keep our architecture, move Docker, the VPN and the GitHub token out of the agent's container, and let trusted code share containers.**
 
-- **With the user's four relaxations nothing conflicts with OpenShell any more**, but it still does not pay. It replaces little of our code, and most of what resolves the
-  conflicts we would have to write ourselves.
-- **1. The broker** can hand over the agents' containers. We can still decide who starts containers, and the gateway need not hold Docker's socket. The broker stays for the
-  stack, for image builds and for containers that are no sandbox.
-- **2. Docker in a Sysbox container beside the agent: do it, with or without OpenShell.** The agent then needs no root. One trap: its container must have `no-new-privileges`.
-- **3. The VPN on the proxy's side: do it too**, once there is an egress proxy. The VPN's cookie then never reaches the agent. OpenShell can do it only for a whole gateway, unless we change its driver.
-- **4. Restarts** can be survived if we stop and start the sandboxes ourselves. Today a resumed run loses unpushed files, and nobody continues a turn that was cut off.
-- **None of the other projects fits as a whole** either. They need Kubernetes, are closed source, or are tools for one terminal.
-- **VS Code should have an address of its own**, whatever else is decided.
+- **OpenShell is out while agents need open internet.** Its policies cannot allow every public host, and it runs out of names after about 500. Most other objections have
+  fallen with the user's answers, but this one decides alone.
+- **The guarded way out became smaller.** The agent keeps its open network. Our credential proxy, already shared by all runs, adds the GitHub token; what the agent holds is worthless elsewhere. No
+  proxy for each run, no list of hosts.
+- **Docker in a Sysbox container beside the agent: do it.** The agent needs no root then. One trap: its container must have `no-new-privileges`. Packages come from the image or on request.
+- **The VPN outside the agent's container: do it**, for a declared list of hosts and ports.
+- **Interrupted runs should go on by themselves.** Today a resumed run loses unpushed files, and nobody continues a turn that was cut off.
+- **Then the trusted containers of a run can go**: one executor and one gcp-vm broker for all runs. This is the largest simplification, and independent of OpenShell.
+- **None of the other projects fits as a whole**, and **VS Code should have an address of its own**, as before.
 
-The [recommendation](options.md) has the steps and trade-offs.
+The [recommendation](options.md) has the steps, the comparison and the trade-offs.
 
 ## Questions only you can answer
 
+Six were answered on 2026-12-30 ([answers](findings/10-users-answers.md#the-answers)). Open:
+
 | # | Question | What it decides |
 |---|---|---|
-| 1 | Do your projects need open internet for the agent (web search, reading documentation), or would a list of hosts do? | Whether enforcing is worth it, or only the log and the hidden token |
-| 2 | May a run's traffic be decrypted by a program of the sandbox's? | Rules by method and path, and the hidden GitHub token, need it |
-| 3 | Do any projects need `sudo` **together with** Docker, or KVM? | With the sidecar, `sudo` and Docker exclude each other. KVM has no place in OpenShell |
-| 4 | Which hosts and ports inside a VPN do agents need? Is a declared list enough? | The VPN at the proxy reaches declared hosts, not whole networks |
-| 5 | May an interrupted agent go on by itself, spending tokens without being asked? And how long may its files be kept? | How restarts work; useful after a reboot too |
-| 6 | Only for OpenShell: may a container hold Docker's socket, and may all runs share one container for trusted code? | How much of the broker could go |
+| 1 | How long may the files of an interrupted or stopped run be kept? | Disk, and whether a run resumed days later still has its unpushed work. Not answered |
+| 2 | Did "the session container may hold Docker's socket" mean our trusted sandbox service, not the agent's container? | We read it so. The agent's container with the socket would be root on the host |
+| 3 | May agents reach your local network, as they can today? | Whether the open way out gets a rule against private addresses |
 
 ## What we could not find out
 
-- Whether any of it works as documented: nothing was run. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-75.
+- Whether any of it works as documented: nothing was run. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79.
+- When OpenShell will allow any public host (#3856) or fix a crashed gateway (#4910); neither has a date.
 - Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
-- When #4910 will be fixed; it has no date.
 - Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.

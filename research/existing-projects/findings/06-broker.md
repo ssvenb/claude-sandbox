@@ -11,6 +11,9 @@ Follow-up of 2026-12-30, item 1. OpenShell at v0.1.14, its Docker driver at `94d
 socket. Three things of the broker stay, because OpenShell has no place for them: bringing up the stack, building images, and the containers
 that are no sandbox (a run's executor, the gcp-vm broker, and now a Docker sidecar and a VPN container).
 
+**Since the user's answers (2026-12-30)** a trusted container may hold the socket, and trusted code may be shared. Then even the broker's container half can go, `stack.py` aside:
+[11](11-shared-trusted.md#does-the-docker-broker-go-too).
+
 ## Who may start containers
 
 **Fact**, from the API's own annotations and the documentation:

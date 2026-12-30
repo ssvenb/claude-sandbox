@@ -2,118 +2,131 @@
 
 # Options and recommendation
 
-Of 2026-12-29, revised 2026-12-30 after the user relaxed four requirements ([what that changed](#after-the-relaxations)).
+Of 2026-12-29; revised twice on 2026-12-30, last after [the user's answers](findings/10-users-answers.md). The versions before are in this file's history.
 
-| | A. Adopt OpenShell under our UI | B. Keep ours, borrow the egress control | C. Keep ours, simplify | D. Change nothing |
-|---|---|---|---|---|
-| Boundary | Stronger around the agent; a second part that holds keys and starts containers | **Stronger**: the agent's open way out is closed, tokens can leave its container | Same or a little weaker | Same |
-| Covers what we have | **With work**: Docker and VPN beside it, restarts by our own order; no KVM or `sudo` | Yes | Yes | Yes |
-| Trusted code per run | No place for it; stays ours | As today | As today, in fewer containers | As today |
-| Our code that goes | about 1,450 lines, part of 12,700 more; **not** the broker | None at first; perhaps the credential proxy's data plane later | Little: one container in runs with gcp-vm | None |
-| New to write | A gateway client, policies, token pusher, the restart order, a changed driver for VPN | One container for each run, its rules from the project's settings, a certificate authority | VS Code at its own address | Nothing |
-| New dependence | A large, young project at the core | A small, young program at one replaceable place | None | None |
+## Recommendation: still B, in a smaller form, and then simplify
 
-## Recommendation: B, with one step of C, and now also the sidecar and the VPN
+**Keep our architecture; do not adopt OpenShell.** That stays the same. The reason changes, and so does what B is.
 
-**Keep our architecture. Give the agent a guarded way out, move Docker and the VPN out of its container, and give VS Code an address of its own.**
-
-The relaxations remove the reason that ruled A out: **nothing conflicts any more.** They do not make A pay. It still replaces little of our code, and each of the four
-resolutions is work of **ours**: OpenShell neither starts nor guards the Docker sidecar, knows no VPN for one run, and does not carry a turn over a restart. Two of the four are worth
-doing anyway, and they are what A would need first. **So B is no longer the alternative to A but the way there**, if A is ever wanted.
-
-What those projects do better, all of them, is the agent's way out. **Today it is open**: an agent that has been talked into it can send the repository and
-its GitHub token, good for up to an hour, anywhere.
+- **Most objections to OpenShell have fallen**: Docker's socket, trusted code, root, KVM. **One new one decides alone: agents need open internet, and OpenShell cannot allow it**
+  ([why](findings/10-users-answers.md#open-internet)). What is left of its worth without that, a list of hosts by program, is what the user does not want.
+- **B no longer closes the agent's network.** It was "an egress proxy for each run with a list of hosts". It becomes: **our credential proxy, extended so that it adds the GitHub token**. The agent keeps its open
+  way out. This is shared by all runs, needs no container for each, and decrypts only GitHub.
+- **Docker and the VPN still leave the agent's container.** Both are worth doing as before.
+- **New: the trusted containers of a run can be shared** ([11](findings/11-shared-trusted.md)), the largest simplification, and it has nothing to do with OpenShell.
 
 ```mermaid
 flowchart LR
-  agent["agent: no root, no capability, placeholders only"] -- "its isolated network, the only one" --> eg["egress proxy of this run"]
+  agent["agent: no root, no capability, placeholder for GitHub"] -- "its open network, as today" --> net(("internet"))
   agent -- "docker client" --> dk["Docker sidecar, Sysbox"]
-  dk -- "the only way out" --> eg
-  agent -- "routes, as today" --> cp["credential proxy"]
-  cred["credentials service"] -- "current token, a file" --> eg
-  eg -- "allowed hosts, methods, paths" --> net(("internet"))
-  eg -- "through the VPN client" --> vpn(("private network"))
+  dk --> net
+  agent -- "HTTPS_PROXY, over its isolated network" --> cp["credential proxy, shared"]
+  cp -- "GitHub: decrypted, rules, token added" --> gh["GitHub"]
+  cp -- "other hosts: passed through unread" --> net
+  agent -- "declared hosts and ports" --> vpn["VPN container of this run"]
+  vpn --> priv(("private network"))
 ```
 
-**In steps:**
+**In steps, each useful alone:**
 
-1. **Watch.** An egress proxy for each run on the agent's network, in place of its open one, that lets everything through and logs. It shows what each project needs.
-2. **Docker beside the agent** ([07](findings/07-docker-sidecar.md)). Can come before step 1. Needs `no-new-privileges` for the agent's container.
-3. **Enforce by project.** A list of hosts in the project's settings; "open" stays possible.
-4. **The VPN behind the proxy** ([08](findings/08-vpn-upstream.md)). Needs step 1. Ends the exception for the AnyConnect cookie.
-5. **Take the GitHub token out** of the agent's container: the proxy puts it in, from the file our service renews already.
-6. **Beside it:** VS Code at an address of its own ([why](findings/05-simpler-target.md)).
+| Step | What | Needs |
+|---|---|---|
+| 1 | **Docker beside the agent** ([07](findings/07-docker-sidecar.md)), with `no-new-privileges` for the agent, and packages without `sudo` ([10](findings/10-users-answers.md#packages-without-sudo)) | — |
+| 2 | **The GitHub token out of the agent's container**, by our credential proxy with `CONNECT` | — |
+| 3 | **An interrupted run goes on** ([09](findings/09-restarts.md)) | an answer on how long files are kept |
+| 4 | **Trusted containers shared** ([11](findings/11-shared-trusted.md)) | step 3 |
+| 5 | **The VPN outside the agent's container** ([08](findings/08-vpn-upstream.md)) | a relay for declared hosts; best after step 2 |
+| 6 | **VS Code at an address of its own** ([05](findings/05-simpler-target.md)) | — |
 
-**Which proxy.** Try `iron-proxy` first. It has what steps 1, 3 and 5 need, and it is one replaceable program. For databases over a VPN it needs a small relay beside it. If it fails the PoC,
-extend our credential proxy.
+## A against B, again
 
-## The four items
+| | A. OpenShell under our UI | B. Ours, as above |
+|---|---|---|
+| **Open internet** | **No** (#3856 open). A detour through a proxy of ours would empty A of its point | Yes, as today |
+| Docker | Sidecar of ours, reached by a changed driver or an exception to rule 45; ports listed one by one | Sidecar of ours, ports at `localhost` (ASM-66) |
+| Packages without root | Image, or rebuild and restart | Also on request (ASM-77) |
+| VPN for one run | With the changed driver; databases need no relay then | A container and a small relay for declared hosts |
+| Restarts | We stop, start and continue; a crash needs our repair (#4910) | We continue. The services' restarts interrupt nobody until step 4 |
+| Trusted code | Shared containers of ours | The same |
+| Subscription sign-in | Through our credential proxy as an allowed host (ASM-75), untested | Works |
+| Federated Google credentials | Through our services as now, or pushed in; its own way (#5937) is in review | Works |
+| GitHub token hidden | Yes, by its provider | Step 2 |
+| What limits an agent beyond that | Rules for each program; no network of its own; Landlock and seccomp | The container, as today |
 
-| Item | Feasible | Under OpenShell | Regardless of OpenShell |
-|---|---|---|---|
-| 1. Broker ([06](findings/06-broker.md)) | **In part** | One caller by certificate, and the gateway without Docker's socket. Stack, image builds and side containers stay with our broker | Nothing to do |
-| 2. Docker sidecar ([07](findings/07-docker-sidecar.md)) | **Yes** | Yes, with listed ports and our own proxy for the daemon | **Do it** |
-| 3. VPN at the proxy ([08](findings/08-vpn-upstream.md)) | **Yes** | As shipped for a whole gateway only; for one run with a changed driver | **Do it**, after the egress proxy |
-| 4. Restarts ([09](findings/09-restarts.md)) | **Yes**, planned ones; a crash by a repair | We stop, start and continue. The workspace must be kept | Only if a reboot should lose no work |
+**What each still costs to build.** No estimate of time: nothing was built or tried.
 
-<a id="after-the-relaxations"></a>
-## What still speaks against OpenShell
+| | A | B |
+|---|---|---|
+| **Shared by both** | Docker sidecar, VPN container, going on after an interruption, shared trusted containers | the same |
+| **Only here** | a client of the gateway in place of the runtime port, for output, input, attaching and state · policies for three agents and each project · certificates, database and driver in the stack · **a changed driver, kept up with a release about every week** · images without root at start · the repair after a crash · open internet, by a change to its supervisor that upstream has not accepted | `CONNECT`, a certificate authority and passing through in the credential proxy · a relay for the VPN's hosts · an op for packages |
+| **Goes** | the credential proxy's data plane and the GitHub minter at most (about 1,450 lines), less if the proxy stays for the sign-ins; the broker's container half ([11](findings/11-shared-trusted.md#does-the-docker-broker-go-too)) | a run's trusted containers and networks |
 
-1. **Two managers of containers.** Our broker stays, so there would be two, with two sets of networks and two sets of rules for one run with Docker.
-2. **A driver to carry along.** A VPN for one run, and a sidecar without a detour over the host, need the supervisor on a network of the run's. That is a change to a driver
-   with a release about every week.
-3. **What it replaces is small**, and unchanged by the relaxations ([04](findings/04-adopting.md#what-goes-what-stays)).
-4. **Youth.** Crashes still need our repair; two critical advisories in December; the driver lives in a second repository.
-5. **Losses that stay:** KVM in the sandbox, `sudo`, UDP, `localhost` for test containers without a forwarder.
+A is B's shared part **plus** the longer list. So the shared part is right to build first in either case.
 
-**What speaks for it, more than before:** it carries any declared TCP connection without the program knowing of a proxy, databases included, where option B needs a relay. It tells programs
-apart, and knows GraphQL and MCP. If B's proxy keeps growing toward that, the balance tips.
+## What still speaks against A, in order
+
+1. **Open internet.** Hard. Until it is solved upstream, A is out.
+2. **A changed driver**, for the sidecar and the VPN, in a second repository that moves weekly.
+3. **Youth.** Ten months old; a crashed gateway leaves every sandbox in `Error`; two critical advisories in December.
+4. **Little of our code goes.** Unchanged ([04](findings/04-adopting.md#what-goes-what-stays)).
+
+No longer against it: who holds the socket, two places with keys, trusted code, `sudo`, KVM, declared hosts in a VPN, agents that stop at a restart.
+
+**What speaks for it:** a sandbox without any network of its own, hardened by Landlock and seccomp, whose keeper is developed by others. For agents that do **not** need open internet it would be the
+stronger wall.
 
 <a id="what-was-called-missing"></a>
 ### What the earlier pages called missing
 
 | | Now |
 |---|---|
-| **Trusted code for each run** | **Still missing.** An executor could be a sandbox, gcp-vm's broker could not ([06](findings/06-broker.md#could-the-trusted-containers-be-sandboxes-too)). One executor for all runs, started by Compose, would do without starting containers, at the price of the wall between runs |
-| **Subscription sign-in as a placeholder** | **Solvable without OpenShell's help.** The agent has only `proxied-on-the-host` today, and talks to our credential proxy (AGT-14). That proxy could be an allowed host of the sandbox: **ASM-75**. Pushing the token into a provider is the other way: ASM-47. A login inside OpenShell was declined (#3331) |
-| **Federated Google credentials** | **Solvable today** by our service minting and pushing the token, or by the credential proxy as now. OpenShell's own way (#5937, close to review) signs with SPIFFE identities, not with our key, so it would replace our identity provider rather than use it. That a renewal cut every open connection (#5796) is reported fixed since v0.1.11 |
+| **Trusted code for each run** | **No objection any more**: shared, outside OpenShell |
+| **Subscription sign-in as a placeholder** | **Solvable without OpenShell's help.** The agent has only `proxied-on-the-host` today and talks to our credential proxy (AGT-14), which could be an allowed host: ASM-75. Our services may see the keys, so nothing else is needed. ASM-47 is the other way. A login inside OpenShell was declined (#3331) |
+| **Federated Google credentials** | **Solvable today** by our services, as now. OpenShell's own way (#5937) signs with SPIFFE identities, not with our key. That a renewal cut every open connection (#5796) is reported fixed since v0.1.11 |
 
-## Trade-offs, said plainly
+## The other options
 
-- **An allowlist does not stop leaks, it narrows them.** Whoever may push to GitHub or ask a model can carry data out that way. Agents that browse the web need
-  an open list, and gain only the log and step 5.
-- **The proxy reads the agent's HTTPS.** Programs that bring their own certificates or pin them will fail until they are excepted, and so will test containers.
-- **It carries web traffic only.** `ssh vm` of gcp-vm goes to its broker and is untouched. Databases need a declared relay; whole networks and UDP are gone.
-- **More containers:** one for each run, a second with Docker, a third with a VPN; and one more program whose security notices must be followed.
-- **`sudo` and Docker exclude each other** from then on.
+- **C, simplify**, is no alternative any more but step 4 and step 6 of B.
+- **D, change nothing**: the agent goes on holding its GitHub token, good for up to an hour anywhere, and is root in its container wherever Docker is on.
+- **B as first proposed**, a closed network with a list of hosts, stays possible for a project that wants it: step 2's proxy is its first half. Then ASM-48, ASM-49 and ASM-68 matter.
+
+## Trade-offs of B, said plainly
+
+- **Code can leak.** With open internet nothing here stops an agent from sending the repository anywhere. What it can no longer do is take the token along.
+- **Within the rules the agent can still misuse GitHub** through the proxy, while the run lasts.
+- **Programs that ignore the proxy variables, or bring their own certificates, cannot use GitHub's token.** Everything else of theirs works.
+- **The credential proxy becomes more**: it ends TLS for GitHub, so its mistakes weigh more. OpenShell's advisories show how hard that is; few hosts and no parsing beyond method and path keep it small.
+- **Shared trusted containers** give up the wall between runs, and an update of them interrupts every run.
+- **`sudo` and KVM go**; Docker, packages and a GCP VM take their place. The VM costs money and needs Google.
 
 ## When to look again at OpenShell
 
-The earlier conditions on root, VPN and surviving processes fall away. Now: when **#4910 is fixed**, **and** either a driver setting gives a sandbox a network or an upstream proxy of its own or no project of ours
-needs a VPN, **and** steps 1 to 4 are done, so that what is left to compare is their proxy against ours. ASM-71 to ASM-75 would then be the PoC.
+When **#3856 is solved in a release**, names enough included, **and** a driver setting puts a sandbox's supervisor on a network of our choice, **and** #4910 is fixed. All three, since each alone leaves
+us a patch to carry. Or when agents without open internet become the rule.
 
-**Confidence:** high that A does not pay now; high that items 2 and 3 are worth doing; medium that B works with every tool our projects use (ASM-49 decides).
+**Confidence:** high that A is out while #3856 is open; high on steps 1 to 3 as aims; medium on the extended credential proxy (ASM-76) and on the effort of step 4.
 
 <a id="assumptions-for-a-poc"></a>
 ## Assumptions for a PoC
 
-In this order. The first group decides B with items 2 and 3, the second only whether A is possible.
+In deciding order. The first group decides B; the second is only for A, and its first row can end it.
 
-| Order | ID | In short | On |
-|---|---|---|---|
-| 1 | ASM-48 | on its isolated network, even as root, the agent gets out through the proxy alone | this page |
-| 2 | ASM-49 | git, gh, npm, pip and Claude Code work through it | this page |
-| 3 | ASM-66 | the agent's container in the sidecar's network: Docker's client, `localhost` ports, mounts, Testcontainers | [07](findings/07-docker-sidecar.md) |
-| 4 | ASM-67 | a set-uid file from a test container gives the agent no root | [07](findings/07-docker-sidecar.md#a-trap) |
-| 5 | ASM-68 | the daemon and its containers get out through the proxy alone, and pulls work | [07](findings/07-docker-sidecar.md) |
-| 6 | ASM-69 | HTTP, a database and ssh inside a VPN, from an agent without any capability | [08](findings/08-vpn-upstream.md) |
-| 7 | ASM-50 | git and gh work with a placeholder, across a renewal of the token | this page |
-| 8 | ASM-51, ASM-52 | VS Code's address: the gap, and its repair | [05](findings/05-simpler-target.md#assumptions) |
-| 9 | ASM-53 | only if the trusted containers are to be merged | [05](findings/05-simpler-target.md#assumptions) |
-| A1 | ASM-71 | the gateway works without Docker's socket, the stock driver apart | [06](findings/06-broker.md) |
-| A2 | ASM-72 | stop, new gateway, start: every sandbox back with its files; the same after a crash | [09](findings/09-restarts.md) |
-| A3 | ASM-70 | an agent cut off in a turn carries on from the note; of use without OpenShell too | [09](findings/09-restarts.md) |
-| A4 | ASM-75, ASM-47 | the subscription, by our credential proxy or by a provider | this page, [04](findings/04-adopting.md#assumptions) |
-| A5 | ASM-73 | Docker's client through the supervisor | [07](findings/07-docker-sidecar.md#through-openshell) |
-| A6 | ASM-74 | a changed driver puts the supervisor behind a run's VPN | [08](findings/08-vpn-upstream.md) |
-| — | ASM-45, ASM-46 | decide nothing since restarts may end processes | [04](findings/04-adopting.md#assumptions) |
+| Order | ID | In short | If refuted | On |
+|---|---|---|---|---|
+| 1 | ASM-67 | a set-uid file from a test container gives the agent no root | the sidecar is off in this form | [07](findings/07-docker-sidecar.md#a-trap) |
+| 2 | ASM-66 | the agent's container in the sidecar's network: Docker's client, `localhost` ports, mounts, Testcontainers | way A: `docker:<port>` | [07](findings/07-docker-sidecar.md) |
+| 3 | ASM-76 | our proxy adds each run's GitHub token for `git` and `gh`, shared, and passes the rest through unread | ASM-50: `iron-proxy` for each run | [10](findings/10-users-answers.md#open-internet) |
+| 4 | ASM-77 | packages on request, without root for the agent | image, or rebuild and restart | [10](findings/10-users-answers.md#packages-without-sudo) |
+| 5 | ASM-70 | each of the three agents, cut off in a turn, carries on from the note | that agent waits for the user; step 4 costs more | [09](findings/09-restarts.md) |
+| 6 | ASM-78 | one executor for the jobs of two runs | executors stay as they are | [11](findings/11-shared-trusted.md) |
+| 7 | ASM-69 | HTTP, a database and ssh inside a VPN, from an agent without any capability | the VPN stays in the agent's container | [08](findings/08-vpn-upstream.md) |
+| 8 | ASM-51, ASM-52 | VS Code's address: the gap, and its repair | — | [05](findings/05-simpler-target.md#assumptions) |
+| A1 | ASM-79 | open internet under OpenShell. **Expected to be refuted** | A is out; the rest need not be tried | [10](findings/10-users-answers.md#open-internet) |
+| A2 | ASM-74 | a changed driver puts the supervisor on a run's network | exceptions to rule 45 | [08](findings/08-vpn-upstream.md) |
+| A3 | ASM-73 | Docker's client through the supervisor | no Docker, so A is out | [07](findings/07-docker-sidecar.md#through-openshell) |
+| A4 | ASM-72 | stop, new gateway, start: every sandbox back with its files; the same after a crash | A is out | [09](findings/09-restarts.md) |
+| A5 | ASM-75, ASM-47 | the subscription, by our credential proxy or by a provider | A is out if both are | this page, [04](findings/04-adopting.md#assumptions) |
+| A6 | ASM-71 | the gateway without Docker's socket | the gateway has it, which is allowed now | [06](findings/06-broker.md) |
+
+**Only as a fallback or for closed projects:** ASM-50 (if ASM-76 fails), ASM-48, ASM-49 and ASM-68 (a closed network). **Decide nothing any more:** ASM-45, ASM-46 (restarts may end processes) and ASM-53 (merging within
+one run).

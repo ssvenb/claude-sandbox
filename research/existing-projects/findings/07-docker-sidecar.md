@@ -52,6 +52,8 @@ flowchart LR
 
 ### The daemon's way out
 
+**Since the user wants open internet (2026-12-30) the sidecar simply has an open way out, as the sandbox has today.** What follows holds only where a project's egress is closed after all.
+
 The daemon runs as root and the agent controls it, so no rule **inside** the sidecar counts. What counts is that the sidecar is **only** on an isolated network on which the
 run's egress proxy is the one exit ([option B](../options.md)).
 
@@ -75,6 +77,8 @@ other**. **ASM-67** tests it. The same holds for each other container that mount
 **Fact.** `sudo` is off by default already (PERM-01). What gives every Docker project root today is the `docker` group (VIRT-04). So only projects that set `sudo` or
 `tools` lose something.
 
+More ways since the user's answers, `apt` on request among them: [10](10-users-answers.md#packages-without-sudo).
+
 | Lost | Instead |
 |---|---|
 | `apt install` at run time | `apt` in project-setup, built into the image, there with the next run |
@@ -91,7 +95,7 @@ The workload has no network; each TCP connection goes through the supervisor.
 | Need | Verdict | Why |
 |---|---|---|
 | **Docker's API** | **Should work, as `protocol: tcp`**, which relays bytes | With `rest` it cannot: requests with `Upgrade` get 403 ([os-rules]) |
-| **Reaching the daemon** | **Awkward** with the stock driver | The supervisor is on the host's network or Docker's default bridge ([os-docker-src]), where our networks' names do not resolve. Left is a port on the host as `host.openshell.internal`, which every local user reaches, so mutual TLS (`tls: skip`) is a must |
+| **Reaching the daemon** | **Awkward** with the stock driver | The supervisor is on the host's network or Docker's default bridge ([os-docker-src]), where our networks' names do not resolve. Left is a port on the host as `host.openshell.internal`, which every local user reaches, so mutual TLS (`tls: skip`) is a must. **It also breaks architecture rule 45**, by which no published port crosses a container's boundary: an exception for each run, or a changed driver ([10](10-users-answers.md#rule-45-and-the-sidecar-under-openshell)) |
 | **Proxy variables** | Not in the way | OpenShell removes them from the agent and its commands ([os-process]), so Docker's client dials the daemon directly for every call |
 | **Published ports** | **Only listed ones** | A `tcp` endpoint needs a host and each port ([os-schema]); we found no ranges. Docker picks random ports from the kernel's range ([moby-ports]), which can be narrowed in the sidecar and listed whole |
 | **`localhost`, UDP** | **No** | The sandbox's sockets are its own loopback ([os-matrix]); only TCP and DNS are carried. A small forwarder in the sandbox could restore `localhost` for TCP |
@@ -124,11 +128,11 @@ The workload has no network; each TCP connection goes through the supervisor.
 | SEC-113 | Goes for the sidecar once it is on isolated networks alone |
 | PERM-02, PERM-03 | Refused beside `docker`, or the user picks |
 | SEC-105, `sandbox.create` | For way B: join the network of a container of the same run |
-| VIRT-05..VIRT-09 (`kvm`) | Unchanged in our own architecture; no equivalent under OpenShell |
+| VIRT-05..VIRT-09 (`kvm`) | Can go: the user takes a GCP VM instead (gcp-vm, VM-50) |
 
 ## Is it worth it without OpenShell?
 
-**Yes.** The agent loses root in the container that holds its tokens; the egress rules cover its test containers; the agent's image loses the engine; the daemon can stop without the
+**Yes.** The agent loses root in the container that holds its tokens; the agent's image loses the engine; the daemon can stop without the
 agent. It costs one more container for a Docker project, a shared `/tmp`, and for way B a new option in the broker. Sysbox stays a requirement of the host.
 
 **Confidence:** high on the shape, medium on way B and on OpenShell's side.

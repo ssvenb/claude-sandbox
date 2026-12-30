@@ -43,3 +43,9 @@ container of its own. (3) The VPN on the proxy's side. (4) A gateway restart may
 
 **Criteria.** Those above, without "a run outlives a restart of every service" for the gateway. **Method.** OpenShell's source and documentation at v0.1.14, its driver at `94d6a576`,
 the issues as of 2026-12-30, the sources of Docker's client, Sysbox and NetBird, and our `spec/` at `240b21d4`. Nothing was run.
+
+## Second follow-up of 2026-12-30: the user's answers
+
+**Question.** What do [the answers](findings/10-users-answers.md) remove, and does the recommendation change? What do they simplify whatever becomes of OpenShell? **Criteria**, changed by them: open internet and
+Docker are musts; the boundary lies between untrusted and trusted alone; a restart may interrupt an agent that goes on after it. **Method.** The existing pages again, OpenShell's policy code at v0.1.14 and
+v0.1.15, `iron-proxy`'s README, our code and `spec/` at `ada5fc3d`. Nothing was run. Set down together with the results.

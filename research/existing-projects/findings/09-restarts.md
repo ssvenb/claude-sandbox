@@ -74,11 +74,13 @@ Sources: [os-4910], [os-6945]. So what tells them apart is the supervisor, one f
 | SBX-31, SBX-34 | An agent's container that ended by a gateway restart does not end the session |
 | MIR-03, MIR-04, MIR-11, GW-05, GW-07, GW-20 | The mirror stays while a run is interrupted, and git-workspace uses what is in it |
 | SBX-45 | Beside it: a turn that was cut off is continued once |
-| AGT-*, for each agent | The note |
+| AGT-*, for each agent | The note. DeepSeek's chat starts without the earlier messages, though the agent carries on (AGT-63, AGT-64) |
 
 ## Worth doing without OpenShell?
 
-**In part.** Our services' restarts end no agent, so there is less need. But a reboot of the machine and a crashed container do end them, and then unpushed work is lost and the turn stands still.
-Keeping the mirror and continuing the turn would help there too. **It is not needed for options B or C.**
+**Since the user's answers (2026-12-30): yes.** An agent may go on by itself, and it is the condition for [shared trusted containers](11-shared-trusted.md). How long files are kept is still open.
 
-**Confidence:** high on the table, medium on the order (ASM-72) and on how well an agent carries on (ASM-70).
+**In part**, as first judged. Our services' restarts end no agent, so there is less need. But a reboot of the machine and a crashed container do end them, and then unpushed work is lost and the turn stands still.
+Keeping the mirror and continuing the turn would help there too.
+
+**Confidence:** high on the table, medium on the order (ASM-72) and on how well each of the three agents carries on (ASM-70).

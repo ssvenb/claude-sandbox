@@ -24,6 +24,8 @@ flowchart LR
   brk --> exec
 ```
 
+**Updated again after the user's answers:** the changed driver (item 4) is needed for the Docker sidecar too, and open internet is not to be had ([10](10-users-answers.md)).
+
 **Updated 2026-12-30:** the four conflicts can be resolved, at a price ([06](06-broker.md) to [09](09-restarts.md)). Item 4 of the list below is then needed for a VPN for each run, no longer to
 keep Docker's socket from the gateway. Under "What we would lose", `sudo` and KVM remain; Docker and VPN move beside the sandbox.
 

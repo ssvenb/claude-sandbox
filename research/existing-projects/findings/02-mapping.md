@@ -9,7 +9,8 @@ brackets are in [sources.md](../sources.md).
 **Result: 2 covered, 7 partly, 6 missing, 4 conflicting.** What it covers is the agent's container and the way out of it. What it lacks is
 everything around a run; what conflicts is who holds Docker, root in the container, VPN, and restarts.
 
-**After the user relaxed our side (2026-12-30): 2 covered, 12 partly, 5 missing, none conflicting**, in part only with a compute driver of our own. The table
+**After the user's answers (2026-12-30): 1 covered, 12 partly, 5 missing, 1 conflicting.** The one is **open internet**, which OpenShell cannot give; before that answer it was
+2, 12, 5 and none, in part only with a compute driver of our own. The table
 below is the first reading; what changed is in [the section after it](#after-the-relaxations).
 
 ## Part by part
@@ -45,6 +46,8 @@ below is the first reading; what changed is in [the section after it](#after-the
 | Root and Docker | conflicting | **partly** | No root; Docker in a sidecar that OpenShell neither starts nor guards ([07](07-docker-sidecar.md)) |
 | VPN | conflicting | **partly** | For one run only with a changed driver ([08](08-vpn-upstream.md)) |
 | Restarts | conflicting | **partly** | We stop, start and continue; the workspace must outlive the pause ([09](09-restarts.md)) |
+| Agent's way out | covered | **conflicting** | Agents need open internet; a policy cannot allow every public host ([10](10-users-answers.md#open-internet)) |
+| Job executors, gcp-vm broker | missing | missing, **but no objection** | They may be shared and stay outside OpenShell ([11](11-shared-trusted.md)) |
 | Three agents with their sign-in | missing | **partly** | Our credential proxy as an allowed host ([options](../options.md#what-was-called-missing)) |
 
 ## The conflicts that decide it

@@ -1,1 +1,0 @@
-for p in $(pgrep -f '[.]job'); do kill $(pgrep -P $p) $p 2>/dev/null; done; sleep 2; pkill -f 'bash ./run[.]sh'; sleep 1; bash clean.sh; sudo rm -rf /var/tmp/lab*; docker ps -aq | wc -l; ls /var/tmp | grep lab

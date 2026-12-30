@@ -1,6 +1,6 @@
 ---
 tests: [ASM-82]
-verdict: inconclusive
+verdict: confirmed
 ---
 
 # 054: one VPN for the gateway, who may use it by policy
@@ -23,8 +23,46 @@ With the driver's `https_proxy` at a `CONNECT` proxy with a login, a sandbox who
 
 ## Timebox
 
-120 minutes.
+120 minutes. Used: about 30.
 
-## State
+## Setup and versions
 
-**Not finished.** Written on 2026-12-30, before a restart of the sandbox; no result yet. How to run: [run.sh](run.sh), in [the machine](../openshell-vm/README.md).
+- OpenShell v0.1.15 as in [050](../050-open-internet-proxy/README.md#setup-and-versions), in [the machine](../openshell-vm/README.md) (KVM).
+- The stand-in for the VPN: a network of Docker's without a way out (`10.77.0.0/24`) with one host, `app.vpn.lab` ([inside.py](inside.py)). **No real VPN client.**
+- The upstream proxy ([upproxy.py](upproxy.py)): `CONNECT` with a login, the only container on both networks. The name server: [dns.py](dns.py).
+- Driver settings, all stock: `https_proxy`, `proxy_auth_file`, `proxy_auth_allow_insecure`, `no_proxy`. The stand-in's certificate by `additional_ca_bundle`.
+
+## How to run
+
+`./run.sh`.
+
+## Results
+
+Raw: [results/run.log](results/run.log).
+
+| | HTTPS | Plain HTTP | Raw TCP | Public host |
+|---|---|---|---|---|
+| Policy names the host, **stock** supervisor image | name not resolved | name not resolved | name not resolved | 200 |
+| Policy names the host, **our** supervisor image | **reached** | **reached** | **reached** | 200 |
+| Policy does not name it, either image | refused | refused | refused | 200 |
+
+- Our supervisor image is the stock one with `ENV OPENSHELL_TRUSTED_DNS_SERVER` ([Dockerfile.supervisor](Dockerfile.supervisor)), set by the driver's `supervisor_image`.
+- **Plain HTTP goes through the upstream proxy too**: it saw `CONNECT 10.77.0.10:80`. This corrects page 08 and OpenShell's documentation for this case.
+- The proxy gets addresses, never names. All public traffic of the sandboxes goes through it as well.
+- Neither sandbox reaches the VPN host by its bare address, nor the proxy itself.
+- A container beside them: 407 without the login, timeout directly, and reached with the login (so the login is what keeps it out).
+
+## Verdict
+
+**Confirmed**, with the name server given by a supervisor image of our own. No changed driver.
+
+## Limits
+
+- A stand-in network, not a VPN: no reconnects, no split of names by the VPN client, no changing name server.
+- Host names in the VPN must be known to that one name server for all sandboxes of the gateway.
+- The login crosses the host's bridge in clear text; the setting has to say so.
+- Not tried: this together with 050's forward proxy in one gateway. The public forward proxy must then not be on the VPN.
+
+## Implications
+
+One VPN for the gateway and policies as the switch work with the stock driver. ASM-74 (a changed driver) is not needed. Our supervisor image must be rebuilt for each release: one line. Another way, a name server set for the whole Docker daemon, was not tried.

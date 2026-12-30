@@ -6,7 +6,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); LOG=$HERE/results/run.log; : > "$LOG"
 WORK=$(mktemp -d); . "$HERE/stand.sh"
 trap 'stand_down; docker rm -f lab053-relay >/dev/null 2>&1; rm -rf "$WORK"' EXIT
-stand_images; docker image inspect lab-claude:1 >/dev/null 2>&1 || docker build -q -t lab-claude:1 -f "$HERE/Dockerfile.claude" "$HERE" >/dev/null
+stand_images; docker image inspect lab-claude-forwarder:1 >/dev/null 2>&1 || docker build -q -t lab-claude-forwarder:1 -f "$HERE/Dockerfile.claude" "$HERE" >/dev/null
 log "openshell $OSV, driver from desktop v0.1.15, docker $(docker version -f '{{.Server.Version}}'), kernel $(uname -r)"
 # published on this host, as our stack's service would be: a relay of bytes to where the proxy runs
 docker run -d --name lab053-relay -p "$HOSTIP:17814:17814" $AGENT python3 -c '
@@ -21,7 +21,7 @@ while 1:
     c,_=l.accept(); u=socket.create_connection((h,int(p)))
     for x in ((c,u),(u,c)): threading.Thread(target=pump,args=x,daemon=True).start()' "$PROXY" >/dev/null
 gw_config "$WORK/g.toml"; gw_start "$WORK/g.toml" || exit 1
-"$OSH" sandbox create --name c --from lab-claude:1 --policy "$HERE/policy.yaml" --env LANG=C.UTF-8 --no-tty --detach -- sleep infinity 2>&1 | grep -iE 'error|×' | tee -a "$LOG"
+"$OSH" sandbox create --name c --from lab-claude-forwarder:1 --policy "$HERE/policy.yaml" --env LANG=C.UTF-8 --no-tty --detach -- sleep infinity 2>&1 | grep -iE 'error|×' | tee -a "$LOG"
 "$OSH" sandbox exec -n c --no-tty -- sh -c 'mkdir -p /sandbox/handed; umask 077; cat > /sandbox/handed/token' < "$TOKENFILE"
 "$OSH" sandbox exec -n c --no-tty -- sh -c 'cat > /sandbox/s.sh' < "$HERE/in-sandbox.sh"
 T=420 sb c sh /sandbox/s.sh host.openshell.internal:17814 | tee -a "$LOG"

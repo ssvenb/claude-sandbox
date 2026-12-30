@@ -54,3 +54,11 @@ README says what that limits, and where a verdict needs a real host, the command
 | [038-egress-host-rule](038-egress-host-rule/README.md) | ASM-38 [NET] | root's nftables output rule keeps host processes off egress containers, which keep their internet (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [039-popover-hint](039-popover-hint/README.md) | ASM-39 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |
 | [050-open-internet-proxy](050-open-internet-proxy/README.md) | ASM-79 | OpenShell: open internet by a proxy of ours as one `tcp` host (needs `tls: skip`), GitHub and a model host by its own rules and placeholders | confirmed | 2026-12-30 |
+| [051-docker-beside-sandbox](051-docker-beside-sandbox/README.md) | ASM-73 | OpenShell: Docker's client in the sandbox against `dockerd` in a Sysbox container: attach, exec, build, port, bind mount | confirmed | 2026-12-30 |
+| [052-gateway-restarts](052-gateway-restarts/README.md) | ASM-72 | OpenShell: sandboxes back with their files after a planned restart, and after a kill by stop and start | confirmed | 2026-12-30 |
+| [053a-claude-through-our-proxy](053a-claude-through-our-proxy/README.md) | ASM-75 | OpenShell: Claude Code on a subscription through our credential proxy | inconclusive (all but the real login works) | 2026-12-30 |
+| [053b-claude-by-placeholder](053b-claude-by-placeholder/README.md) | ASM-47 | OpenShell: Claude Code with a placeholder as its subscription token | inconclusive (all but the real token works) | 2026-12-30 |
+| [054-vpn-by-policy](054-vpn-by-policy/README.md) | ASM-82 | OpenShell: one VPN for the gateway, who may use it by policy (names need a supervisor image of ours) | confirmed | 2026-12-30 |
+| [055-gateway-without-socket](055-gateway-without-socket/README.md) | ASM-71 | OpenShell: the gateway without Docker's socket, the stock driver in a container of its own | confirmed | 2026-12-30 |
+
+[openshell-vm](openshell-vm/README.md) is no experiment but the virtual machine that 050 to 055 ran in: OpenShell does not run inside a Sysbox container. From 050 on the number is no longer the assumption's.

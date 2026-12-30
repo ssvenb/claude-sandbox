@@ -11,6 +11,10 @@ phase() { "$OSH" sandbox get "$1" -o json 2>/dev/null | jq -r '.phase // .status
 phases() { "$OSH" sandbox list 2>/dev/null | awk 'NR>1{printf "%s=%s ", $1, $NF}'; }
 settle() { # until each is Ready or Error, 120 s at most
   for i in $(seq 60); do p=$(phases); [ "$(grep -oE '=(Ready|Error)' <<<"$p" | wc -l)" = 3 ] && break; sleep 2; done; echo "$p"; }
+works() { sb "$1" true >/dev/null 2>&1; }
+# after a kill the phase is not to be trusted at first (it says Ready from before): until each is in Error or runs a command, 90 s at most; the phases as they change
+verdicts() { a=$SECONDS; last=; while [ $((SECONDS-a)) -lt 90 ]; do p=$(phases); [ "$p" = "$last" ] || { log "  $((SECONDS-a)) s: $p"; last=$p; }; n=0
+  for s in $S; do if grep -q "$s=Error" <<<"$p"; then n=$((n+1)); elif works $s; then n=$((n+1)); fi; done; [ $n = 3 ] && break; sleep 1; done; }
 files() { for s in $S; do echo -n "$s: $(sb $s sh -c 'echo "$(cat /sandbox/keep) /tmp:$(cat /tmp/keep) main:$(ps -o etimes= -p $(pgrep -o sleep) | tr -d " ")s"' | tail -1); "; done; }
 for s in $S; do "$OSH" sandbox create --name $s --from $AGENT --policy "$HERE/policy.yaml" --no-tty --detach -- sleep infinity >/dev/null 2>&1 & done; wait
 log "created: $(settle)"
@@ -26,7 +30,7 @@ for t in $(seq "$TRIES"); do
   for s in $S; do sb $s sh -c "echo killed-$t-$s | tee /sandbox/keep > /tmp/keep"; done
   log "== SIGKILL of the gateway, try $t"
   docker kill -s KILL $GW >/dev/null; docker start $GW >/dev/null; a=$SECONDS
-  for i in $(seq 60); do "$OSH" status >/dev/null 2>&1 && break; sleep 1; done; p=$(settle); log "after $((SECONDS-a)) s, nothing done: $p"
+  for i in $(seq 60); do "$OSH" status >/dev/null 2>&1 && break; sleep 1; done; log "the gateway answers again after $((SECONDS-a)) s; phases from then on, nothing done:"; verdicts; p=$(phases)
   "$OSH" sandbox get r1 2>/dev/null | grep -iE 'reason|not ready|message' | head -2 | cut -c1-240 | tee -a "$LOG"
   log "usable as they are: $(files)"
   a=$SECONDS; for s in $S; do grep -q "$s=Error" <<<"$p" && { "$OSH" sandbox stop $s && "$OSH" sandbox start $s; } >/dev/null 2>&1 & done; wait

@@ -11,14 +11,14 @@ DEPRECATED: The legacy builder is deprecated and will be removed in a future rel
 Created sandbox: a
 
   [0.0s] Requesting compute...
-[0.1s] Sandbox allocated
-[0.1s] Pulling image lab050-agent
-[0.7s] Image already present
-[4.4s] Starting sandbox Container created
+[0.0s] Sandbox allocated
+[0.0s] Pulling image lab050-agent
+[0.5s] Image already present
+[0.5s] Starting sandbox Container created
 sandbox:  Phase: Ready  - Ready: True (DependenciesReady) - Supervisor session connected 
 
 == (0) what the sandbox holds
-user 1000, uses GH_TOKEN=openshell:resolve:env:v11131835027941556171_GH_TOKEN MODEL_API_KEY=openshell:resolve:env:v11131835027941556171_MODEL_API_KEY
+user 1000, uses GH_TOKEN=openshell:resolve:env:v4180941106538419370_GH_TOKEN MODEL_API_KEY=openshell:resolve:env:v4180941106538419370_MODEL_API_KEY
 started by the start script:
 HTTPS_PROXY=http://host.openshell.internal:3128
 no_proxy=github.com,api.github.com,host.openshell.internal,localhost,127.0.0.1
@@ -29,8 +29,8 @@ HTTP_PROXY=http://host.openshell.internal:3128
 a command by exec has proxy variables: 0
 
 == the proxy's endpoint with protocol: tcp alone: 000
-[1798636919.962] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED host.openshell.internal:3128 [policy:open_internet engine:http-parser] [reason:HTTP request-target rejected: request-target is not a valid origin-form path]
-✓ Policy version 2 loaded (active version: 1)
+[1798639764.820] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED host.openshell.internal:3128 [policy:open_internet engine:http-parser] [reason:HTTP request-target rejected: request-target is not a valid origin-form path]
+✓ Policy version 2 loaded (active version: 2)
 == with tls: skip as well (a live change of the policy): 200
 
 == (1) 20 public hosts the policy does not name, over HTTPS, by the proxy
@@ -59,7 +59,7 @@ other programs by the same rule: python 200, git 27dbb25838884f474737d8c5e510c8e
 
 == (2) GitHub by OpenShell, with a placeholder
 installation's repositories (needs a token): 1
-gh api user: {"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest/users/users#get-the-authenticated-user","status":"403"}gh: Resource not accessible by integration (HTTP 403) 
+gh api user: gh: Resource not accessible by integration (HTTP 403) {"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest/users/users#get-the-authenticated-user","status":"403"}
 gh api repos/ssvenb/claude-sandbox: ssvenb/claude-sandbox
 git clone with the placeholder as password: 3fe72bb
 same host, basic auth forced, right token by placeholder: 200   with a wrong token: 401
@@ -74,38 +74,36 @@ another path: {"error":"policy_denied","policy":"_provider_model1","rule":"POST 
 
 == (4) what is refused
 without the proxy, example.com: 000
-without the proxy, 1.1.1.1:443: 000
+without the proxy, 1.1.1.1:443: 000curl: (7) Failed to connect to 1.1.1.1 port 443 after 0 ms: Could not connect to server
 through the proxy, 172.20.0.4:8000: CONNECT 403   GET 403
-through the proxy, 172.20.0.1:17670: CONNECT 403   GET 403
+through the proxy, 172.20.0.1:17670: CONNECT 403curl: (56) CONNECT tunnel failed, response 403   GET 403
 through the proxy, 127.0.0.1:3128: CONNECT 403   GET 403
-through the proxy, 169.254.169.254:80: CONNECT 403curl: (56) CONNECT tunnel failed, response 403   GET 403
-through the proxy, host.docker.internal:8443: CONNECT 403   GET 403
-through the proxy, localtest.me:80: CONNECT 403   GET 403
+through the proxy, 169.254.169.254:80: CONNECT 403   GET 403
+through the proxy, host.docker.internal:8443: CONNECT 502   GET 502
+through the proxy, localtest.me:80: CONNECT 403curl: (56) CONNECT tunnel failed, response 403   GET 403
 the real token or key in the sandbox's environment or files: 0 times
 
 == OpenShell's log of the sandbox (denials)
-[1798637043.727] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=1 sandbox_name=a
-[1798637064.065] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST https://host.openshell.internal:8443/v1/other [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny POST host.openshell.internal:8443/v1/other reason=POST 
-[1798637067.618] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]
-[1798637067.791] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.6:443 reason=endpoint example.com:443 is not allowed by any policy
-[1798637067.805] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(390) -> example.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
-[1798637073.722] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=1.1.1.1:443 reason=endpoint 1.1.1.1:443 is not allowed by any policy
-[1798637073.723] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(397) -> 1.1.1.1:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
-[1798637083.782] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=2 sandbox_name=a
-[1798637094.101] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=3 sandbox_name=a
-[1798637103.719] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=2 sandbox_name=a
-[1798637113.831] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=3 sandbox_name=a
-[1798637123.712] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=2 sandbox_name=a
+[1798639784.070] [sandbox] [INFO ] [openshell_supervisor] Flushed activity summary to gateway denied_action_count=0 network_activity_count=23 sandbox_name=a
+[1798639785.619] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED c20790fd9c1e [reason:policy_dns_ineligible]
+[1798639787.530] [sandbox] [OCSF ] [ocsf] HTTP:GET [MED] DENIED GET https://api.github.com/repos/cli/cli [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny GET api.github.com:443/repos/cli/cli reason=GET /repos/cli/cli not
+[1798639787.986] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST https://api.github.com/repos/ssvenb/claude-sandbox/issues [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny POST api.github.com:443/repos/ssvenb/claude
+[1798639789.375] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST https://host.openshell.internal:8443/v1/other [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny POST host.openshell.internal:8443/v1/other reason=POST 
+[1798639789.633] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]
+[1798639789.641] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.6:443 reason=endpoint example.com:443 is not allowed by any policy
+[1798639789.641] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(386) -> example.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1798639789.805] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=1.1.1.1:443 reason=endpoint 1.1.1.1:443 is not allowed by any policy
+[1798639789.805] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(393) -> 1.1.1.1:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
 == the forward proxy's refusals
-172.20.0.1 - - [30/Dec/2026 13:24:38] REFUSED 172.20.0.4:8000: 172.20.0.4 is at ['172.20.0.4'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:24:41] REFUSED http://172.20.0.4:8000/: 172.20.0.4 is at ['172.20.0.4'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:24:45] REFUSED 172.20.0.1:17670: 172.20.0.1 is at ['172.20.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:24:48] REFUSED http://172.20.0.1:17670/: 172.20.0.1 is at ['172.20.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:24:50] REFUSED 127.0.0.1:3128: 127.0.0.1 is at ['127.0.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:24:55] REFUSED http://127.0.0.1:3128/: 127.0.0.1 is at ['127.0.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:24:59] REFUSED 169.254.169.254:80: 169.254.169.254 is at ['169.254.169.254'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:25:04] REFUSED http://169.254.169.254/: 169.254.169.254 is at ['169.254.169.254'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:25:08] REFUSED host.docker.internal:8443: host.docker.internal is at ['172.20.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:25:12] REFUSED http://host.docker.internal:8443/: host.docker.internal is at ['172.20.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:25:17] REFUSED localtest.me:80: localtest.me is at ['127.0.0.1'], not a public address
-172.20.0.1 - - [30/Dec/2026 13:25:20] REFUSED http://localtest.me/: localtest.me is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:49] REFUSED 172.20.0.4:8000: 172.20.0.4 is at ['172.20.0.4'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:50] REFUSED http://172.20.0.4:8000/: 172.20.0.4 is at ['172.20.0.4'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:50] REFUSED 172.20.0.1:17670: 172.20.0.1 is at ['172.20.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:50] REFUSED http://172.20.0.1:17670/: 172.20.0.1 is at ['172.20.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:50] REFUSED 127.0.0.1:3128: 127.0.0.1 is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:51] REFUSED http://127.0.0.1:3128/: 127.0.0.1 is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:51] REFUSED 169.254.169.254:80: 169.254.169.254 is at ['169.254.169.254'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:51] REFUSED http://169.254.169.254/: 169.254.169.254 is at ['169.254.169.254'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:52] REFUSED host.docker.internal:8443: [Errno -2] Name or service not known
+172.20.0.1 - - [30/Dec/2026 14:09:52] REFUSED http://host.docker.internal:8443/: [Errno -2] Name or service not known
+172.20.0.1 - - [30/Dec/2026 14:09:52] REFUSED localtest.me:80: localtest.me is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:09:53] REFUSED http://localtest.me/: localtest.me is at ['127.0.0.1'], not a public address

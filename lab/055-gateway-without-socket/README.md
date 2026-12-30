@@ -1,6 +1,6 @@
 ---
 tests: [ASM-71]
-verdict: inconclusive
+verdict: confirmed
 ---
 
 # 055: the gateway without Docker's socket
@@ -23,8 +23,32 @@ The stock driver runs as a program in a second container that alone has Docker's
 
 ## Timebox
 
-60 minutes.
+60 minutes. Used: about 15.
 
-## State
+## Setup and versions
 
-**Not finished.** Written on 2026-12-30, before a restart of the sandbox; no result yet. How to run: [run.sh](run.sh), in [the machine](../openshell-vm/README.md).
+OpenShell v0.1.15 as in [050](../050-open-internet-proxy/README.md#setup-and-versions), in [the machine](../openshell-vm/README.md) (KVM). Both containers run as 1000:1000, without capabilities and with `no-new-privileges`; the driver's alone has Docker's socket and its group. The driver's socket is in a volume of the two.
+
+## How to run
+
+`./run.sh`.
+
+## Results
+
+Raw: [results/run.log](results/run.log), [results/driver.log](results/driver.log).
+
+- The gateway connects to the driver as an external one (`docker-apart`; a built-in name is not allowed). Its mounts: its settings, its state, the driver's socket.
+- Create, exec, stop, start, exec with the file kept, delete: each ends with 0, and no container is left.
+
+## Verdict
+
+**Confirmed.**
+
+## Limits
+
+- `allow_driver_config` was off, so no volume was mounted. OpenShell's documentation says that remote drivers refuse `additional_ca_bundle`. Neither was tried.
+- Not tried: a driver that restarts under a running gateway; the upstream proxy's settings with the driver apart.
+
+## Implications
+
+It decides nothing now. If the gateway is to be kept from Docker's socket, it takes one more container and no code.

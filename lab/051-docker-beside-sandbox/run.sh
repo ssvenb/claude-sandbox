@@ -29,14 +29,14 @@ sed "s/@PORTS@/$(seq -s, $LO $HI)/" "$HERE/policy.yaml" > "$WORK/policy.yaml"
   --env DOCKER_HOST=tcp://host.openshell.internal:2376 --env DOCKER_TLS_VERIFY=1 --env DOCKER_CERT_PATH=/work/.certs -- sleep infinity 2>&1 | grep -iE 'error|×|│'; created d
 sb d sh -c 'mkdir -p /work/.certs && chmod 700 /work/.certs' ; for f in ca:ca client:cert client-key:key; do "$OSH" sandbox exec -n d --no-tty -- sh -c "cat > /work/.certs/${f#*:}.pem" < "$WORK/c/${f%:*}.pem"; done
 "$OSH" sandbox exec -n d --no-tty -- sh -c 'cat > /tmp/attach.py' < "$HERE/attach.py"
-log "client in the sandbox: $(sb d sh -c 'id -u; grep CapEff /proc/self/status | cut -f2; ls /sys/class/net | tr "\n" " "; docker version -f "client {{.Client.Version}} server {{.Server.Version}}"' | tr '\n' ' ')"
+log "client in the sandbox: $(sb d sh -c 'id -u; grep CapEff /proc/self/status | cut -f2; docker version -f "client {{.Client.Version}} server {{.Server.Version}}"' | tr '\n' ' ')"
 log "== attach: docker run -it, typed input"; sb d python3 /tmp/attach.py
 log "== attach with piped stdin: $(sb d sh -c 'echo from-stdin | docker run --rm -i alpine:3.22 cat' | tail -1)"
-log "== exec: $(sb d sh -c 'docker run -d --name x alpine:3.22 sleep 600 >/dev/null; echo in | docker exec -i x sh -c "cat; hostname >/dev/null && echo out"; docker exec x sh -c "exit 5"; echo "code $?"' | tr '\n' ' ')"
+log "== exec: $(sb d sh -c 'docker run -d --name tx alpine:3.22 sleep 600 >/dev/null; echo in | docker exec -i tx sh -c "cat; hostname >/dev/null && echo out"; docker exec tx sh -c "exit 5"; echo "code $?"' | tr '\n' ' ')"
 log "== build of a directory of the workspace"
 sb d sh -c 'mkdir -p /work/b && cd /work/b && printf "FROM alpine:3.22\nCOPY f /f\nRUN cat /f > /g\nCMD cat /g\n" > Dockerfile && date +%N > f && docker build -q -t built . >/dev/null 2>/tmp/be && [ "$(docker run --rm built)" = "$(cat f)" ] && echo "buildkit: built, and it holds the file" || { echo FAILED; tail -5 /tmp/be; }'
 log "== a published port"
-sb d sh -c 'docker run -d --name w -p 80 alpine:3.22 sh -c "while :; do printf \"HTTP/1.0 200 OK\r\n\r\nfrom-test-container\" | nc -l -p 80; done" >/dev/null; p=$(docker port w 80 | head -1 | sed "s/.*://"); sleep 2; echo "random port $p"; echo "host.openshell.internal: $(curl -sS -m 15 http://host.openshell.internal:$p/ 2>&1)"; echo "localhost: $(curl -sS -m 5 http://localhost:$p/ 2>&1)"
+sb d sh -c 'docker run -d --name tw -p 80 alpine:3.22 sh -c "while :; do printf \"HTTP/1.0 200 OK\r\n\r\nfrom-test-container\" | nc -l -p 80; done" >/dev/null; p=$(docker port tw 80 | head -1 | sed "s/.*://"); sleep 2; echo "random port $p"; echo "host.openshell.internal: $(curl -sS -m 15 http://host.openshell.internal:$p/ 2>&1)"; echo "localhost: $(curl -sS -m 5 http://localhost:$p/ 2>&1)"
 # a small forwarder in the sandbox restores localhost
 python3 - $p <<P >/tmp/f.log 2>&1 &
 import socket,sys,threading

@@ -23,8 +23,37 @@ Claude Code takes OpenShell's placeholder in `CLAUDE_CODE_OAUTH_TOKEN` without c
 
 ## Timebox
 
-60 minutes.
+60 minutes. Used: about 25.
 
-## State
+## Setup and versions
 
-**Not finished.** Written on 2026-12-30, before a restart of the sandbox; no result yet. How to run: [run.sh](run.sh), in [the machine](../openshell-vm/README.md).
+- OpenShell v0.1.15 as in [050](../050-open-internet-proxy/README.md#setup-and-versions), in [the machine](../openshell-vm/README.md) (KVM).
+- Claude Code 2.1.358; a provider profile of ours, [claude-subscription.yaml](claude-subscription.yaml): `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token for `api.anthropic.com`, three paths.
+- Made up: the token. **A stand-in** for `api.anthropic.com` under its own name, by a name server of ours (a supervisor image with one variable, as in [054](../054-vpn-by-policy/README.md)) and OpenShell's `additional_ca_bundle`. Neither is needed with a real token.
+
+## How to run
+
+`./run.sh` with the stand-in. **With a real token** (`claude setup-token`): `REAL=1 CLAUDE_CODE_OAUTH_TOKEN=… ./run.sh`, on the stock images; this has not been run.
+
+## Results
+
+Raw: [results/run.log](results/run.log).
+
+| Check | Observed |
+|---|---|
+| What the sandbox holds | `openshell:resolve:env:v…_CLAUDE_CODE_OAUTH_TOKEN` |
+| **Claude Code** | takes the placeholder, asks for no sign-in, answers the prompt |
+| What reached the API's stand-in | the real (made-up) token, with Claude Code's `oauth-2025-04-20` header |
+| Other paths and hosts | refused by OpenShell. Claude Code also asked for `/api/claude_code/settings` and `/api/claude_code/policy_limits`, was refused, and went on |
+
+## Verdict
+
+**Untested for the assumption as worded** (`inconclusive` in the lab's terms): no real token was given. **Exactly what is missing:** a token of `claude setup-token`, for the command above.
+
+## Limits
+
+The real API's answer to a subscription token through OpenShell is not known. One short prompt. The token is one for a year, not a login that is renewed.
+
+## Implications
+
+If the real token works, OpenShell can keep Claude's token without our credential proxy. This is the simpler of the two ways; the login on our dashboard would then give way to a setup token.

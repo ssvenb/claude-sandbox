@@ -2,7 +2,7 @@ version: 1
 filesystem_policy:
   include_workdir: true
   read_only: [/usr, /lib, /etc, /proc, /dev/urandom, /var/log]
-  read_write: [/tmp, /dev/null, /dev/tty, /work]
+  read_write: [/tmp, /dev/null, /dev/tty, /dev/ptmx, /dev/pts, /work]
 network_policies:
   docker_api:
     endpoints: [{host: host.openshell.internal, port: 2376, protocol: tcp, tls: skip}]

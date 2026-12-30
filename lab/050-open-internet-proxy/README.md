@@ -25,7 +25,7 @@ One sandbox can have both ways out: a start script that sets the proxy variables
 
 120 minutes.
 
-Used: about 45, without the machine (below).
+Used: about 45, without the time for the machine (below).
 
 ## Setup and versions
 
@@ -40,8 +40,8 @@ Used: about 45, without the machine (below).
 
 **OpenShell cannot run inside a Sysbox container**, which this engineer's sandbox is. `openshell-sandbox` needs a seccomp filter with a user-notification
 listener. The kernel allows one for each chain of processes, and Sysbox has it already: `EBUSY`, also for a privileged, unconfined container inside
-([results/sysbox-no-listener.log](results/sysbox-no-listener.log), [seccomp-probe.py](seccomp-probe.py)). So 050 to 055 ran in a virtual machine (QEMU 10.0.13, **software emulation, no KVM**): a real kernel, a real Docker,
-the real OpenShell and, for 051, a real Sysbox, at about a fifteenth of the speed. Times say nothing.
+([results/sysbox-no-listener.log](results/sysbox-no-listener.log), [seccomp-probe.py](seccomp-probe.py)). So 050 to 055 ran in a
+virtual machine ([openshell-vm](../openshell-vm/README.md)): a real kernel, a real Docker, the real OpenShell and, for 051, a real Sysbox. A first round of this experiment ran in software emulation, with the same results; what is in `results/` ran with KVM.
 
 ## How to run
 
@@ -57,7 +57,7 @@ Raw: [results/run.log](results/run.log).
 | **1. Open internet** | 20 of 20 public hosts answered `curl` over HTTPS (two of them with a 403 of their own). `python3` and `git ls-remote` from gitlab.com pass by the same rule: `path: "/**"` covers all programs |
 | **2. GitHub** | The sandbox holds `openshell:resolve:env:v…_GH_TOKEN`. `gh api installation/repositories`, which needs a token, answers. A `git clone` succeeds. `git-upload-pack` by basic auth: 200 with the placeholder, 401 with a wrong token. `/repos/cli/cli` and a `POST` to issues: `policy_denied` by OpenShell |
 | **3. Model's host** | 200 and "right key" with the placeholder; 401 without; another path `policy_denied` |
-| **4. Refused** | Without the proxy: `example.com` and `1.1.1.1` refused by OpenShell. Through it: a container's address, the gateway, loopback, `169.254.169.254`, `host.docker.internal` and a public name for `127.0.0.1` get our proxy's 403, by `CONNECT` and by `GET` |
+| **4. Refused** | Without the proxy: `example.com` and `1.1.1.1` refused by OpenShell. Through it: a container's address, the gateway, loopback, `169.254.169.254` and a public name for `127.0.0.1` get our proxy's 403, by `CONNECT` and by `GET` |
 | GitHub through our proxy instead | 401 *Bad credentials*: only the placeholder goes there |
 
 **What it took beyond the assumption's words:**

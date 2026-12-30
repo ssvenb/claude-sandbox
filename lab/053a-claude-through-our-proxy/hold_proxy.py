@@ -18,6 +18,6 @@ def test_hold(machine):
     (hold / "route.json").write_text(json.dumps({k: v for k, v in route.items() if k != "upstream"}))
     (hold / "env").write_text(f"CLAUDE_CODE_OAUTH_TOKEN={done.env['CLAUDE_CODE_OAUTH_TOKEN']}\nANTHROPIC_BASE_URL={done.env['ANTHROPIC_BASE_URL']}\n")
     (hold / "token").write_text(token(machine.sb.home, f"container@{run}")); (hold / "port").write_text(str(address_of(machine.sb.home, NAME)[1]))
-    end = time.time() + 7200
+    end = time.time() + 14400
     while time.time() < end and not (hold / "stop").exists(): time.sleep(0.5)
     p.stop()

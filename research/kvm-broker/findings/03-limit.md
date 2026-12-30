@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** not doable
 
 # The limit of parallel VMs
 
@@ -6,11 +6,14 @@ Code at `3fe72bbc`; [sources](../sources.md) accessed 2026-12-30.
 
 ## Where it is configured
 
-| Setting | Scope | Default (proposed) | Why there |
+**Decided by the user (2026-12-30):** 2 VMs on the host, each 2 CPUs and 4 GiB, configurable in the host's settings. `vms` and `diskGb` are still our proposal.
+
+| Setting | Scope | Default | Why there |
 |---|---|---|---|
 | `hostVms`: VMs at once over all runs | `system` (`settings.json`, this machine's) | 2 | it is about the machine. A project's plugin may have a system setting: github's `resolveRole` does |
 | `vms`: VMs at once in one run | `project` | 1 | a project's need |
-| `cpus`, `memoryGb`, `diskGb` of a VM | `project` | 2, 4, 20 | without them a count says nothing about load |
+| `cpus`, `memoryGb` of a VM | `system` | 2, 4 | without them a count says nothing about load |
+| `diskGb` of a VM | `project` | 20 | a project's need |
 
 - **"The host" is the user's sandbox.** There is one stack for a machine (STK-18), and the plugin data service is that stack's. VMs that others start beside it are not counted.
 - **A system setting does not switch the plugin on**: `configured()` leaves these out (`src/interfaces/plugin/host/plugins.py`), while PLG-04 names only the project's, group's and role's file.
@@ -31,9 +34,11 @@ Brokers share only the plugin data service. It has put, get, list, remove and ap
 3. It lists `vms/` and counts the claims whose run is open.
 4. Over the limit: it removes its claim and refuses. Otherwise it starts the VM.
 
-**This never exceeds the limit** (inference, confidence high): each broker writes before it reads, and the service is one process that answers
+**This never exceeds the limit** (ASM-88, confirmed in the engineer's sandbox: 1000 VMs from 10 brokers, never more than 2 at once, longest wait 9 s; [062](../../../lab/062-claims-limit/README.md)): each broker writes before it reads, and the service is one process that answers
 after it has kept. Of two that race, the later writer sees both claims. Both may withdraw although one had room, so a refused claim is tried twice more after a
-random pause. Ranking the claims by name instead is **wrong**: a claim that comes later but sorts first would win too. ASM-88 tests it.
+random pause. Ranking the claims by name instead is **wrong**: a claim that comes later but sorts first would win too: in 062 it let 5 run at a limit of 2.
+
+A killed run's claims stopped counting within 10 s, but their entries stay. So a broker removes those of closed runs as it lists them.
 
 The same step in the Docker broker, a cap on containers with `kvm`, would hold against a plugin gone bad too. It costs a change to root's part, and
 plugins are trusted (SEC-28). Not now.
@@ -61,11 +66,15 @@ connection and with almost no CPU time used by QEMU. A setting can turn it off.
 QEMU's documentation says its worst-case memory use "should be considered effectively unbounded" and asks the host to take countermeasures (qemu-sec). The sandbox sets
 no memory limit on any container (`create_body`). Two bounds need no change to the core:
 
-- `RLIMIT_AS` for the QEMU process, the guest's memory plus a fixed allowance: ASM-91.
+- `RLIMIT_AS` for the QEMU process, the guest's memory plus 2 GiB, **with `MALLOC_ARENA_MAX=1` in QEMU's environment**. Without the variable the limit ended QEMU in 3 of 4 starts (ASM-91, refuted;
+  [063](../../../lab/063-qemu-address-limit/README.md)): most likely glibc's malloc reserves address space for each of QEMU's threads. With it QEMU took at most 4.44 of the 6 GiB, held for 611 s of load, and was refused 3 GiB more.
+  That was **one run**, on an emulated host with one CPU: ASM-103. A limit that is hit ends the VM with the agent's work in it, so the VM's log must say why.
+  A memory limit on the container (cgroup) would measure the right thing, but changes the Docker broker.
 - Before `vm up`, the broker reads `MemAvailable` and refuses if the VM would not fit. Containers see the host's `/proc/meminfo`. This is a courtesy, not a guarantee.
 
 This machine shows the need: 22 GiB in all, 7 GiB available when read on 2026-12-30.
 
 ## Assumptions
 
-ASM-88 (the claims never exceed the limit), ASM-91 (the memory bound works).
+ASM-88 (the claims never exceed the limit): doable. ASM-91 (the memory bound works without the variable): not doable, hence this page's flag. ASM-103 (it works with `MALLOC_ARENA_MAX=1`): untested.
+**The limit itself is not in doubt**, only the memory bound.

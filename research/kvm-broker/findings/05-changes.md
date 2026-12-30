@@ -10,7 +10,8 @@ For shape V. Code and `spec/` at `3fe72bbc`.
 |---|---|
 | `plugins/virtualization` | the broker (`host/`), `plugin.py` starts and watches it, `bin/vm` on the agent's PATH, the recipe of `claude-sandbox-kvm`, the program in the VM's container, settings, briefing. Goes: `pass_feature("kvm")`, `KVM_DEVICE_GID`, `root-init.sh`'s group, most of QEMU from the agent's image (`qemu-utils` stays) |
 | `src/services/sandbox` | `register_container` takes `reached`: an isolated network with the calling plugin's process |
-| `src/broker`, `src/orchestration`, `install.sh`, `install-host.sh` | **none.** No root step, and no migration of the host |
+| `src/broker` | none for the device. **Probably one for forwarding** ([below](#the-vms-container-is-on-two-networks)), and then root's copy is installed anew with `sudo ./install-host.sh` |
+| `src/orchestration`, `install.sh`, `install-host.sh` | none in their code |
 
 The feature `kvm` stays in the port and the broker: the VM's container uses it.
 
@@ -23,7 +24,21 @@ The feature `kvm` stays in the port and the broker: the VM's container uses it.
 | VIRT-06 | stays, and grows: the start also stops where the VM's container cannot open the device |
 | New, plugin | the VM's life, both limits and what happens at them, the image and its checks, the VM container's shape (security), logs |
 | SBX-13, NET-03 | the third way `reached`; SBX-40's text beside them |
-| SEC-107 | unchanged: it covers the plugin's process on one more network |
+| SEC-107 | its text stays, and covers the plugin's process on one more network. It does **not** cover the VM's container, which is none of SEC-110's kinds |
+| New, security | the VM's container, on two networks, forwards no packet from one to the other, and drops one whose source is not of the network it came in on |
+
+## The VM's container is on two networks
+
+Its outbound network and `reached`. An earlier version of this page called SEC-107 "unchanged" and missed this container.
+
+- **Fact.** SEC-107 holds for "a container of SEC-110": the stack's, a run's, an executor's, a plugin's process's. The Docker broker sets `ip_forward=0` and `rp_filter=1` for its own kinds alone
+  (`CONFINED`, `create_body`, `src/broker/sandbox_api.py`), and `sandbox.create` has no field to ask for them.
+- **Fact.** A container made without them has `ip_forward` 1 and `rp_filter` 2 and cannot change them ([E1](../experiments/e1-ip-forward.md), in a nested Docker). So the VM's program cannot keep the new requirement itself.
+- **Inference, confidence medium-high.** To keep it, the Docker broker has to set both, best for every container that is on more than one network. That is small, but it is root's part. It also takes away
+  one of V's advantages over P, "no change to the Docker broker"; the others stand.
+- **How much is at risk without it** (inference, not tried): little, since neither the guest nor the plugin's process can set a route. It is a second wall, as SEC-107 is.
+- **Not covered by it:** QEMU's user networking makes the guest's connections from the container itself, so the guest can connect to the plugin's process over `reached`. There the secret of SBX-39 guards the port;
+  better, the process does not listen at its address on `reached`.
 
 ## Rules of `spec/ARCHITECTURE.md`
 
@@ -40,17 +55,17 @@ The feature `kvm` stays in the port and the broker: the VM's container uses it.
 and the container goes by itself (`cleanup`). Only the watch for a dead broker needs the removal.
 
 **Code shared with gcp-vm.** The `vm` command and the relay are nearly the same, but plugins share only core mechanisms (rule 2, rule 5). First write it twice;
-moving the relay to the core is a later question. Both plugins put `vm` on the PATH and `Host vm` into the SSH configuration: **with both on they collide.** So this one
+moving the relay to the core is a later question. **The name is the user's to decide, and still open.** Both plugins put `vm` on the PATH and `Host vm` into the SSH configuration: **with both on they collide.** So this one
 needs another name (`kvm up`, `ssh kvm`, say), or the run must refuse the pair. A plugin may not look for the other (rule 2), so another name is the clean way.
 
 ## Splitting the work
 
 | Part | Needs | Useful alone |
 |---|---|---|
-| 0. PoC of ASM-85, ASM-86, ASM-87 | a host with KVM and the broker | decides whether to go on |
-| 1. `reached` in the sandbox service | 0 | yes, a mechanism of the core with its tests |
+| 0. PoC | [done on an emulated host](../lab-verdicts.md); `lab/kvm-host/on-kvm.sh` **on a real KVM host is still to come** | decides whether to go on: ASM-85, and whether a guest can bring the host down |
+| 1. `reached` in the sandbox service; no forwarding in its containers, in the Docker broker, as a change of its own | 0 | yes, a mechanism of the core with its tests |
 | 2. The broker with one default image, one VM for each run, the host's limit; `/dev/kvm` leaves the agent's container | 1 | **closes #588** |
 | 3. `--image`, `--user-data`, `--iso`, console | 2 | yes |
-| 4. Several VMs for a run, nested KVM, idle deletion | 2 | yes |
+| 4. Several VMs for a run, idle deletion | 2 | yes |
 
 Each part stays in one component, as `CLAUDE.md` asks.

@@ -7,6 +7,8 @@ It assumes shape V, [the VM in a container of its own](01-device-and-container.m
 
 ## Recommendation
 
+**Decided by the user so (2026-12-30):** `vm up --image URL|FILE`, fetched by the `vm` command in the agent's container, with a default image from the project's settings. The command's name is still [open](05-changes.md).
+
 **`vm up --image URL`, fetched by the `vm` command in the agent's own container and streamed through the broker to the VM's container.** Beside it a default image
 that the project can set. The same command takes a file.
 
@@ -42,7 +44,7 @@ flowchart LR
 
 - **An agent's URL must never go into an image build** (c with the agent's input): the build runs on the host's network, and its result is shared by all runs.
 - **There is no list of allowed hosts to respect today.** The agent has an open way out (NET-04). If one comes, a1 follows it without a change.
-- **a3 is the fallback** if ASM-89 shows that streaming is too slow.
+- **a3 is not needed as a fallback.** Streaming ran at 254 to 261 MB/s, where 100 were asked for ([059](../../../lab/059-streamed-image/README.md), in a nested Docker on one machine).
 
 ## Formats
 
@@ -69,10 +71,13 @@ In the VM's container, in this order, by a small program that starts QEMU at the
 1. **Size and time while receiving**: at most `imageGb` (10 proposed); ended after 60 s without a byte, or 30 minutes in all. A free-space check first: the volumes have no quota.
 2. **SHA-256** over the bytes received. With `--sha256` a mismatch ends it **before anything parses the file**. Without it, `vm up` prints the sum. The sum
    guards against a wrong or changed download, not against the agent.
-3. **Header check of a qcow2**, in our own few lines: no backing file (offset 8 is 0) and no external data file (incompatible-feature bit 2 is off) (qcow2). These two made
+3. **Header check of a qcow2**, in our own few lines: no backing file (offset 8 is 0) and no external data file (incompatible-feature bit 2 is off) (qcow2),
+   and **no snapshot** (the count at offset 60 is 0). A crafted image with 65536 snapshots passed the other checks after about 24 s of CPU time; none of the three cloud images has one ([060](../../../lab/060-hostile-images/README.md)). The first two made
    servers hand out their own files (CVE-2024-32498; `json:` names in CVE-2024-4467). Nova refuses both as well (nova).
-4. **Virtual size** at most `diskGb`, read by `qemu-img info` with limits on CPU time and memory. Nova uses 30 s and 2 GiB (nova).
-5. **QEMU** with the format named and `backing: null` (qemu-blockdev), and `RLIMIT_FSIZE`, so that no file outgrows its limit.
+4. **Virtual size** at most `diskGb`, read by `qemu-img info` with limits on CPU time and memory. Nova uses 30 s and 2 GiB (nova). Its answer is looked at for
+   a backing or data file once more: in 060 this caught one that the header check let through.
+5. **Enlarge the disk** to `diskGb`, after the checks: a streamed image keeps its own virtual size, 3 GiB for Debian's (059). Either `qemu-img resize`, or an overlay of that size as the default image has. Not tried for a streamed image.
+6. **QEMU** with the format named and `backing: null` (qemu-blockdev), and `RLIMIT_FSIZE`, so that no file outgrows its limit.
 
 ## The risk of an untrusted image
 
@@ -98,4 +103,8 @@ always needs becomes its default, cached for everyone.
 
 ## Assumptions
 
-ASM-89 (a streamed image boots, in time), ASM-90 (hostile images are refused or bounded), ASM-93 (the default image from a layer with an overlay on the volume).
+| ID | Status | |
+|---|---|---|
+| ASM-89, a streamed image boots, in time | inconclusive | it arrives unchanged and boots; the login took 133 s against 120, on a host about 15 times slower ([059](../../../lab/059-streamed-image/README.md)) |
+| ASM-90, hostile images are refused or bounded | doable | for 15 crafted images, in the engineer's sandbox ([060](../../../lab/060-hostile-images/README.md)) |
+| ASM-93, the default image from a layer with an overlay on the volume | inconclusive | two VMs at once, base unchanged, about 30 MB each; the login took 144 and 153 s against 60, on the same slow host ([061](../../../lab/061-default-image-overlay/README.md)) |

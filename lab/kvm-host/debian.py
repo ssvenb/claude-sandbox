@@ -21,7 +21,7 @@ class Net:
         self.name = name
         broker("network.create", name=name, outbound=False)
         self.docker = docker("network", "ls", "--format", "{{.Name}}", "--filter", f"name={name}")[1]
-        self.subnet = json.loads(docker("network", "inspect", self.docker)[1])[0]["IPAM"]["Config"][0]["Subnet"].rsplit(".", 1)[0] + "."
+        self.subnet = json.loads(docker("network", "inspect", self.docker)[1])[0]["IPAM"]["Config"][0]["Subnet"]
 
     def add(self, container):
         broker("network.connect", network=self.name, id=docker("inspect", "-f", "{{.Id}}", container)[1])
@@ -53,6 +53,8 @@ class Guest:
         self.process = run.plugin.call("start_process", name=f"broker-{n}", command=["python3", "-I", "-c", RELAY, SECRET, self.agents.subnet, at])
         self.reached.add(self.process)
         self.relay = self.agents.add(self.process)
+        if not until(lambda: f"relay at {self.relay}" in docker("logs", self.process)[1], 30 * SLOW):
+            raise RuntimeError(f"the relay is not at {self.relay}: {docker('logs', self.process)[1]}")
         run.register(self.agent, ["sleep", "86400"], outbound=True, user=str(UID))
         self.agents.add(self.agent)
         self.put("/tmp/client.py", CLIENT)

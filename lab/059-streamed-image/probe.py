@@ -25,7 +25,8 @@ try:
     sum_ = docker("exec", g.agent, "sh", "-c", "sha256sum /base/debian.qcow2 | cut -c1-64")[1]
     say("sent:", said := g.send(URL, sum_))
     last = clock()
-    verdict(f'"sha256": "{sum_}", "ok": true' in said, "the image arrived unchanged")
+    if not verdict(f'"sha256": "{sum_}", "ok": true' in said, "the image arrived unchanged"):
+        raise SystemExit(1)
     up = g.login(clock() - g.began + 120 * SLOW)
     took = clock() - last
     say(*[e for e in g.events() if e["what"] in ("received", "checked")])

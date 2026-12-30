@@ -15,8 +15,8 @@ docker run --rm -v $L-v:/v $I chmod 777 /v
 bad=0
 for n in 1 2 3; do
   docker rm -f $L-vm $L-process >/dev/null 2>&1 || true
-  docker run -d --name $L-vm --network $L-reached --ip 10.213.250.18 --user 1234:1234 --cap-drop ALL --security-opt no-new-privileges -v $L-v:/v -v "$PWD/../kvm-host:/lab:ro" $I python3 -I /lab/vm.py '{"image": "stream", "subnet": "10.213.250.1", "only_receive": true}' - >/dev/null
-  docker run -d --name $L-process --network $L-agents --ip 10.213.250.3 --user 1234:1234 --cap-drop ALL --security-opt no-new-privileges -v "$PWD:/lab:ro" $I python3 -I /lab/relay.py s3cret 10.213.250.3 10.213.250.18 >/dev/null
+  docker run -d --name $L-vm --network $L-reached --ip 10.213.250.18 --user 1234:1234 --cap-drop ALL --security-opt no-new-privileges -v $L-v:/v -v "$PWD/../kvm-host:/lab:ro" $I python3 -I /lab/vm.py '{"image": "stream", "subnet": "10.213.250.16/28", "only_receive": true}' - >/dev/null
+  docker run -d --name $L-process --network $L-agents --ip 10.213.250.3 --user 1234:1234 --cap-drop ALL --security-opt no-new-privileges -v "$PWD:/lab:ro" $I python3 -I /lab/relay.py s3cret 10.213.250.0/28 10.213.250.18 >/dev/null
   docker network connect $L-reached $L-process
   until docker logs $L-vm 2>&1 | grep -q listening && docker logs $L-process 2>&1 | grep -q relay; do sleep 0.2; done
   said=$(docker exec $L-agent python3 -I /lab/vm-client.py 10.213.250.3 s3cret send http://$L-web/disk.img "$SUM")

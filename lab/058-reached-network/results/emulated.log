@@ -1,0 +1,33 @@
+# 2026-12-30T17:53:39Z 058-reached-network/probe.py ; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 17:11 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+the network: {'Internal': True, 'Options': {'com.docker.network.bridge.gateway_mode_ipv4': 'isolated', 'com.docker.network.bridge.gateway_mode_ipv6': 'isolated'}, 'EnableIPv6': False} [{'Subnet': '10.213.0.0/28'}]
+the VM's container is at {'cs-1000-23f965cd-2e4a45d0-out': '10.213.0.114', 'cs-1000-lab-reached': '10.213.0.2'}; the process's at {'cs-1000-23f965cd-own': '10.213.0.40', 'cs-1000-23f965cd-own-out': '10.213.0.50', 'cs-1000-lab-reached': '10.213.0.1'}
+PASS  the guest is up in the registered container
+PASS  its members: ['/claude-sandbox-plugin-23f965cd-virtualization-broker', '/lab-vm-58']
+PASS  SSH from the process's container into the guest: ['6.12.123-0-virt', 'tick 0']
+PASS  at the start: control, the process itself: CONNECTED b'SSH-2.0-dropbear_202'
+PASS  at the start: the agent's container's stand-in: no: TimeoutError timed out
+PASS  at the start: a container of another run: no: TimeoutError timed out
+PASS  at the start: another run's plugin's process: no: TimeoutError timed out
+PASS  at the start: the host, as the user: no: TimeoutError timed out
+PASS  at the start: the host, as nobody: no: TimeoutError timed out
+PASS  at the start: the host, as root: no: TimeoutError timed out
+PASS  at the start: the VM container's outbound address, from the host, which reaches it: no: ConnectionRefusedError [Errno 111] Connection refused
+PASS  the session is up after 601 s, 119 lines in order, the longest pause between two 5.1 s
+PASS  at the end: control, the process itself: CONNECTED b'SSH-2.0-dropbear_202'
+PASS  at the end: the agent's container's stand-in: no: TimeoutError timed out
+PASS  at the end: a container of another run: no: TimeoutError timed out
+PASS  at the end: another run's plugin's process: no: TimeoutError timed out
+PASS  at the end: the host, as the user: no: TimeoutError timed out
+PASS  at the end: the host, as nobody: no: TimeoutError timed out
+PASS  at the end: the host, as root: no: TimeoutError timed out
+PASS  at the end: the VM container's outbound address, from the host, which reaches it: no: ConnectionRefusedError [Errno 111] Connection refused
+network.remove: {}
+PASS  nothing is left
+exit 0: 0 failed

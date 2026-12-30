@@ -27,15 +27,17 @@ under names that start with `lab-`, and removes them; the images `kvmlab-base`, 
 
 ### Its crashes
 
-The emulated host's kernel went down three times while guests ran. No guest or container was seen to do anything unusual before.
+The emulated host's kernel went down four times while guests ran. No guest or container was seen to do anything unusual before.
 
 | | Setting of the emulated host | What ran | How it ended |
 |---|---|---|---|
 | 1 | as it comes | three guests at once | it reset itself, without a word |
 | 2 | as it comes | the second of 056's starts, alone | `Kernel panic: corrupted stack end detected inside scheduler`, in a QEMU thread that had just left KVM ([trace](results/panic-2.log)) |
 | 3 | `kvm_amd vgif=0` | two Debian guests, after 15 tiny ones had gone well | the same panic ([trace](results/panic-3.log)) |
+| 4 | `vgif=0`, transparent huge pages off | a third guest starting beside two Debian ones | the same panic ([trace](results/panic-4.log)) |
 
-Tried besides: with `kvm_amd npt=0` no guest boots; with all emulated CPUs in one thread a boot takes more than 100 s. THPRESULT
+Tried besides: with `kvm_amd npt=0` no guest boots; with all emulated CPUs in one thread a boot takes more than 100 s. Huge pages off was a guess at the cause; the fourth crash refuted it. In between, two Debian guests ran for more than 30 minutes without a crash, so most fell while a guest was starting. From then on
+each probe ran alone, and was tried again where the host went down; the logs of such tries are kept as `results/emulated-cut-short-*.log`.
 
 GRUB does not start Debian in there: it resets the guest, whatever CPU model the guest has. So Debian's own kernel and initrd are started by QEMU ([direct.sh](direct.sh)); disk, cloud-init and SSH are the image's.
 

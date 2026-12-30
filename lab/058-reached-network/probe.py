@@ -17,10 +17,10 @@ SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 600
 NET, VM, PORT = "lab-reached", "lab-vm-58", 2222
 # Waits for the network that is put on it after its start, then listens on that address alone; QEMU's control socket is none of TCP.
 BOOT = f'''
-import os, re, sys, time
+import ipaddress, os, re, sys, time
 subnet = sys.argv[1]
 while True:
-    found = [a for a in re.findall(r"\\|-- (\\S+)\\n\\s+/32 host LOCAL", open("/proc/net/fib_trie").read()) if a.startswith(subnet)]
+    found = [a for a in re.findall(r"\\|-- (\\S+)\\n\\s+/32 host LOCAL", open("/proc/net/fib_trie").read()) if ipaddress.ip_address(a) in ipaddress.ip_network(subnet)]
     if found: break
     time.sleep(0.2)
 print("address", found[0], flush=True)
@@ -50,7 +50,7 @@ try:
     broker("network.create", name=NET, outbound=False)
     docker_net = docker("network", "ls", "--format", "{{.Name}}", "--filter", f"name={NET}")[1]
     its = json.loads(docker("network", "inspect", docker_net)[1])[0]
-    subnet = its["IPAM"]["Config"][0]["Subnet"].rsplit(".", 1)[0] + "."
+    subnet = its["IPAM"]["Config"][0]["Subnet"]
     say("the network:", {k: its[k] for k in ("Internal", "Options", "EnableIPv6")}, its["IPAM"]["Config"])
     sh("sh", "-c", "rm -f /tmp/lab58 /tmp/lab58.pub; ssh-keygen -q -t ed25519 -N '' -f /tmp/lab58")
     public = Path("/tmp/lab58.pub").read_text().split()[1]

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The program in the VM's container (059, 061, 063, 064), handed over as text: vm.py SPEC CHECK. SPEC, JSON:
     image      "base": a qcow2 overlay in the volume /v over the image's own /base/debian.qcow2; "stream": received at port 7000 of the address on `subnet`: a JSON line {size, sha256}, then the bytes
-    subnet     the start of the addresses of the network with the broker: it waits until it is on it, and listens there alone
+    subnet     the network with the broker (its CIDR): it waits until it is on it, and listens there alone
     user_key, host_key, host_pub     the agent's public key; the VM's host key, private and public
     user_data  the agent's own cloud-config, or null; memory, cpus, disk_gb; limit_as: bytes of address space for QEMU, or null
     direct     the image's own kernel started by QEMU and not by its boot loader: on the emulated host alone, whose SVM GRUB does not survive
 CHECK is the text of 060's check.py. The standard library alone."""
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -26,7 +27,7 @@ def say(what, **more):
 def on(subnet):
     while True:
         for a in re.findall(r"\|-- (\S+)\n\s+/32 host LOCAL", open("/proc/net/fib_trie").read()):
-            if a.startswith(subnet):
+            if ipaddress.ip_address(a) in ipaddress.ip_network(subnet):
                 return a
         time.sleep(0.2)
 

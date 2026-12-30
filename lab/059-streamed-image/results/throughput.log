@@ -1,8 +1,8 @@
-# 2026-12-30T15:34:11Z nested Docker 29.10.2 in a Sysbox sandbox, 8 CPUs, load 10.61 11.91 9.38
-stream 1: {"bytes": 2147483648, "seconds": 8.22, "MB_s": 261.2, "answer": {"sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c", "ok": true}}
-{"at": 247185.47, "what": "received", "bytes": 2147483648, "seconds": 8.22, "MB_s": 261.3, "sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c"}
-stream 2: {"bytes": 2147483648, "seconds": 8.07, "MB_s": 266.1, "answer": {"sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c", "ok": true}}
-{"at": 247196.36, "what": "received", "bytes": 2147483648, "seconds": 8.07, "MB_s": 266.3, "sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c"}
-stream 3: {"bytes": 2147483648, "seconds": 8.05, "MB_s": 266.7, "answer": {"sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c", "ok": true}}
-{"at": 247206.78, "what": "received", "bytes": 2147483648, "seconds": 8.05, "MB_s": 266.7, "sha256": "afacb49d952124be75ca9df254923e4a00e7d0f1012d1d000a8c142eb775f56c"}
+# 2026-12-30T17:53:29Z nested Docker 29.10.2 in a Sysbox sandbox, 8 CPUs, load 6.27 7.08 7.26
+stream 1: {"bytes": 2147483648, "seconds": 8.26, "MB_s": 260.0, "answer": {"sha256": "eea3717d7c92bfcb270001e8b1c09cf50d1ecddbc2d97b905fe1564d61a6b3a9", "ok": true}}
+{"at": 255541.43, "what": "received", "bytes": 2147483648, "seconds": 8.26, "MB_s": 260.0, "sha256": "eea3717d7c92bfcb270001e8b1c09cf50d1ecddbc2d97b905fe1564d61a6b3a9"}
+stream 2: {"bytes": 2147483648, "seconds": 8.46, "MB_s": 253.7, "answer": {"sha256": "eea3717d7c92bfcb270001e8b1c09cf50d1ecddbc2d97b905fe1564d61a6b3a9", "ok": true}}
+{"at": 255552.53, "what": "received", "bytes": 2147483648, "seconds": 8.46, "MB_s": 253.8, "sha256": "eea3717d7c92bfcb270001e8b1c09cf50d1ecddbc2d97b905fe1564d61a6b3a9"}
+stream 3: {"bytes": 2147483648, "seconds": 8.23, "MB_s": 261.1, "answer": {"sha256": "eea3717d7c92bfcb270001e8b1c09cf50d1ecddbc2d97b905fe1564d61a6b3a9", "ok": true}}
+{"at": 255562.29, "what": "received", "bytes": 2147483648, "seconds": 8.22, "MB_s": 261.1, "sha256": "eea3717d7c92bfcb270001e8b1c09cf50d1ecddbc2d97b905fe1564d61a6b3a9"}
 exit 0

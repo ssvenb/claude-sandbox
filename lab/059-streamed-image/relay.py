@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """In the plugin's process's container: relay.py SECRET SUBNET VM_ADDRESS. Listens on its address on the agent's network, port 7001; a connection says `SECRET PORT\\n`, and is then joined with that port of the VM's container.
 It copies the bytes and reads nothing of them, as gcp-vm's relay does. The standard library alone."""
+import ipaddress
 import re
 import socket
 import sys
@@ -39,7 +40,7 @@ def serve(c, secret, vm):
 
 
 secret, subnet, vm = sys.argv[1:]
-while not (at := [a for a in re.findall(r"\|-- (\S+)\n\s+/32 host LOCAL", open("/proc/net/fib_trie").read()) if a.startswith(subnet)]):
+while not (at := [a for a in re.findall(r"\|-- (\S+)\n\s+/32 host LOCAL", open("/proc/net/fib_trie").read()) if ipaddress.ip_address(a) in ipaddress.ip_network(subnet)]):
     time.sleep(0.2)
 server = socket.create_server((at[0], 7001))
 print("relay at", at[0], flush=True)

@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "kvm-host"
 sys.path.insert(0, str(HERE))
-from host import IMAGE, SLOW, UID, Run, broker, clock, docker, done, environment, image, kvm_gid, say, sh, there, until, verdict  # noqa: E402
+from host import IMAGE, SLOW, STATE, UID, Run, broker, clock, docker, done, environment, image, kvm_gid, note, say, sh, there, until, verdict  # noqa: E402
 
 SECONDS = int(sys.argv[1]) if len(sys.argv) > 1 else 600
 NET, VM, PORT = "lab-reached", "lab-vm-58", 2222
@@ -47,13 +47,14 @@ try:
     others = b.plugin.call("start_process", name="broker", command=["sleep", "86400"])
     for r, name in ((a, "lab-agents-stand-in"), (b, "lab-other-runs")):
         r.register(name, ["sleep", "86400"], outbound=True, user=str(UID))
+    note("networks", NET)
     broker("network.create", name=NET, outbound=False)
-    docker_net = docker("network", "ls", "--format", "{{.Name}}", "--filter", f"name={NET}")[1]
+    docker_net = f"cs-{UID}-{NET}"  # as the broker names it for Docker
     its = json.loads(docker("network", "inspect", docker_net)[1])[0]
     subnet = its["IPAM"]["Config"][0]["Subnet"]
     say("the network:", {k: its[k] for k in ("Internal", "Options", "EnableIPv6")}, its["IPAM"]["Config"])
-    sh("sh", "-c", "rm -f /tmp/lab58 /tmp/lab58.pub; ssh-keygen -q -t ed25519 -N '' -f /tmp/lab58")
-    public = Path("/tmp/lab58.pub").read_text().split()[1]
+    sh("sh", "-c", f"rm -f {STATE}/lab58 {STATE}/lab58.pub; ssh-keygen -q -t ed25519 -N '' -f {STATE}/lab58")
+    public = (STATE / "lab58.pub").read_text().split()[1]
     a.register(VM, ["python3", "-I", "-c", BOOT, subnet, public], features=["kvm"], user=f"{UID}:{kvm_gid(a)}", outbound=True)
     broker("network.connect", network=NET, id=docker("inspect", "-f", "{{.Id}}", process)[1])
     broker("network.connect", network=NET, id=docker("inspect", "-f", "{{.Id}}", VM)[1])
@@ -61,7 +62,7 @@ try:
     say(f"the VM's container is at {all_}; the process's at {address(process, NET)[1]}")
     if not verdict(until(lambda: "GUEST-SSH" in docker("logs", VM)[1], 60 * SLOW, 0.5), "the guest is up in the registered container"):
         say(docker("logs", VM)[1][-600:])
-    subprocess.run(["sudo", "docker", "exec", "-i", process, "sh", "-c", "umask 077; cat > /tmp/key"], input=Path("/tmp/lab58").read_bytes(), check=True)
+    subprocess.run(["sudo", "docker", "exec", "-i", process, "sh", "-c", "umask 077; cat > /tmp/key"], input=(STATE / "lab58").read_bytes(), check=True)
     ssh = ["sudo", "docker", "exec", process, "ssh", "-i", "/tmp/key", "-p", str(PORT), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/tmp/known", "-o", "LogLevel=ERROR", f"root@{at}"]
     members = [docker("inspect", "-f", "{{.Name}}", i)[1] for i in json.loads(docker("network", "inspect", docker_net)[1])[0]["Containers"]]
     verdict(sorted(m.strip("/") for m in members) == sorted([process, VM]), f"its members: {members}")

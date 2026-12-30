@@ -18,7 +18,7 @@ say("#", "nested here:", sh("sh", "-c", "cat /sys/module/kvm_*/parameters/nested
 run, guests = Run(64), []
 try:
     image(run)
-    g = Guest(run, 7, memory=1536)
+    g = Guest(run, 20, memory=1536)
     guests.append(g)
     if not verdict(g.login(60 * SLOW) is not None, "the VM is up"):
         g.why()

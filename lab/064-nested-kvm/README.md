@@ -36,12 +36,12 @@ put into the group `kvm`; first the lab's tiny guest, then Debian's cloud image 
 
 ## Results (observed)
 
-[results/emulated-cut-short-1.log](results/emulated-cut-short-1.log): the guest has `/dev/kvm`, `0660 root:kvm`, by `kvm_amd` of Debian's cloud kernel, with nesting on in there too. QEMU was installed. The emulated host then reset itself before any result of a
-guest within the guest. [The second try](results/emulated-try-2.log) did not start: a container of the first still had its name. No third was made, since it could not have decided the assumption.
+[results/emulated-cut-short-1.log](results/emulated-cut-short-1.log): the guest has `/dev/kvm`, `0660 root:kvm`, by `kvm_amd` of Debian's cloud kernel, with nesting on in there too. QEMU was installed. The tiny guest was started in it at 19:02:54 and
+**gave no result in the 8 minutes** until the emulated host reset itself, soon after 19:11:08 ([its records](../kvm-host/results/timeline.log)). [The second try](results/emulated-try-2.log) did not start: a container of the first still had its name. No third was made, since it could not have decided the assumption.
 
 ## Verdict
 
-**Inconclusive.** The device is there; that a user of the guest opens it and boots a guest with it was **not** seen, nor its time. The assumption is about the user's host, an Intel machine that is itself a virtual one, which nothing here stands for.
+**Inconclusive.** The device is there; that a user of the guest opens it and boots a guest with it was **not** seen, nor its time; the one that was tried hung or was very slow. The assumption is about the user's host, an Intel machine that is itself a virtual one, which nothing here stands for.
 
 ## Limits
 

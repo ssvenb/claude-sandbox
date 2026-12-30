@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from host import IMAGE, SLOW, UID, broker, clock, docker, image, kvm_gid, say, sh, there, until
+from host import IMAGE, SLOW, STATE, UID, broker, clock, docker, image, kvm_gid, note, say, sh, there, until
 
 LAB = Path(__file__).resolve().parents[1]
 CHECK, VM = (LAB / "060-hostile-images/check.py").read_text(), (LAB / "kvm-host/vm.py").read_text()
@@ -19,8 +19,9 @@ class Net:
 
     def __init__(self, name):
         self.name = name
+        note("networks", name)
         broker("network.create", name=name, outbound=False)
-        self.docker = docker("network", "ls", "--format", "{{.Name}}", "--filter", f"name={name}")[1]
+        self.docker = f"cs-{UID}-{name}"  # as the broker names it for Docker
         self.subnet = json.loads(docker("network", "inspect", self.docker)[1])[0]["IPAM"]["Config"][0]["Subnet"]
 
     def add(self, container):
@@ -32,8 +33,8 @@ class Net:
 
 
 def key(name):
-    sh("sh", "-c", f"rm -f /tmp/{name} /tmp/{name}.pub; ssh-keygen -q -t ed25519 -N '' -C lab -f /tmp/{name}")
-    return Path(f"/tmp/{name}").read_text(), Path(f"/tmp/{name}.pub").read_text().strip()
+    sh("sh", "-c", f"rm -f {STATE}/{name} {STATE}/{name}.pub; ssh-keygen -q -t ed25519 -N '' -C lab -f {STATE}/{name}")
+    return (STATE / name).read_text(), (STATE / f"{name}.pub").read_text().strip()
 
 
 class Guest:

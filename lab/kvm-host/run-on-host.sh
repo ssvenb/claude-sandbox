@@ -9,5 +9,6 @@ PY=$(command -v python3.13 || command -v python3); "$PY" -c 'import ssl; exit(no
 sudo docker image inspect kvmlab-base >/dev/null 2>&1 || "$HERE/image.sh"
 mkdir -p "$E/results"
 export PYTHONDONTWRITEBYTECODE=1
+trap '"$HERE/clean.sh" || echo "== something is left: $HERE/clean.sh tries again"' EXIT; trap 'exit 130' INT TERM  # however the probe ends
 { echo "# $(date -u +%FT%TZ) $(basename "$E")/$P $*; LAB_SLOW=${LAB_SLOW:-1}"; "$PY" -I -c 'import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")' "$HERE" "$E/$P" "$@"; } 2>&1 | tee "$E/results/${LAB_RESULT:-host.log}"
 exit "${PIPESTATUS[0]}"

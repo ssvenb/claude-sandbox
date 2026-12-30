@@ -8,6 +8,7 @@ Run as the sandbox's user, who may use sudo (root alone reads the stack's servic
     SLOW                        how many times slower this machine is than one with KVM (LAB_SLOW; 1): it multiplies how long is waited, and is no part of what is measured"""
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -22,6 +23,15 @@ IMAGE = "claude-sandbox-kvmlab"
 KEY = subprocess.run(["sudo", "cat", f"/var/lib/claude-sandbox/{UID}/service.key"], capture_output=True, check=True).stdout
 clock = time.monotonic
 bad = []
+STATE = Path(f"/tmp/kvmlab-{UID}")  # what the lab has made, noted before it is made, and its SSH keys: clean() goes by this alone
+STATE.mkdir(mode=0o700, exist_ok=True)
+if STATE.is_symlink() or STATE.stat().st_uid != UID:
+    sys.exit(f"{STATE} is not yours")
+
+
+def note(what, name):
+    with open(STATE / what, "a") as f:
+        f.write(name + "\n")
 
 
 def say(*words):
@@ -76,6 +86,7 @@ def broker(op, **args):
 class Run:
     def __init__(self, n):
         self.id = f"{0xab0000 + n:06x}-{os.getpid():08x}"
+        note("runs", self.id)
         self.driver = Wire("sandbox", token("driver", KEY))
         self.driver.call("open_run", run=self.id, env={"RUN_ID": self.id[:6], "PATH": os.environ["PATH"]}, agent="lab", plugins=[{"name": "virtualization", "sibling": False}])
         self.held = Wire("sandbox", token("driver", KEY))
@@ -109,6 +120,35 @@ class Run:
                 self.driver.call(op, run=self.id)
             except Error as e:
                 say(f"{op}: {e}")
+
+
+def clean():
+    """Whatever the lab's probes have left, however they ended: the runs, containers, volumes and networks that note() has, by their exact names, and the SSH keys. Nothing else is looked for."""
+    noted = lambda what: list(dict.fromkeys((STATE / what).read_text().split())) if (STATE / what).exists() else []  # noqa: E731
+    left, driver = [], Wire("sandbox", token("driver", KEY)) if noted("runs") else None
+    for run in noted("runs"):
+        for op in ("close_run", "forget_run"):
+            try:
+                driver.call(op, run=run)  # its containers go with it, then its volumes
+            except Error:
+                pass  # it is closed, or gone, already
+        mine = lambda: docker("ps", "-aq", "--no-trunc", "--filter", f"label=claude-sandbox.run={run}")[1].split()  # noqa: B023, E731
+        if not until(lambda: not mine(), 30):
+            docker("rm", "-f", *mine())
+        left += mine()
+    networks = {n["name"] for n in broker("network.list")} if noted("networks") else set()
+    for name in noted("networks"):
+        if name in networks:
+            try:
+                broker("network.remove", network=name)
+            except RuntimeError as e:
+                left.append(str(e))
+    if left:
+        say("clean: STILL THERE:", left)
+        return False
+    shutil.rmtree(STATE)
+    say("clean: nothing of the lab's runs is left")
+    return True
 
 
 def image(run):

@@ -112,7 +112,7 @@ class Run:
 
 
 def image(run):
-    built = run.port("image.build", name=IMAGE, recipe="FROM kvmlab-base\n")
+    built = run.port("image.build", name=IMAGE, recipe=f"FROM kvmlab-base\nRUN echo lab:x:{UID}:{GID}::/tmp:/bin/sh >> /etc/passwd\n")  # ssh refuses a uid without an entry
     if built["exit"]:
         raise RuntimeError(built["output"])
 

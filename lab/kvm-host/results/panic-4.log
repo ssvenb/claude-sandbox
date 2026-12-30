@@ -1,0 +1,60 @@
+[ 2365.788431] veth36d395c: entered promiscuous mode
+[ 2366.285089] eth0: renamed from vethead97b3
+[ 2366.326016] br-ffde9fac19bf: port 1(veth36d395c) entered blocking state
+[ 2366.329064] br-ffde9fac19bf: port 1(veth36d395c) entered forwarding state
+[ 2369.952447] br-aa572373f4b3: port 2(vethdd6ca46) entered blocking state
+[ 2369.956463] br-aa572373f4b3: port 2(vethdd6ca46) entered disabled state
+[ 2369.964621] vethdd6ca46: entered allmulticast mode
+[ 2369.972642] vethdd6ca46: entered promiscuous mode
+[ 2370.010688] eth1: renamed from veth943648d
+[ 2370.036437] br-aa572373f4b3: port 2(vethdd6ca46) entered blocking state
+[ 2370.039470] br-aa572373f4b3: port 2(vethdd6ca46) entered forwarding state
+[ 2382.388215] Kernel panic - not syncing: corrupted stack end detected inside scheduler
+[ 2382.391826] CPU: 0 UID: 1000 PID: 52322 Comm: qemu-system-x86 Not tainted 6.12.122+deb13-amd64 #1  Debian 6.12.122-1
+[ 2382.394981] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS 1.16.3-debian-1.16.3-2 04/01/2014
+[ 2382.397949] Call Trace:
+[ 2382.401248]  <TASK>
+[ 2382.404075]  dump_stack_lvl+0x5d/0x80
+[ 2382.407088]  vpanic+0xc5/0x283
+[ 2382.409351]  panic+0x6c/0x6c
+[ 2382.411406]  ? kvm_vcpu_ioctl+0x1a2/0x960 [kvm]
+[ 2382.414199]  __schedule+0xbe0/0xbe0
+[ 2382.416452]  schedule+0x27/0xc0
+[ 2382.418828]  syscall_exit_to_user_mode+0x107/0x1b0
+[ 2382.421294]  do_syscall_64+0x93/0x1b0
+[ 2382.423512]  ? kvm_arch_vcpu_put+0x15f/0x1a0 [kvm]
+[ 2382.426158]  ? vcpu_put+0x22/0x50 [kvm]
+[ 2382.428591]  ? kvm_arch_vcpu_ioctl_run+0x9db/0x1760 [kvm]
+[ 2382.431221]  ? kvm_vcpu_ioctl+0x1a2/0x960 [kvm]
+[ 2382.433753]  ? __seccomp_filter+0x30c/0x520
+[ 2382.435981]  ? kvm_on_user_return+0x64/0x90 [kvm]
+[ 2382.438384]  ? fire_user_return_notifiers+0x37/0x60
+[ 2382.440502]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 2382.442950]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[ 2382.445142]  ? do_syscall_64+0x93/0x1b0
+[ 2382.447130]  ? kvm_vcpu_ioctl+0x1a2/0x960 [kvm]
+[ 2382.449501]  ? __seccomp_filter+0x30c/0x520
+[ 2382.451455]  ? kvm_on_user_return+0x64/0x90 [kvm]
+[ 2382.453828]  ? fire_user_return_notifiers+0x37/0x60
+[ 2382.455782]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 2382.457995]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[ 2382.460809]  ? do_syscall_64+0x93/0x1b0
+[ 2382.463176]  ? kvm_on_user_return+0x64/0x90 [kvm]
+[ 2382.465527]  ? fire_user_return_notifiers+0x37/0x60
+[ 2382.467805]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 2382.469999]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[ 2382.472120]  ? do_syscall_64+0x93/0x1b0
+[ 2382.474161]  ? do_user_addr_fault+0x367/0x650
+[ 2382.476332]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 2382.478764]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+[ 2382.481458] RIP: 0033:0x7f03b36b759b
+[ 2382.484153] Code: 00 48 89 44 24 18 31 c0 48 8d 44 24 60 c7 04 24 10 00 00 00 48 89 44 24 08 48 8d 44 24 20 48 89 44 24 10 b8 10 00 00 00 0f 05 <89> c2 3d 00 f0 ff ff 77 1c 48 8b 44 24 18 64 48 2b 04 25 28 00 00
+[ 2382.489706] RSP: 002b:00007f03b1ead430 EFLAGS: 00000246 ORIG_RAX: 0000000000000010
+[ 2382.493343] RAX: 0000000000000000 RBX: 0000559f228cad60 RCX: 00007f03b36b759b
+[ 2382.496024] RDX: 0000000000000000 RSI: 000000000000ae80 RDI: 000000000000000b
+[ 2382.498646] RBP: 000000000000ae80 R08: 0000000000000000 R09: 0000000000000000
+[ 2382.501255] R10: 0000000000000000 R11: 0000000000000246 R12: 0000000000000000
+[ 2382.503623] R13: 0000000000000001 R14: 0000000000000080 R15: 0000000000000000
+[ 2382.506253]  </TASK>
+[ 2382.510884] Kernel Offset: 0xc400000 from 0xffffffff81000000 (relocation range: 0xffffffff80000000-0xffffffffbfffffff)
+[ 2382.513957] ---[ end Kernel panic - not syncing: corrupted stack end detected inside scheduler ]---

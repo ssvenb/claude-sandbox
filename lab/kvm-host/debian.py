@@ -10,6 +10,7 @@ LAB = Path(__file__).resolve().parents[1]
 CHECK, VM = (LAB / "060-hostile-images/check.py").read_text(), (LAB / "kvm-host/vm.py").read_text()
 RELAY, CLIENT = ((LAB / f"059-streamed-image/{n}.py").read_text() for n in ("relay", "vm-client"))
 SECRET = "0123456789abcdef"
+DIRECT = os.environ.get("LAB_DIRECT") == "1"  # vm.py, `direct`
 CPUS = int(os.environ.get("LAB_CPUS", "2"))  # 1 on the emulated host: README.md, "The emulated host"
 
 
@@ -44,7 +45,7 @@ class Guest:
         private, public = key(f"labuser{n}")
         host, self.host_pub = key(f"labhost{n}")
         volume = run.plugin.call("plugin_volume", name=f"vm-{n}")
-        spec = {"image": image, "subnet": self.reached.subnet, "user_key": public, "host_key": host, "host_pub": self.host_pub, "user_data": user_data, "memory": memory, "cpus": cpus, "disk_gb": disk_gb, "limit_as": limit_as}
+        spec = {"image": image, "subnet": self.reached.subnet, "user_key": public, "host_key": host, "host_pub": self.host_pub, "user_data": user_data, "memory": memory, "cpus": cpus, "disk_gb": disk_gb, "limit_as": limit_as, "direct": DIRECT}
         self.began = clock()
         run.register(self.name, ["python3", "-I", "-c", VM, json.dumps(spec), CHECK], features=["kvm"], user=f"{UID}:{kvm_gid(run)}", outbound=True,
                      mounts=[{"source": {"volume": volume}, "target": "/v", "readonly": False}])
@@ -76,13 +77,18 @@ class Guest:
 
     def login(self, within):
         """Seconds from the container's start to the first SSH login; None where there was none within `within`."""
-        return clock() - self.began if until(lambda: self.ssh("true", 60 * SLOW)[0] == 0, within, 1) else None
+        def one():
+            code, self.said = self.ssh("true", 60 * SLOW)
+            if "No user exists" in self.said or "verification failed" in self.said or "Permission denied" in self.said and clock() - self.began > 30 * SLOW:
+                raise RuntimeError(f"no login will come: {self.said}")
+            return code == 0
+        return clock() - self.began if until(one, within - (clock() - self.began), 1) else None
 
     def events(self):
         return [json.loads(x) for x in docker("logs", self.name)[1].splitlines() if x.startswith("{")]
 
     def why(self):
-        say(docker("logs", self.name)[1][-800:], docker("exec", self.name, "tail", "-c", "800", "/tmp/console")[1], docker("logs", self.process)[1][-300:])
+        say(getattr(self, "said", ""), docker("logs", self.name)[1][-800:], docker("exec", self.name, "tail", "-c", "800", "/tmp/console")[1], docker("logs", self.process)[1][-300:])
 
     def gone(self):
         ok = until(lambda: not there(self.name) and not there(self.process), 30 * SLOW)

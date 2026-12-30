@@ -26,7 +26,7 @@ try:
     say("sent:", said := g.send(URL, sum_))
     last = clock()
     verdict(f'"sha256": "{sum_}", "ok": true' in said, "the image arrived unchanged")
-    up = until(lambda: g.ssh("true", 60 * SLOW)[0] == 0, 120 * SLOW, 1)
+    up = g.login(clock() - g.began + 120 * SLOW)
     took = clock() - last
     say(*[e for e in g.events() if e["what"] in ("received", "checked")])
     if not verdict(up, f"SSH login, strict host key checking, {took:.1f} s after the last byte"):

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """ASM-86: a program that a plugin started with start_process registers the VM's container with the token it was handed; how long after the run's session ended the container is gone, the program alive, killed before, or its run's
-connection simply gone. Docker itself is asked whether it is there."""
+connection simply gone. Docker itself is asked whether it is there.
+
+    probe.py [ROUND…]     1 to 5; all without"""
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "kvm-host"
 sys.path.insert(0, str(HERE))
-from host import IMAGE, SLOW, UID, Run, clock, docker, done, environment, image, kvm_gid, say, there, until, verdict  # noqa: E402
+from host import IMAGE, SLOW, UID, Run, clock, docker, done, environment, image, kvm_gid, say, sh, there, until, verdict  # noqa: E402
 
 # What runs in the plugin's process's container: the lab's client, then the call with the token the product mounted there.
 PROGRAM = (HERE / "cs.py").read_text() + '''
@@ -41,12 +44,17 @@ def one(n, how):
             until(lambda: docker("inspect", "-f", "{{.State.Running}}", process)[1] != "true", 20)
             left = not until(lambda: not there(vm), 5)
             verdict(left, "  the process alone killed: 5 s later the VM's container is still there (the run is open)")
-        t = clock()
+        t, began = clock(), time.time()
         run.drop() if how == "connection gone" else run.end()
         answered = clock() - t
         gone = until(lambda: not there(vm), 60, 0.05)
         took = clock() - t
-        verdict(gone and took < 10, f"  {how}: {vm} gone {took:.1f} s after the session's end was asked for (close_run answered after {answered:.1f} s)" if how != "connection gone" else f"  {how}: {vm} gone {took:.1f} s after the run's connection went")
+        if how == "connection gone":  # the session ends only once the service has given the run up, 8 to 10 s after its connection went (SVC-34): when, its log says
+            closed = sh("sudo", "journalctl", "-t", "claude-sandbox-sandbox", "-o", "short-unix", "--no-pager", "-g", f"{run.id}: closed")[1].split()
+            ended = float(closed[0]) - began
+            verdict(gone and took - ended < 10, f"  {how}: {vm} gone {took:.1f} s after the connection went, {took - ended:.1f} s after the session's end, which the service logged {ended:.1f} s after the connection went")
+        else:
+            verdict(gone and took < 10, f"  {how}: {vm} gone {took:.1f} s after the session's end was asked for (close_run answered after {answered:.1f} s)")
         until(lambda: not there(process), 30)
         verdict(not there(process), "  the process's own container is gone too")
     finally:
@@ -55,5 +63,6 @@ def one(n, how):
 
 environment()
 for n, how in enumerate(("process alive", "process alive", "process killed before", "process killed before", "connection gone"), 1):
-    one(n, how)
+    if len(sys.argv) < 2 or str(n) in sys.argv[1:]:
+        one(n, how)
 done()

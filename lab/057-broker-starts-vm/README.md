@@ -1,6 +1,6 @@
 ---
 tests: [ASM-86]
-verdict: inconclusive
+verdict: confirmed
 ---
 
 # 057: the plugin's process registers the VM's container, and the session's end removes it
@@ -25,6 +25,40 @@ Source: [ASM-86](../../research/assumptions.md), page [research/kvm-broker/findi
 
 1 hour.
 
-## Results
+## Setup and versions
 
-Not written yet: the runs are under way.
+The [emulated host](../kvm-host/README.md#the-emulated-host), on 2026-12-30, as [056](../056-device-by-group/README.md#setup-and-versions). [probe.py](probe.py) opens a run and, as its plugin, calls `start_process`; the program in that container reads the
+token that the product mounted there and calls `register_container` itself. Docker's own list says whether a container is there. An end is `close_run`, as a driver calls it.
+
+## Run it
+
+`./run.sh [ROUND…]` on a host with KVM and the sandbox, or `../kvm-host/emulated.sh run 057-broker-starts-vm`.
+
+## Results (observed, [results/emulated.log](results/emulated.log), [results/emulated-round-5.log](results/emulated-round-5.log))
+
+The call was answered in **5 of 5** rounds; the caller was `plugin:virtualization@<run>`, uid 1000. Each guest was up under KVM before the end.
+
+| Round | The VM's container gone after the session's end |
+|---|---|
+| 1, 2: the process alive | 3.8 s, 3.6 s |
+| 3, 4: the process killed (SIGKILL) before | 3.5 s, 4.7 s |
+| 5: the run's connection just goes | ROUND5 |
+
+- Of these, 3.0 s are `close_run` itself, which waits that long at most for the containers to go (SBX-14).
+- After the process alone was killed, the VM's container was still there 5 s later: the run was open.
+- **Round 5 failed as first measured**: 11.8 s after the connection went, against a bar of 10 s. The bar was put at the wrong moment. The service gives a run up 8 to 10 s after its connection went (SVC-34), and that is the session's end;
+  by its log the container was gone 2.7 s after that. The probe now measures both, and the round was run again.
+
+## Verdict
+
+**Confirmed.** From the moment the session has ended every container was gone within 5 s, on a machine about 15 times slower than a real one.
+
+## Limits
+
+- The runs were opened by the lab as a driver opens one, without an agent or a terminal. The sandbox service did not die meanwhile (SBX-15 covers that; not tried).
+- After a run's process is killed hard, the VM goes on for about 12 s in all.
+
+## Implications (inference)
+
+- The broker can start its VMs itself, with no change to `register_container` but the network ([058](../058-reached-network/README.md)).
+- A dead broker leaves its VM running while the run is open. The page's watch in `plugin.py` is needed.

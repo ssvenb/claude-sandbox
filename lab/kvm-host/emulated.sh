@@ -30,8 +30,8 @@ up)
   in_there 'cat > a.tar.gz' < a.tar.gz; push
   in_there 'sudo bash lab/kvm-host/setup.sh > setup.out 2>&1 && bash lab/kvm-host/product.sh > product.out 2>&1; tail -1 product.out' </dev/null ;;
 run)
-  push; shift; e=$1; shift; s=0
-  in_there "LAB_SLOW=${LAB_SLOW:-15} LAB_CPUS=${LAB_CPUS:-1} LAB_RESULT=emulated.log lab/$e/run.sh $*" </dev/null || s=$?
+  push; shift; e=$1; shift; s=0; in_there "bash lab/kvm-host/direct.sh" </dev/null
+  in_there "LAB_SLOW=${LAB_SLOW:-15} LAB_CPUS=${LAB_CPUS:-1} LAB_DIRECT=1 LAB_RESULT=emulated.log lab/$e/run.sh $*" </dev/null || s=$?
   mkdir -p "$LAB/$e/results"; in_there "cat lab/$e/results/emulated.log" </dev/null > "$LAB/$e/results/emulated.log"; exit $s ;;
 sh) shift; in_there "$@" ;;
 down) kill "$(cat "$VMDIR/qemu.pid")" || true; docker rm -f $H >/dev/null; rm -rf "$VMDIR" ;;

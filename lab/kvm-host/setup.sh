@@ -12,4 +12,5 @@ echo "50cde0e1124c2f028792ca66ab6b3949730ec38768dca1ef93d669802275ddd9  /tmp/sys
 apt-get install -y -qq --no-install-recommends docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-buildx-plugin iptables jq openssl git rsync fuse3 lsb-release /tmp/sysbox.deb
 usermod -aG docker lab
 docker info -f '{{.ServerVersion}} {{range $k, $v := .Runtimes}}{{$k}} {{end}}'
+echo "options kvm_amd vgif=0" > /etc/modprobe.d/kvm.conf; rmmod kvm_amd; modprobe kvm_amd  # README.md, "Its crashes"
 echo SETUP-DONE

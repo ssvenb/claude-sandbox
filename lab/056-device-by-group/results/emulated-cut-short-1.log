@@ -1,0 +1,24 @@
+# 2026-12-30T15:35:42Z 056-device-by-group/probe.py ; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 15:19 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+runtime.info answers kvm: 992; the user is 1000:1000; groups that the host's user has do not matter: only <uid>:<gid> is asked for
+PASS  beside them: a container with a Docker daemon that answers, under sysbox-runc running=true
+crw-rw---- 1 0 992 10, 232 Dec 30 15:37 /dev/kvm
+Uid: 1000 1000 1000 1000;Gid: 992 992 992 992;Groups: 992 ;CapEff: 0000000000000000;CapBnd: 0000000000000000;NoNewPrivs: 1;Seccomp: 2;
+         0          0 4294967295
+GUEST-UP kernel 6.12.123-0-virt, CPU flag hypervisor: 1, KVM guest: 1, 6.70 s
+[    6.976592] reboot: Restarting system
+its container: {'Runtime': 'runc', 'Privileged': False, 'CapAdd': None, 'CapDrop': ['ALL'], 'SecurityOpt': ['no-new-privileges'], 'Devices': [{'PathOnHost': '/dev/kvm', 'PathInContainer': '/dev/kvm', 'CgroupPermissions': 'rwm'}], 'GroupAdd': None, 'UsernsMode': '', 'NetworkMode': 'none'}
+start 1: guest up, 21.2 s from register_container to the container's end; beside: true
+start 2: guest up, 20.5 s from register_container to the container's end; beside: true
+start 3: guest up, 23.1 s from register_container to the container's end; beside: true
+start 4: guest up, 21.3 s from register_container to the container's end; beside: true
+start 5: guest up, 18.7 s from register_container to the container's end; beside: true
+start 6: guest up, 23.7 s from register_container to the container's end; beside: true
+start 7: guest up, 33.0 s from register_container to the container's end; beside: true
+start 8: guest up, 44.0 s from register_container to the container's end; beside: true

@@ -25,6 +25,22 @@ under names that start with `lab-`, and removes them; the images `kvmlab-base`, 
 | that QEMU with `-accel kvm` boots guests by the kernel's KVM | Intel's `kvm_intel`, or a real CPU's behaviour |
 | the networks, on a host that is no container | the user's own host, its firewall and its load |
 
+### Its crashes
+
+The emulated host's kernel went down three times while guests ran. No guest or container was seen to do anything unusual before.
+
+| | Setting of the emulated host | What ran | How it ended |
+|---|---|---|---|
+| 1 | as it comes | three guests at once | it reset itself, without a word |
+| 2 | as it comes | the second of 056's starts, alone | `Kernel panic: corrupted stack end detected inside scheduler`, in a QEMU thread that had just left KVM ([trace](results/panic-2.log)) |
+| 3 | `kvm_amd vgif=0` | two Debian guests, after 15 tiny ones had gone well | the same panic ([trace](results/panic-3.log)) |
+
+Tried besides: with `kvm_amd npt=0` no guest boots; with all emulated CPUs in one thread a boot takes more than 100 s. THPRESULT
+
+GRUB does not start Debian in there: it resets the guest, whatever CPU model the guest has. So Debian's own kernel and initrd are started by QEMU ([direct.sh](direct.sh)); disk, cloud-init and SSH are the image's.
+
+**Inferred, not proven:** the emulated SVM is at fault, which GRUB's failure shows to be incomplete, and not KVM or the design. A run on a real host has to show that.
+
 ## Files
 
 | File | What it is |

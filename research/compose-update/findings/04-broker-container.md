@@ -17,7 +17,7 @@ units go. It costs the rule that no container has Docker's socket, and four piec
 | A slip in the compose file | the test for STK-14 refuses any socket, host mount or capability | the test needs an exception, and a second container could slip through it |
 
 **Inference (high confidence):** the third row is no loss *compared with level 2*. There the registry's file already decides what root's Docker runs. It is a loss compared with today and with
-level 1. So the step that costs security is **from 1 to 2**, not from 2 to 3 ([options](../options.md#who-becomes-root)).
+level 1. The security is lost **on the way there**: from today to 1 the sandbox's secrets, from 1 to 2 the host; from 2 to 3 nothing more ([options](../options.md#who-becomes-root)).
 
 ## Which requirements it contradicts as written
 

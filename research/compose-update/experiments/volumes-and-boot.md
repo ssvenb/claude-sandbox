@@ -136,6 +136,50 @@ docker: Error response from daemon: cannot access path /var/lib/docker/volumes/e
 e2b
 ```
 
+<a id="e9"></a>
+## E9: a mount that lies inside another container's
+
+**Shows:** where the agent service can write, it can lead the sandbox service's mount to the credentials, from its next start on. With the home copies beside `agent/` it cannot. (Run after the review of 2026-12-30; an earlier run of the second half used the tree that the first had changed, and was corrected.)
+
+```bash
+#!/bin/bash
+# E9: a place that lies inside another container's: replaced by a link, and the same with both side by side
+docker volume create e9 >/dev/null
+v() { docker run --rm -v e9:/s busybox sh -c "$1"; }
+v 'mkdir -p /s/state/agent/homes /s/state/credentials /s/state/homes; echo signing-key >/s/state/credentials/key; echo copy >/s/state/agent/homes/copy; echo copy >/s/state/homes/copy; chown -R 1234 /s/state/agent /s/state/homes /s/state/credentials'
+c() { docker run "$@"; }
+M=type=volume,src=e9
+echo "== today's places: homes inside agent/, which the agent service can write to"
+c -d --name e9-sandbox --user 1234 --init --mount $M,dst=/homes,volume-subpath=state/agent/homes busybox sleep 1000 >/dev/null
+c --rm --user 1234 --cap-drop ALL --mount $M,dst=/agent,volume-subpath=state/agent busybox sh -c 'mv /agent/homes /agent/away && ln -s ../credentials /agent/homes && echo "agent: replaced it"'
+echo "sandbox, still running, sees: $(docker exec e9-sandbox ls /homes)"
+docker restart -t 0 e9-sandbox >/dev/null; echo "sandbox, restarted, sees: $(docker exec e9-sandbox ls /homes)"
+docker exec e9-sandbox sh -c 'echo x >>/homes/key && echo "sandbox: can write to it"'
+docker rm -f e9-sandbox >/dev/null; docker volume rm e9 >/dev/null; docker volume create e9 >/dev/null
+v 'mkdir -p /s/state/agent /s/state/credentials /s/state/homes; echo signing-key >/s/state/credentials/key; echo copy >/s/state/homes/copy; chown -R 1234 /s/state/agent /s/state/homes /s/state/credentials'
+echo "== afresh, homes beside agent/ in the volume, mounted at the same path in the agent's container"
+c --rm --user 1234 --cap-drop ALL --mount $M,dst=/agent,volume-subpath=state/agent --mount $M,dst=/agent/homes,volume-subpath=state/homes busybox sh -c 'echo "agent sees: $(ls /agent/homes)"; mv /agent/homes /agent/away 2>&1; rmdir /agent/homes 2>&1; true'
+c --rm --user 1234 --cap-drop ALL --mount $M,dst=/agent,volume-subpath=state/agent busybox sh -c 'rm -rf /agent/homes; ln -s ../credentials /agent/homes; echo "agent, without that mount: put a link at the empty mount point"'
+echo "sandbox, started anew, sees: $(c --rm --user 1234 --mount $M,dst=/homes,volume-subpath=state/homes busybox ls /homes)"
+docker volume rm e9 >/dev/null
+```
+
+Output:
+
+```text
+== today's places: homes inside agent/, which the agent service can write to
+agent: replaced it
+sandbox, still running, sees: copy
+sandbox, restarted, sees: key
+sandbox: can write to it
+== afresh, homes beside agent/ in the volume, mounted at the same path in the agent's container
+agent sees: copy
+mv: can't rename '/agent/homes': Device or resource busy
+rmdir: '/agent/homes': Device or resource busy
+agent, without that mount: put a link at the empty mount point
+sandbox, started anew, sees: copy
+```
+
 <a id="e4"></a>
 ## E4: a boot without a unit of ours
 

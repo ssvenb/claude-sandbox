@@ -2,13 +2,14 @@
 
 # Moving an existing installation
 
-**Inference** from the code and `CLAUDE.md`'s rules for migrations. One script at the repository's root, run once by root, safe to run twice, deleted once done. No session's data moves: the volume and `/var/lib/claude-sandbox/<uid>` stay where they are.
+**Inference** from the code and `CLAUDE.md`'s rules for migrations. One script at the repository's root, run once by root, safe to run twice, deleted once done. One directory moves inside the volume, the agents' home copies; all else, and `/var/lib/claude-sandbox/<uid>`, stays where it is.
 
 ## Levels 1 and 2
 
 1. Check that the new host part is there and its `.env` can be written from `options.json`.
-2. Bring the stack up by the new file. The containers are made anew once, since their mounts differ; runs go on (SVC-38).
-3. Only then remove:
+2. Stop the agent and the sandbox service's containers, and rename `state/agent/homes` to `state/homes`, as root and following no link ([why](findings/01-stack-py.md#homes)). It is one step within a file system; a run that has its copy mounted keeps it. The new broker, which looks there, comes with the host part.
+3. Bring the stack up by the new file. The containers are made anew once, since their mounts differ; runs go on (SVC-38).
+4. Only then remove:
 
 | What | Why it goes |
 |---|---|
@@ -18,7 +19,7 @@
 
 The refusal that points to the script (the rule: "it tells by one thing, which the script removes last"): the stack's unit file.
 
-**Not** stop the unit before step 2: `make-way` does so today only to remove the containers, and the unit has no `ExecStop`, so stopping it stops nothing.
+**Not** stop the unit before step 3: `make-way` does so today only to remove the containers, and the unit has no `ExecStop`, so stopping it stops nothing.
 
 ## Level 3 besides
 

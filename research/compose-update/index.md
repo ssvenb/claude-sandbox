@@ -15,12 +15,14 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 
 - **Why the unit exists:** `stack.py` mounts keys and directories under `/run`, which is empty after a boot. Mounted from disk, Docker brings the stack up by itself.
 - **The compose file can come from a registry.** Root's small local file includes it. Tried: it asks nothing, changes only what differs, and a release that needs a newer host part says so before it touches anything.
-- **The price of level 2:** whoever can write to our registry becomes root at the next update. At level 1 they do not. **This is the user's to decide.**
+- **The price:** today our registry alone decides nothing, since the digests come with the release. With one command that fetches the newest, whoever can write to the registry gets the sandbox with its secrets (level 1), or root on the host too (level 2).
+  Digests brought by hand keep today's safety, and make an update two steps. **This is the user's to decide.**
+- **One thing has to move first:** the agents' home copies lie where the agent service could lead the sandbox service's mount elsewhere ([why](findings/01-stack-py.md#homes)).
 - **Level 3** (the broker as a container) adds little for the most work. The broker's two units stay for now.
 - **An image for each service** is not needed for this and draws no new boundary. One shared base for the three images saves more.
 - **OpenShell later:** level 2 makes it easier, as OpenShell is deployed the same way. The broker in a container and images by service are not worth building before that is decided.
 
-Compose's part was tried with stand-ins. Our real containers and a real boot were not: ASM-54 to ASM-64, in [the order given](options.md#assumptions).
+Compose's part was tried with stand-ins. Our real containers and a real boot were not: ASM-54 to ASM-65, in [the order given](options.md#assumptions).
 
 ## Pages
 

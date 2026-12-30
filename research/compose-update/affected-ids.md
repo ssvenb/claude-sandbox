@@ -28,13 +28,14 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | STK-01, STK-02 | what `/etc/claude-sandbox/compose.yml` is | x | x | x |
 | STK-31 | the broker starts a container that is there | x | x | x |
 | SEC-108 | "on the compose file … alone", root's own | | x | x |
-| SEC-109 | opened and staged by root's program → a volume's subpath | x | x | x |
+| SEC-109 | opened and staged by root's program → a volume's subpath, and no container may write where another's mount lies | x | x | x |
+| STK-21, SEC-128 | the volume's table: the home copies beside `agent/` | x | x | x |
 | SEC-121 | strangers: Compose does not look | x | x | x |
 | SEC-146, CMP-14 | manifests checked and rendered in CI, not by install-host.sh | | x | x |
 | INST-90, INST-95, SVC-07, SVC-52 | words on the compose file | | x | x |
 | STK-14 | the test's subject is the published file; the mounts' new form | x | x | x |
 | STK-33, CI-49, CI-50, CI-56 | the archive's list; a further artifact, made last | | x | x |
-| CI-38 | the job that writes the registry can now make root's file | | x | x |
+| CI-38 | the job that writes the registry decides what runs (1), and makes root's file (2) | x | x | x |
 | STK-29, SEC-99, SEC-110 | only with a preparing container: who makes the keys, a container of root's | | (x) | x |
 | INST-08 | Compose 5.7.1 or later | | x | x |
 | **The broker** | | | | |

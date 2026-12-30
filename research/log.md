@@ -156,3 +156,8 @@ were sourced, marked as inference or removed. ASM-40 also tests that another sub
 Read the stack's and the broker's code and spec at 3fe72bbc, Compose's documentation, source and releases, and OpenShell's deployment files at v0.1.15; ran eight small experiments on Engine 29.10.2 with
 Compose 5.8.1. Wrote compose-update/ with three levels; recommended the images and the compose file from the registry, without the stack's unit, the broker unchanged. A later move to OpenShell weighed apart, from pull request #573, which is not merged.
 Added ASM-54..ASM-64; ASM-45..ASM-53 are that pull request's.
+
+## [2026-12-30] lint | compose-update: review round 1
+
+Two findings, both right. Today the registry alone decides nothing (digests from the release), so level 1 costs security too: its writer gets the sandbox's secrets. The options, the level 3 page and the question to the user say so now, with digests in two steps as the way that keeps today's safety.
+And a container can replace a place that another mounts: the home copies lie inside the agent service's directory. E9 shows it and that a place beside it repairs it; the migration then moves that directory. Added ASM-65, reworded ASM-54.

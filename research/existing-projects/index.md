@@ -10,7 +10,8 @@ The four conflicts: [the broker](findings/06-broker.md) · [Docker beside the ag
 [VPN at the proxy](findings/08-vpn-upstream.md) · [restarts](findings/09-restarts.md)
 
 After the user's answers: [the answers and what they change](findings/10-users-answers.md) · [one shared container for trusted code](findings/11-shared-trusted.md) ·
-[towards a PoC of OpenShell, and its results](findings/12-poc-openshell.md) · [the container layout, if it is adopted](findings/13-container-layout.md)
+[towards a PoC of OpenShell, and its results](findings/12-poc-openshell.md) · [the container layout, if it is adopted](findings/13-container-layout.md) ·
+[plugins and agents then, a proposal](findings/14-plugin-agent-interfaces.md)
 
 ## Answer
 

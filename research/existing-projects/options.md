@@ -6,8 +6,9 @@ Of 2026-12-29; last revised 2026-12-30 after [the PoC of OpenShell](findings/12-
 
 ## Where A stands: possible, not yet proven, and no clear saving
 
-**Recommendation: do not decide for A yet, but keep going towards it.** Build first what both options need. Settle the four gaps below. The layout it would have is on [page 13](findings/13-container-layout.md). Then, if they close, bring OpenShell in as **a second backend behind our runtime port, for the
+**Recommendation: do not decide for A yet, but keep going towards it.** Build first what both options need. Settle the four gaps below. Then, if they close, bring OpenShell in as **a second backend behind our runtime port, for the
 agents' containers of one project group**, with today's way beside it, and switch over only if that proves less work.
+How that would look: [the containers](findings/13-container-layout.md), and [plugins and agents](findings/14-plugin-agent-interfaces.md).
 
 **Why not now:** the PoC refuted nothing, but its first condition is not fully shown, the two proxies were never run together, and no driver is published. **Why not B outright:** the user aims at less to maintain in the long run, and the two take
 different work off us ([below](#what-each-takes-off-us)). Which counts for more is the user's to say.

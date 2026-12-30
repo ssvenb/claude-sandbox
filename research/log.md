@@ -196,3 +196,7 @@ One finding, taken. That one upstream proxy of the gateway holds the VPN is the 
 
 Set ASM-71, -72, -73 and -82 to `doable`, ASM-47, -75 and -79 to `inconclusive`; page 06 is `doable`. Results on page 12, option A re-evaluated in options.md: possible, not yet to be chosen. Page 08's "plain HTTP goes directly" is refuted for a Docker
 sandbox by lab/054. Added ASM-83 (both proxies in one gateway) and ASM-84 (a session's output and input).
+
+## [2026-12-30] lint | existing-projects: after the PoC, review round 1
+
+One finding, taken. options.md said both that only A serves the aim of maintaining less and that step 4 of B saves more code; the second was never measured. It now says what each option takes off us, as inference.

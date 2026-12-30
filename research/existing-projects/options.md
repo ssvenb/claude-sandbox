@@ -9,8 +9,8 @@ Of 2026-12-29; last revised 2026-12-30 after [the PoC of OpenShell](findings/12-
 **Recommendation: do not decide for A yet, but keep going towards it.** Build first what both options need. Settle the three gaps below. Then, if they close, bring OpenShell in as **a second backend behind our runtime port, for the
 agents' containers of one project group**, with today's way beside it, and switch over only if that proves less work.
 
-**Why not now:** the PoC refuted nothing, but its first condition is not fully shown, the two proxies were never run together, and no driver is published. **Why not B outright:** the user's aim is to maintain less in the long run, and only A
-can serve it.
+**Why not now:** the PoC refuted nothing, but its first condition is not fully shown, the two proxies were never run together, and no driver is published. **Why not B outright:** the user aims at less to maintain in the long run, and the two take
+different work off us ([below](#what-each-takes-off-us)). Which counts for more is the user's to say.
 
 ### Settled
 
@@ -49,8 +49,17 @@ can serve it.
 **What goes:** the credential proxy and the GitHub minter, about 1,450 lines, **only if ASM-47 holds**, and for the agents' logins and routes that OpenShell can take over; of the broker's container half (about 2,300 lines) a part, since the sidecar, image builds and
 the VPN container still need Docker. **Inference** (medium): **under a tenth** of about 42,700 lines, at the very most 3,750, against the list above.
 
-**So the honest gain of A is not less code.** It is that others keep up the hard part: the wall around the agent and the adding of credentials to its requests. That is worth something, and more each year if OpenShell matures.
-If less code is the aim, sharing the trusted containers (step 4 of B) does more, in either option.
+<a id="what-each-takes-off-us"></a>
+**What each takes off us.** **Inference** (medium):
+
+| | A | B |
+|---|---|---|
+| **Taken off us** | keeping up the wall around the agent and the adding of credentials to its requests: others find and mend its holes | code and kinds of containers of our own, by sharing the trusted containers (step 4). That step can be done under A too |
+| **How much code** | under a tenth, as above | **not measured.** [11](findings/11-shared-trusted.md#what-goes-with-them) names what goes, not its size |
+| **Added** | the list above, and work with each release | a proxy that ends TLS for GitHub, a relay for the VPN, both ours to keep up |
+| **Stays ours** | everything around a run | the same, and the wall itself |
+
+So **both** serve the aim, each in another way. Which one leaves less to maintain in all cannot be said from what was read and tried.
 
 ### What to do meanwhile
 
@@ -114,7 +123,7 @@ interruption and shared trusted containers.
 
 ## What still speaks against A
 
-1. **It saves little code**, and adds standing work with each release.
+1. **It saves little code** (inference), and adds standing work with each release.
 2. **More moving parts between agent and world**: its gateway, a supervisor for each sandbox, two proxies and a name server of ours.
 3. **The driver is unpublished**, and lives in a second repository without releases.
 4. **We could not develop it in our own sandboxes**, which are Sysbox containers.

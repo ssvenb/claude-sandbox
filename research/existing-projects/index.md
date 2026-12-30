@@ -44,7 +44,7 @@ Six were answered on 2026-12-30 ([answers](findings/10-users-answers.md#the-answ
 | 2 | Did "the session container may hold Docker's socket" mean our trusted sandbox service, not the agent's container? | We read it so. The agent's container with the socket would be root on the host |
 | 3 | May agents reach your local network, as they can today? | Whether the open way out gets a rule against private addresses |
 | 4 | Can you give a GitHub token of a user that can read one private repository, and a token of `claude setup-token`, for two more runs of the PoC? | ASM-79 and ASM-47, two of the four gaps |
-| 5 | Is it enough for you that others keep up the wall around the agent, though our own code hardly shrinks? | Whether A meets your aim at all |
+| 5 | What should become less: the keeping up of the wall around the agent and its credentials (A takes that off us), or code of our own (A saves little; sharing trusted containers saves some, not measured)? | Which option serves your aim better |
 
 ## What we could not find out
 

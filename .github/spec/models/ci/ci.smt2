@@ -29,6 +29,7 @@
 (declare-const c-is-ci Bool)        ; c is `.github/`, built on every other component, and nothing on it (CMP-22)
 (declare-const ci-code Bool)        ; `.github/`'s files outside its acceptance/ folders and its spec/, the workflows among them
 (declare-const only-apart Bool)        ; every file it changes lies under `.github/` or `examples/`
+(declare-const only-apart-or-md Bool)  ; every file it changes lies under `.github/` or `examples/` or is a Markdown file (CI-60)
 (declare-const c-is-ex Bool)        ; c is `examples/`, built on every component but `.github/`, and none but that on it (CMP-22)
 (assert (not (and c-is-ci c-is-ex)))
 (declare-const c-spec Bool)         ; a file of c's spec/
@@ -39,7 +40,8 @@
 (declare-const harness Bool)        ; the shared test harness in tests/ (tests/support/, tests/stubs/)
 (declare-const conftest Bool)       ; the root conftest.py (no component's)
 (declare-const pins Bool)           ; pyproject.toml, uv.lock (no component's)
-(declare-const other-nocomp Bool)   ; any other file of no component (lab/, Dockerfile, …)
+(declare-const other-nocomp Bool)   ; any other file of no component that is no Markdown file (Dockerfile, a script in lab/, …)
+(declare-const root-md Bool)        ; a Markdown file of no component, under no acceptance/ folder and not in the harness (CLAUDE.md, README.md, spec/REQUIREMENTS.md, …)
 (declare-const dep Bool)            ; it changes a component that c is built on (CI-53, CI-55)
 (declare-const core Bool)           ; it changes a component under src/ that another than .github/ and examples/ is built on, or a file of the root's that is neither Markdown nor of its spec/ (CI-54)
 (declare-const arch-broken Bool)    ; a check of the architecture finds something (CI-52)
@@ -82,9 +84,9 @@
 (define-fun pr () Bool (= event e-pr))
 (define-fun ready () Bool (and pr (not draft)))
 (define-fun any-code () Bool (or c-code o-code t-code harness))      ; a component's files outside acceptance/
-(define-fun nocomp () Bool (or conftest pins other-nocomp))  ; a file of no component
+(define-fun nocomp () Bool (or conftest pins other-nocomp))  ; a file of no component that is no Markdown file
 (define-fun acc () Bool (or a-kept acc-other))
-(define-fun only-acceptance () Bool (and (not any-code) (not nocomp) (not c-spec)))  ; every file it changes, none included
+(define-fun only-acceptance () Bool (and (not any-code) (not nocomp) (not c-spec)))  ; every file it changes, root-md aside, none included (CI-09)
 (define-fun shared () Bool (or conftest harness pins))
 (define-fun spec-tests-due () Bool (and (or branch-push ready) (or check-code pins)))
 (define-fun spec-due () Bool (or spec-tests-due (and (or branch-push ready) (or c-spec root-spec))))   ; c's spec/ is checked (SPEC-10)
@@ -96,19 +98,22 @@
 (define-fun image-due () Bool (or (and to-trunk (not (= inputs i-same))) (and weekly units-ok newer-packages)))  ; CI comes to build it and to push it
 (assert (=> units-ok weekly))
 (assert (=> p-waits (and p-qualifies (not p-refused))))   ; GitHub is not asked yet
-(assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code arch-broken))))
-(assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code)))))
+(assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp root-md only-apart-or-md m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code arch-broken))))
+(assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp root-md only-apart-or-md m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code)))))
 (assert (=> newer-packages weekly))
 (assert (=> dep o-code))   ; another component it changes
 (assert (=> ci-code (ite c-is-ci c-code o-code)))
 (assert (=> (and c-is-ci c-code) ci-code))
 (assert (=> mermaid-wf ci-code))
 (assert (=> (and c-is-ci o-code) dep))
-(assert (=> (or root-spec check-code) other-nocomp))   ; the root's spec/ is of no component
+(assert (=> check-code other-nocomp))
+(assert (=> root-spec (or other-nocomp root-md)))   ; the root's spec/ is of no component
 ; Of .github/ and examples/ alone: nothing of another component, of none or of the harness.
 (define-fun c-apart () Bool (or c-is-ci c-is-ex))
 (define-fun c-touched () Bool (or c-code a-kept c-spec))
-(assert (=> only-apart (not (or t-code nocomp harness core))))
+(assert (=> only-apart (not (or t-code nocomp root-md harness core))))
+(assert (=> only-apart only-apart-or-md))
+(assert (=> only-apart-or-md (not nocomp)))
 (assert (=> (and only-apart (not c-apart)) (not (or c-touched dep))))
 (assert (=> (and only-apart c-is-ex) (= o-code ci-code)))   ; the other of the two
 (assert (=> (or shared t-code) core))
@@ -151,17 +156,17 @@
 ; On a push.
 (clause CI-03@46e1ab931456 (and branch-push c-code) (c-unit runs))
 (clause CI-08@0630cc56fe9a (and push (not harness) (not conftest) (not c-code)) (c-unit none))
-(clause CI-18@6ae9138cfc21 (and branch-push (or pins other-nocomp)) (cross-unit runs))
+(clause CI-18@3df21a2b5371 (and branch-push (or pins other-nocomp)) (cross-unit runs))
 (clause CI-17@3b855b55e4ca (and branch-push (or harness conftest)) (c-unit runs) (cross-unit runs))
-(clause CI-09@61812237f37a (and push only-acceptance) (c-unit none) (cross-unit none))
+(clause CI-09@fa8e5b140902 (and push only-acceptance) (c-unit none) (cross-unit none))
 (clause CI-10@68d711231b55 push (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On a pull request event.
 (define-fun built-on-changed () Bool (and dep (not c-apart)))   ; .github/ and examples/ are not tested for what they are built on (CI-05)
 (clause CI-05@82b0915d0f41 (and ready (or c-changed built-on-changed)) (c-unit runs) (c-integration runs) (a-acceptance runs))
 (clause CI-05@82b0915d0f41 (and ready (not (or c-changed built-on-changed shared))) (c-unit none) (c-integration none) (a-acceptance none))
-(clause CI-60@da76ee47a05a (and ready (not only-apart)) (commands runs))
-(clause CI-60@da76ee47a05a (not (and ready (not only-apart))) (commands none))
+(clause CI-60@5406591390ed (and ready (not only-apart-or-md)) (commands runs))
+(clause CI-60@5406591390ed (not (and ready (not only-apart-or-md))) (commands none))
 (not-modelled CI-58@2858e53a0236 "how CI learns of the components, and whom it names: a standalone fact of its files, cannot conflict")
 (clause CI-12@d3d4bea091c9 (and ready shared) (c-unit runs) (c-integration runs) (a-acceptance runs))
 (clause CI-52@1b5eaf028f9d checked (arch-check runs))
@@ -173,7 +178,7 @@
 (clause CI-11@c005892fa969 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
 ; On every event.
-(not-modelled CI-22@d130501a5444 "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp for CI-18, read only by the trace check (CI-23)")
+(not-modelled CI-22@d130501a5444 "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp or root-md for CI-18, read only by the trace check (CI-23)")
 (clause CI-13@b760c862497a checked (lint runs))
 (clause CI-13@b760c862497a (and checked lint-finding) (lint-check failed))
 (clause CI-23@9d0dd1d72b18 checked (trace runs))

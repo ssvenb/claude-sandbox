@@ -39,13 +39,13 @@ def key(name):
 class Guest:
     """VM number n of a run; its broker's process, its agent's stand-in; .ssh(command) from there, with strict host key checking against the key the broker made."""
 
-    def __init__(self, run, n, image="base", memory=1024, cpus=CPUS, disk_gb=20, user_data=None, limit_as=None):
+    def __init__(self, run, n, image="base", memory=1024, cpus=CPUS, disk_gb=20, user_data=None, limit_as=None, arenas=None):
         self.run, self.n, self.name, self.agent = run, n, f"lab-debian-{n}", f"lab-agent-{n}"
         self.reached, self.agents = Net(f"lab-reached-{n}"), Net(f"lab-agents-{n}")
         private, public = key(f"labuser{n}")
         host, self.host_pub = key(f"labhost{n}")
         volume = run.plugin.call("plugin_volume", name=f"vm-{n}")
-        spec = {"image": image, "subnet": self.reached.subnet, "user_key": public, "host_key": host, "host_pub": self.host_pub, "user_data": user_data, "memory": memory, "cpus": cpus, "disk_gb": disk_gb, "limit_as": limit_as, "direct": DIRECT}
+        spec = {"image": image, "subnet": self.reached.subnet, "user_key": public, "host_key": host, "host_pub": self.host_pub, "user_data": user_data, "memory": memory, "cpus": cpus, "disk_gb": disk_gb, "limit_as": limit_as, "arenas": arenas, "direct": DIRECT}
         self.began = clock()
         run.register(self.name, ["python3", "-I", "-c", VM, json.dumps(spec), CHECK], features=["kvm"], user=f"{UID}:{kvm_gid(run)}", outbound=True,
                      mounts=[{"source": {"volume": volume}, "target": "/v", "readonly": False}])
@@ -81,6 +81,8 @@ class Guest:
         """Seconds from the container's start to the first SSH login; None where there was none within `within`."""
         def one():
             code, self.said = self.ssh("true", 60 * SLOW)
+            if docker("inspect", "-f", "{{.State.Running}}", self.name)[1] != "true":
+                raise RuntimeError(f"the VM's container has ended: {docker('logs', self.name)[1].splitlines()[-1]}")
             if "No user exists" in self.said or "verification failed" in self.said or "Permission denied" in self.said and clock() - self.began > 30 * SLOW:
                 raise RuntimeError(f"no login will come: {self.said}")
             return code == 0

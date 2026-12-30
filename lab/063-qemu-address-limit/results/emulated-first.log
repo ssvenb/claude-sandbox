@@ -1,0 +1,32 @@
+# 2026-12-30T18:15:04Z 063-qemu-address-limit/probe.py 600 900; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 18:14 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+# Mem:            4922         745        3448           1         949        4177 (this machine's memory, MiB: total used free shared cache available)
+FAIL  a 4 GiB guest starts under RLIMIT_AS = 6 GiB and takes a login
+Exception in thread Thread-1 (back):
+Traceback (most recent call last):
+  File "/usr/lib/python3.13/threading.py", line 1043, in _bootstrap_inner
+    self.run()
+    ~~~~~~~~^^
+  File "/usr/lib/python3.13/threading.py", line 994, in run
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/client.py", line 32, in back
+    while got := c.recv(1 << 16):
+                 ~~~~~~^^^^^^^^^
+ConnectionResetError: [Errno 104] Connection reset by peer
+Connection timed out during banner exchange {"at": 3875.26, "what": "begun", "uid": 1000, "gid": 992}
+{"at": 3877.08, "what": "qemu", "pid": 11}
+qemu: qemu_thread_create: Resource temporarily unavailable Error response from daemon: container 2b6b6852a77ae9228910b63fab1644d2de83a7a9c2679463ebb3f8a977c1a6c7 is not running 
+    v = socket.create_connection((vm, int(port)), 30)
+  File "/usr/lib/python3.13/socket.py", line 864, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.13/socket.py", line 849, in create_connection
+    sock.connect(sa)
+    ~~~~~~~~~~~~^^^^
+OSError: [Errno 113] No route to host

@@ -47,7 +47,7 @@ Confirmed. No container needs another mount, capability or program of the host's
 
 ## Limits
 
-A stand-in host ([../level2](../level2/README.md)), not a real machine. The networks, the images and the installers are the real ones.
+A stand-in host ([../level2](../level2/README.md)), not a real machine. **Untested: level 2 from a clone**, whose images are built on the machine and have no registry's digest (STK-39). Every host here had the published file and the registry's images. The networks, the images and the installers are the real ones.
 
 ## What it needs in the product
 
@@ -57,7 +57,7 @@ Lines counted at `3fe72bbc`; what comes is an estimate from this lab's code.
 |---|---|---|
 | Goes | staging in `stack.py`: `mount`, `put`, `drop`, `alone`, `variable`, `digest`, `tree`, `kept_path` | 95 |
 | Goes | `up`, `start`, `restart`, `fetched`, `has_image`, `without_image` shrink to calls of Compose | 68 to about 20 |
-| Moves | `render` and the manifests' checks go from the host to CI ([045](../045-publish-and-fetch/README.md)) | 155 |
+| Stays | `render` and the manifests' checks: an install from a clone needs them on the host ([045](../045-publish-and-fetch/README.md)) | 155 |
 | Comes | whoever changes an option writes `.env` and `host.yml`, in place of `with_options` (34) | about 50 |
 | Comes | the volume's directories made once, by the host part | about 15 |
 | Comes | the broker takes the runs' image from the `jobs` container, as no image has its bare name any more ([patch_product.py](../level2/patch_product.py)) | 2 |

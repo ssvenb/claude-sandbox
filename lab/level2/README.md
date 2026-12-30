@@ -24,16 +24,24 @@ Run on 2026-12-30: 8 cores, 23 GB. Each `run.sh` starts what it needs; `registry
 
 Lines of today's code counted at `3fe72bbc` (functions of `src/broker/stack.py`: 953 lines in all); what comes is an estimate. Details in each experiment's "What it needs in the product".
 
+**Level 2 from a clone is untested.** Every experiment here has the published file and a registry's images. A clone builds its images on the machine (STK-39): they have no registry's digest, and no published file names them. The balance has what a clone needs, by the code and not by a run.
+
 | | Lines |
 |---|---|
-| **Goes from the host**: the staging (95), `up`/`start`/`restart`/`fetched` down to calls of Compose (about 48), strangers, `make-way`, `back`, ports (114), the late address (36), `with_options` (34), the unit (about 25), the template's version check (about 20), `install.sh`'s part in an update (about 30) | about −400 |
+| **Goes from the host**: the staging (95), `up`/`start`/`restart`/`fetched` down to calls of Compose (about 48), what removes strangers and brings back, and the checks of ports (about 69), the late address (36), `with_options` (34), the unit (about 25), `images.json` (about 10) | about −320 |
 | **Comes to the host**: writing `.env` and `host.yml` (50), the volume's directories (15), the runs' image and the home copies' place in the broker (4), the sysctl's file (3), Sysbox without a snapshot (5), the web driver's options from its environment (10), the guard (2) | about +90 |
-| **Moves from the host to CI**: rendering, the manifests' checks | 155 |
-| **Comes to CI**: the file for every host, publishing it, tests of both and of the units' listing | about +130 |
-| **Stays**: options and their checks, keys, tokens, status, export and import | about 430 |
+| **Comes to the host for a clone**: a second way, a rendered file on disk with images built there | about +20 |
+| **Comes to CI**: the file for every host, publishing it (80), tests of both and of the units' listing (50) | about +130 |
+| **Moves from the host to CI**: nothing. CI runs the rendering and the manifests' checks too, but a clone needs them on the host, and `install.sh` reads the manifests by them | 0 |
+| **Stays on the host**: options and their checks, keys, tokens, status, export and import (about 430), the rendering (155), **the check that no other container runs before Docker is restarted** and what finds the stack's containers (about 45), the template's version check (about 20) | about 650 |
 | **Once**: the migration script, then deleted | about 100 |
 
-Of moving parts, the unit, the staging under `/run` and the late address's loop go; the published artifact and root's three files in place of one come.
+| | Host | CI and tests | Together |
+|---|---|---|---|
+| Level 2, as tested, with a clone's way | about −210 | about +130 | **about −80** |
+| The same mounts from disk, the file written by `install-host.sh` as today, for archive and clone alike; nothing published | about −200 | about +50 | **about −150** |
 
-**Simpler than today on the host, clearly. Over all, moderately.** Nearly all of the gain comes from **mounting from disk**, which lets the unit go. Publishing the file to a registry is not simpler: it adds a CI step and makes the registry's writer root at each update.
-What it buys is one command also where the compose file has changed.
+Of moving parts, the unit, the staging under `/run` and the late address's loop go. The published artifact, a second way for clones, and root's three files in place of one come.
+
+**Simpler than today on the host; over all, only a little.** All of the gain comes from **mounting from disk**, which lets the unit go. Publishing the file is not simpler: it costs more lines than it saves, leaves two ways to get the file,
+and makes the registry's writer root at each update. What it buys is one command also where the compose file has changed, for an install from an archive alone.

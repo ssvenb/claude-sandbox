@@ -59,7 +59,8 @@ Lines counted at `3fe72bbc`; what comes is an estimate from this lab's code.
 | | What | Lines |
 |---|---|---|
 | Goes | the digest labels' computation at each `up` (`tree`, `digest`, part of `mount`) | in 040's count |
-| Goes | `install.sh`'s part in an update: handing over `images.json`, the wait until ready | about 30 |
+| Goes | handing over the archive's `images.json` | about 10, in 045's count |
+| Stays | `install.sh`'s `up` and its wait until ready, for a first installation, a changed option and a clone | 15 |
 | Comes | the digests of the secrets in `.env`, written when one changes | about 10, in 040's count |
 
 **For the user's decision: old images.** Nothing removes the images of the release before; today `install.sh` does (`tidy`, 12 lines). Simplest: do without, and run `docker image prune -f` now and then; tried apart, it removes an image that was fetched by digest and runs nowhere. Next: the broker does it, about 15 lines.

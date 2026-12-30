@@ -75,7 +75,7 @@ Lines counted at `3fe72bbc`; what comes is an estimate from this lab's code.
 
 | | What | Lines |
 |---|---|---|
-| Goes | the unit; `systemctl()`, `stopped()` and `UNIT` in `stack.py`; the messages that name the unit in `src/orchestration/host/stack.py` | about 25 |
+| Goes | the unit; `systemctl()`, `stopped()` and `UNIT` in `stack.py`; the messages that name the unit in `src/orchestration/host/stack.py` | in 042's and 047's counts |
 | Comes | nothing that stays | 0 |
 | Once | the migration script, deleted after use | about 80 to 120 |
 | Comes | a test with such a listing, so that no unit comes back unnoticed | about 40 |

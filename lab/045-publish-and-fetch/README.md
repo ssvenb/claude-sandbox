@@ -44,6 +44,8 @@ Source: [ASM-57](../../research/assumptions.md), page
 
 ## Limits
 
+**Untested: an install from a clone** (STK-39). It has no published file and no digests, so nothing here applies to it.
+
 A stand-in host ([../level2](../level2/README.md)), not a real machine.
 
 ## What it needs in the product
@@ -54,11 +56,13 @@ Lines counted at `3fe72bbc`; what comes is an estimate from this lab's code.
 
 | | What | Lines |
 |---|---|---|
-| Moves | `render` and the manifests' checks, from `stack.py` to CI | 155 |
+| Stays | `render` and the manifests' checks: CI runs them for a release, the host for a clone, and `install.sh` reads the manifests by them in both (`manifests`, `of_the_drivers`) | 155 |
+| Comes | **the second way, for a clone**: root's small file includes a file on disk in place of the artifact, rendered there, with the names of the images that were built there and nothing fetched. **Untested** | about 20 |
 | Comes | the file made the same for every host, images by digest ([release.py](../level2/release.py), `published_file`); fewer where the template is written so from the start | about 40 |
 | Comes | a CI job after `images`, that publishes, waits for all four images and checks the result | about 40 |
 | Comes | the guard: a line in the release, a line in `.env` | 2 |
-| Goes | the rendered `/etc/claude-sandbox/compose.yml`, the template's version and its check (STK-09) | about 20 |
+| Goes | the archive's `images.json` and what reads it (`listed`, a check of the options) | about 10 |
+| Stays | the template's version and its check (STK-09): for a clone nothing else says that the host's file is of another version | about 20 |
 
-**For the user's decision:** this step adds more logic than it removes. What it buys is that a changed compose file arrives by the same one command. Without it (the unit and the staging gone, the file still written by `install-host.sh`) most of the simplification is there already,
+**For the user's decision:** this step adds more logic than it removes, and leaves **two ways** to get the stack's file, a release's from the registry and a clone's from disk. What it buys is that a changed compose file arrives by the same one command. Without it (the unit and the staging gone, the file still written by `install-host.sh`, for an archive and a clone alike) most of the simplification is there already,
 and whoever can write to the registry does not become root on the host.

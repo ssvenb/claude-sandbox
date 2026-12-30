@@ -36,7 +36,7 @@ The snapshot (`docker compose config`) has the whole release in it, so the stack
 - With a snapshot taken and the containers removed it installs. `up` from the snapshot, the registry out of reach: exit 0 after 13 s, 12 healthy. The usual command afterwards made none anew.
 - **Without a snapshot**, by the usual command: exit 0 after 10 s, 12 healthy. It needs the registry and brings the newest release.
 - **Cut short in between** (containers removed, then a boot): none comes back by itself. The usual command brings all 12. Today the unit does that.
-- For the build cache Docker is only restarted. Its containers come back by themselves ([042](../042-boot-without-unit/README.md)), so nothing has to be removed for it.
+- For the build cache Docker is only restarted. Its containers come back by themselves ([042](../042-boot-without-unit/README.md)), so nothing has to be removed for it. That no other container runs still has to be looked at first: Docker's restart ends an open run.
 
 ## Verdict
 
@@ -52,9 +52,11 @@ Lines counted at `3fe72bbc`; what comes is an estimate from this lab's code.
 
 | | What | Lines |
 |---|---|---|
-| Goes | `make_way`, `back`, `strangers`, `stopped`, `systemctl`, `rid`, `cleared`, `stranded`, the checks of ports, all of `stack.py` | 114 |
-| Goes | the build cache's need for it (`configure-build-cache.sh`) | about 5 |
+| Goes | `back`, `stopped`, `systemctl`, `rid`, `cleared`, `stranded` and the checks of ports (`in_use`, `taken`, `published_by`) in `stack.py` | 61 |
+| Goes | of `make_way` (18) the unit's stop, the note and the removal one by one | about 8 |
+| **Stays** | **the check that no container runs but the services'** (INST-15, INST-108, INST-41), right before Docker is restarted: `strangers`, `found`, `service_of` (21) and the rest of `make_way` (about 10). For Sysbox, or the stack would be removed for a package that then refuses beside a run's containers; for the build cache, or the restart would end the run | about 31 |
+| Stays | `containers` and `labelled`, by which `status` and the export find the stack's containers | 14 |
 | Comes, with a snapshot | write it, remove, bring up from it with the profiles named, delete it, notice one left behind | about 25 |
-| Comes, without | `docker compose … rm --stop --force`, the package, the usual command | about 5 |
+| Comes, without | after that check: `docker compose … rm --stop --force`, the package, the usual command. For the build cache: the check, then the restart alone | about 5 |
 
 **For the user's decision:** do without the snapshot. Sysbox is installed once on a machine, and a newer release at that moment does no harm. `install-host.sh` should then say the command where it was cut short.

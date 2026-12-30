@@ -63,12 +63,7 @@ id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ "$(id -u "$USER_NAME")" != 0 ] || die "--user $USER_NAME is root (uid 0): name an ordinary user, whom the sandboxes' containers run as."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
-# The broker of the version before the services' stack is moved over by the migration script alone (MIG-02). A copy that this script began and did not
-# finish (.unfinished) is none of that version's.
 broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
-if [ -e "$broker_dir/broker.py" ] && [ ! -e "$broker_dir/stack.py" ] && [ ! -e "$broker_dir/.unfinished" ]; then
-  die "$broker_dir is the Docker broker of an earlier version, which is to be moved over first. Run: sudo $here/migrate-to-stack.py --user $USER_NAME, then this again."
-fi
 
 # The drivers' manifests, this copy's: checked before anything changes (INST-59). No driver's code
 # runs here (INST-81). Read with the system's python3, which a host without it gets in the packages

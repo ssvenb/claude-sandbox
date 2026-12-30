@@ -246,30 +246,6 @@ def test_a_new_broker_is_restarted_onto(host):
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
 
 
-@pytest.mark.parametrize("copy, goes_on", [((), False), ((".unfinished",), True), (("stack.py",), True)], ids=["of the version before", "begun by this version", "this version's"])
-def test_MIG_02_only_beside_the_broker_of_the_version_before_it_stops_and_names_the_script(host, copy, goes_on):
-    host.root()
-    host.broker.mkdir(parents=True, exist_ok=True)
-    for name in ("broker.py", "sandbox_api.py", *copy):
-        (host.broker / name).write_text("# of another version\n")
-    done = host.install_host()
-    assert (done.returncode == 0) is goes_on, done.stdout + done.stderr
-    assert (f"sudo {REPO}/migrate-to-stack.py --user svc" in done.stderr) is not goes_on
-    if not goes_on:
-        assert not [c for c in done.log if not c.startswith("id ")] and sorted(p.name for p in host.broker.iterdir()) == ["broker.py", "sandbox_api.py"]
-
-
-def test_MIG_03_beside_the_sandbox_services_old_unit_install_sh_stops_and_names_the_script(host):
-    """The unit is found where the installer writes its own (XDG_CONFIG_HOME)."""
-    unit = host.home / ".config/systemd/user/claude-sandbox-sandbox.service"
-    unit.parent.mkdir(parents=True, exist_ok=True)
-    unit.symlink_to("nowhere")
-    before = tree(host.home)
-    done = host.install()
-    assert done.returncode == 1 and f"sudo {REPO}/migrate-to-stack.py --user {ME}" in done.stderr, done.stdout + done.stderr
-    assert tree(host.home) == before
-
-
 def test_install_host_never_restarts_docker_under_running_containers(host):
     """INST-15, INST-41."""
     host.root()

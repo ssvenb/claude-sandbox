@@ -126,24 +126,16 @@ Packages (Package settings > Change visibility). Until then no archive is put on
 
 ## Release notes
 
-- **The sandbox runs in containers now, and keeps all it has in one Docker volume**: its services, the web UI with its Google sign-in, the orchestrator driver and each run's own processes. An installation of before is moved over once.
+- **The sandbox runs in containers now, and keeps all it has in one Docker volume**: its services, the web UI with its Google sign-in, the orchestrator driver and each run's own processes.
   It needs **Docker Engine 28.0 or later**. In the updated clone, run in this order:
 
   ```bash
-  sudo ./migrate-to-stack.py --user NAME
   sudo ./install-host.sh --user NAME
   ./install.sh
   ```
 
-  - **The script ends the running sessions**, says how many and which, and stops them in order, their exit hooks included. Each can be resumed with its conversation; what is only in its
-    `/workspace` is lost: **push your work first**. It copies the sessions, the runs' records, the plugins' and the projects' data, the settings, the roles, the project groups, the projects and the authentications with their files
-    into the volume, then removes the systemd user units, the command `claude-sandbox-web` and the Docker broker of before. Where the copy fails, the version before runs on.
-  - **It imports no agent's login: sign in to Claude and to Copilot again** on the dashboard. What else it left out, and why, it says at the end.
-  - **What was in the home stays there** and nothing reads it any more: the script names the commands that remove it. It follows no link in there: a directory, a file or one project's data that you moved elsewhere and linked has to be
-    in its place again first. Where `XDG_DATA_HOME` was set, move `claude-sandbox/data` from there to `~/.local/share` first.
-  - **Give `./install.sh` the flags you want each time**: it remembers none. The script says which `--bind HOST` the web UI had. `serve-oauth.py` is gone: `./install.sh --sign-in HOST` has its place (its `--host`; `--port`, `--domain` and what
+  - **Give `./install.sh` the flags you want each time**: it remembers none. `serve-oauth.py` is gone: `./install.sh --sign-in HOST` has its place (its `--host`; `--port`, `--domain` and what
     came after `--` are `--sign-in-port`, `--sign-in-domain` and `--sign-in-flag`).
-  - The sandbox needs no lingering any more: `sudo loginctl disable-linger NAME` switches it off, where nothing else of yours needs it.
 - **Nothing of your home is read any more**: what you enter in the web UI is all there is. `--project` and `--group` of `./install.sh` are gone, and `SANDBOX_SETTINGS_DIR` with them; `run.sh --export FILE` and `--import FILE` carry the settings to another machine.
   - **Google**: a login of gcloud's and a credential that takes its token from this machine (a file, a certificate, a program) are taken no more. Register the sandbox in *General* › *Google*, or upload a key.
   - **The agents' own configuration** (`~/.claude` with its MCP servers, `~/.copilot`) no longer reaches a run. claude.ai's connectors still do, where a role names them.

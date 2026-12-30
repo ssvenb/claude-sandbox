@@ -1,0 +1,44 @@
+
+=== 1. a boot at which the address is not there
+    25 s after Docker is up: exited failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (ef474e871cf311fc507812657a571f41a7bb953f4eeb3fe07c20a4903acf9ac7): failed to bind host port 10.99.99.9:8787/tcp: cannot assign requested address
+    the others: {'agent': 'running healthy', 'credentials': 'running healthy', 'credproxy': 'running healthy', 'delegation': 'running healthy', 'jobs': 'running healthy', 'orchestrator': 'running healthy', 'plugin-data': 'running healthy', 'poll': 'running healthy', 'sandbox': 'running healthy', 'sweep': 'running healthy', 'web': 'running healthy'}
+PASS  Docker by itself leaves it down
+    the container `web`, whose server is away: 0 restarts, started 2026-12-30T11:34:24.278061776Z; 15 s later: 0 restarts, started 2026-12-30T11:34:24.278061776Z
+    it says: 2026-12-30T11:33:57+00:00 INFO web UI server: serves the web server (10.213.255.224/28, eth1, port 8787)
+2026-12-30T11:34:29+00:00 INFO web UI server: serves the web server (10.213.255.224/28, eth1, port 8787)
+    the address is there: the web server is `running` after 20 s, answers 200; other containers with another ID or start: none
+PASS  after a boot the broker's loop starts it
+
+=== 2. somebody stops it by hand: the loop leaves it alone
+PASS  after 25 s it is `exited`
+=== units of ours: with a late address
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (469 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 289 units looked at)
+  not ours: 11 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit or timer for it
+    the broker's log:
+Docker broker: claude-sandbox-web-server-1: its address is there, started: ok
+
+
+=== 3. beside the assumption: an update while the address is away
+    exit 1: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (7c145cef9784608033cd3686e1f10d38d7f920836de585c5ec6b972e9a38b50c): failed to bind host port 10.99.99.9:8
+    {'agent': 'created (no check)', 'credentials': 'created (no check)', 'credproxy': 'created (no check)', 'delegation': 'created (no check)', 'jobs': 'running healthy', 'orchestrator': 'running healthy', 'plugin-data': 'created (no check)', 'poll': 'created (no check)', 'sandbox': 'created (no check)', 'sweep': 'running healthy', 'web': 'running healthy', 'web-server': 'created (no check)'}
+    down after it: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox', 'web-server']
+    45 s later, still down: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox', 'web-server']
+    45 s after the address came: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox'] down
+
+=== 4. the simpler alternative: net.ipv4.ip_nonlocal_bind=1, one line in /etc/sysctl.d, and no loop at all (the broker stopped)
+    an update while the address is away: exit 0; healthy 29.7 s later; running
+    a boot without the address: sysctl 1, all healthy 2.7 s after Docker's start, the web server running
+    the address comes, 1 s later the web UI answers there: 200
+    WORKS
+
+VERDICT confirmed

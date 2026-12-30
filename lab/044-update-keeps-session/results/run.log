@@ -1,0 +1,27 @@
+=== an update in which nothing is another: exit 0, 0.4 s, all healthy 0.3 s later
+    made anew: none; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 5, each once; it says: answer 2 to 'after None', after ['first']
+PASS  nothing new: only what differs, and the session goes on
+=== an update in which the image `services` is another: exit 0, 7.8 s, all healthy 1.4 s later
+    made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 29, each once; it says: answer 3 to 'after services', after ['first', 'after None']
+PASS  services: only what differs, and the session goes on
+=== an update in which the image `drivers` is another: exit 0, 4.4 s, all healthy 2.1 s later
+    made anew: ['orchestrator', 'sweep', 'web']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 52, each once; it says: answer 4 to 'after drivers', after ['first', 'after None', 'after services']
+PASS  drivers: only what differs, and the session goes on
+=== an update in which the image `runs` is another: exit 0, 2.3 s, all healthy 1.8 s later
+    made anew: ['jobs']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 74, each once; it says: answer 5 to 'after runs', after ['first', 'after None', 'after services', 'after drivers']
+PASS  runs: only what differs, and the session goes on
+=== an update in which the image `web-server` is another: exit 0, 2.6 s, all healthy 1.4 s later
+    made anew: ['web-server']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 94, each once; it says: answer 6 to 'after web-server', after ['first', 'after None', 'after services', 'after drivers', 'after runs']
+PASS  web-server: only what differs, and the session goes on
+
+=== what is left of the images of before (nothing removes them: STK-13 is install.sh's today)
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          9         6         579.1MB   0B (0%)
+8
+
+VERDICT confirmed

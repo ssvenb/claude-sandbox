@@ -158,6 +158,8 @@ for file, old, new in (("src/orchestration/host/stack.py", '"images": listed(roo
     p.write_text(t.replace(old, new))
 ''')
     h.sh(f"cp '{CHECKOUT}/src/broker/stack.py' /usr/local/lib/claude-sandbox/stack.py; systemctl restart claude-sandbox-broker.service")
+    h.sh("systemctl disable --now claude-sandbox-stack.service; rm /etc/systemd/system/claude-sandbox-stack.service; systemctl daemon-reload; systemctl reset-failed")
+    say("    claude-sandbox-stack.service is stopped, disabled and deleted from here on")
     status, said, its = installed("--port", "8789")
     held("e", status == 0 and set(its.values()) == {"new"}, "a changed option leaves the tag's images")
     move(OWNER, "runs", "newer")
@@ -168,6 +170,9 @@ for file, old, new in (("src/orchestration/host/stack.py", '"images": listed(roo
     h.sh("docker compose -f /etc/claude-sandbox/compose.yml pull -q")  # the first half of the command, by which they are here
     status, said, its = installed("--port", "8791")
     held("e", status == 0 and its["jobs"] == its["sandbox"] == "newer" and its["web"] == "new", "after a fetch the next changed option takes what was fetched")
+    h.units("(e), after three times install.sh without the stack's unit")
+    there = set(re.findall(r"claude[^\s/]*sandbox[^\s/]*\.(?:service|socket|timer|path|target)", h.sh("systemctl list-units --all --plain --no-legend --full; systemctl list-unit-files --no-legend --full; ls /etc/systemd/system")))
+    held("e", there == {"claude-sandbox-broker.socket", "claude-sandbox-broker.service"}, f"install.sh needed no other unit; services, sockets, timers, paths and targets of ours: {sorted(there)}")
     return h
 
 

@@ -51,9 +51,10 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 |---|---|
 | STK-05 | the file names each image's tag; install.sh hands over none |
 | STK-06 | a minor makes every container anew, a bugfix those whose image changed |
+| STK-01, STK-02, STK-28 | one merged `compose.yml` with the options in it, so no longer the template's text alone; `install-host.sh` writes the kept options anew |
 | STK-07, STK-27 | `install-host.sh` brings the stack up at its end, but not before there are options |
-| STK-09 | stays; the number raised by hand matters for a clone alone |
-| STK-13 | a minor's old images keep their names; who removes them |
+| STK-09 | the check of the template's version stays for a clone only (decided) |
+| STK-13 | **dropped** (decided): `install.sh` removes no old images |
 | STK-31 | the web server started last, no loop, no sysctl |
 | STK-33, STK-39 | "the archive's list"; a clone is told by the missing version |
 | WEB-335 | the command for a bugfix, those for a minor |
@@ -65,7 +66,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 
 **New:** what each part of a version means and what sets it, the list of paths, `VERSION`.
 
-**Behaviour given up by decision, not only reworded:** STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead](findings/07-late-address.md)).
+**Behaviour given up by decision, not only reworded:** STK-13, STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead](findings/07-late-address.md)).
 
 **New requirements** (levels 1 to 3): the one command and what it leaves alone; the guard's message; that what ran goes on where an update is refused. At level 2 also: who may publish the file.
 

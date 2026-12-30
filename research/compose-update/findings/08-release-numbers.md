@@ -9,7 +9,7 @@ The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, 
 - **Two tags for each image (decided).** `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. The compose file names `1.4`.
 - **CI works the version out** from the last GitHub release and the files changed since. Nobody keeps a number but the major's, one line in a file.
 - **A minor is a change below one short list of paths** ([10](10-interfaces.md)). Everything else is a bugfix; where nothing that anybody installs has changed there is no release.
-- **CI gets about 45 lines shorter**, by a release of its own each time in place of one archive that is swapped.
+- **CI gets about 10 to 15 lines shorter**, not 45 as this page had estimated, by a release of its own each time in place of one archive that is swapped.
 
 <a id="tags"></a>
 ## Which tags, and which the file names
@@ -26,7 +26,9 @@ The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, 
 **`1.4` stops for good once `1.5` is out.** A host that stays on it gets no security updates any more, and its command says that all is well. [How somebody learns of it](09-version-on-host.md#learning) therefore matters more than before.
 
 <a id="how"></a>
-## What CI would do (inference)
+## What CI would do
+
+**Run as a prototype, with a stand-in for GitHub** ([lab/071](../../../lab/071-version-program/README.md)): over a made-up history of 37 steps, each of 2062 files alone, and 36 cuts, each version was the one expected, and no exact tag of a finished release was moved. What GitHub itself does (ASM-96) is **inference** from its documentation.
 
 ```mermaid
 flowchart TD
@@ -44,10 +46,11 @@ flowchart TD
 All of it in one job after the images, in place of today's `archive`:
 
 1. **The last version** is the latest GitHub release's name (`gh release view`). No file and no counter in the repository holds it.
-2. **What has changed** is `git diff --name-only 1.4.2 HEAD`, so a release that failed is made good by the next one: its changes are still in the difference.
+2. **What has changed** is `git diff --no-renames --name-only 1.4.2 HEAD`. **Without `--no-renames`** git names a moved file by its new place alone, and a contract moved out of the list would go out as a bugfix. **The archive is compared by what it holds at both commits**, not by the changed paths, or a deleted manifest is missed (both lab/071). So a release that failed is made good by the next one: its changes are still in the difference.
 3. **`VERSION`**, a file of one line at the repository's root, says the least that the next release is to be. **It begins with `0.1`. Written to `1.0` by hand, in the pull request that is the refactoring, it makes the major.** The same file raises the minor by hand where the paths do not show it, and costs nothing more.
+   A clone has this file too, so the archive's own version needs another name; the PoC's is `release` ([lab/069](../../../lab/069-install-from-clone/README.md)).
 4. **The order:** the tags `1.4.3` on all four images, then the GitHub release with the archive, then the tag `1.4` on all four. Each tag is made in the registry alone, by `docker buildx imagetools create --prefer-index=false` ([F1](../experiments/fixed-tags.md#f1)).
-   Cut short before the release, nothing counts and the number is used again. Cut short after it, the images differ from `1.4`, so the next run makes a bugfix that repairs it.
+   Cut short before the release, nothing counts and the number is used again. Cut short after it, the images differ from `1.4`, so the next run makes a bugfix that repairs it. **Seen in lab/071:** a minor cut short there leaves an archive whose tag `1.5` is not there until CI's next run, or until the failed job is run again.
 5. **One at a time:** `concurrency` with a group of its own for this job, so that a push and a weekly build cannot take the same number ([gh-concurrency]).
 
 **`main` stays as CI's own memory** of the last image (CI-41, CI-42). No host goes by it.
@@ -71,7 +74,7 @@ A tag made with `GITHUB_TOKEN` starts no further run ([gh-token]).
 3. All four are green, and the release would have **the older image beside the newer compose file**: lab/050 (f), which looks like a success.
 
 Today `images.py unpushed` stops that (CI-56). **Recommended:** the weekly job leaves `main` alone only if the inputs are the same too, `if weekly and nothing_newer(registry) and not changed(name)`, with the `changed` that is there. The image that it has built anyway is then pushed, so the gap is repaired. `unpushed` goes but for `changed`. Keeping `unpushed` instead is 14 lines more.
-**Inference** from the code; nobody has run it (ASM-98).
+**Shown** by [lab/072](../../../lab/072-weekly-older-inputs/README.md), with stand-ins for `docker` and `gh`: today's code leaves the older image under `main` with every job green; with the condition the weekly run pushes the image. Besides, the job `archive` starts today also where an image's job has failed; the release's has to ask for success. That line of the workflow was not tried.
 
 ## What it would have made of the last days
 
@@ -101,7 +104,7 @@ Two minors and two bugfixes in two days. **One of the minors was needless**: pat
 <a id="what-goes-of-todays-ci"></a>
 ## What goes of today's CI, and what comes
 
-Lines at `3fe72bbc`; what goes is counted, what comes is an estimate.
+**By the prototype of lab/071 about −10 to −15 lines**: its 89 lines take the place of 93 in `archive.py` and most of `unpushed` (14), and the workflow gets about 5 more. The table is the estimate that this page made before, too good by about 30; it stays for what goes and comes. Lines at `3fe72bbc`.
 
 | | Lines |
 |---|---|
@@ -114,9 +117,9 @@ Lines at `3fe72bbc`; what goes is counted, what comes is an estimate.
 | Comes: the two tags | +8 |
 | Comes: the release | +6 |
 | Comes: in the workflow: one at a time, the whole history fetched, the permission | +4 |
-| **Together** | **about −45** |
+| **Together, as estimated then** | about −45 |
 
-With the run number it was about −67: the scheme costs some 22 lines in CI. Its tests change too (`.github/tests/acceptance/test_ci_archive.py`, 416 lines) and are not counted.
+With the run number the same estimate gave −67. Its tests change too (`.github/tests/acceptance/test_ci_archive.py`, 416 lines) and are not counted.
 
 **Two behaviours change:** the weekly build also repairs an image that a push had failed to renew (CI-47). And where one image's weekly build fails, there is no release that week; today the archive takes the others' new digests (CI-48, CI-56).
 
@@ -136,7 +139,7 @@ The change that this topic is about, with its migration, is the first release, *
 | ID | In short |
 |---|---|
 | ASM-96 | our CI makes such a release at GitHub, with `GITHUB_TOKEN` alone: `untested` |
-| ASM-98 | after a push whose image failed, the weekly build makes no release with the older image: `untested` |
-| ASM-101 | over a made-up history CI's program gives the right versions, and makes good what was cut short: `untested` |
+| ASM-98 | after a push whose image failed, the weekly build makes no release with the older image: `doable` ([lab/072](../../../lab/072-weekly-older-inputs/README.md)), with stand-ins for `docker` and `gh` |
+| ASM-101 | over a made-up history CI's program gives the right versions, and makes good what was cut short: `doable` ([lab/071](../../../lab/071-version-program/README.md)), with a stand-in for GitHub |
 
-**Confidence:** high for the rule's result over the last days (run), for `imagetools` (tried) and the documentation; medium for the whole job, which nobody has run, and for the lines.
+**Confidence:** high for the rule's result over the last days (run), for `imagetools` (tried) and the documentation; high for the program's versions (run); medium for the whole job at GitHub, which nobody has run, and for the lines.

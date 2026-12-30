@@ -38,10 +38,10 @@ The user's aim is that this change makes the project simpler, and that no system
 
 - **All of the gain comes from mounting from disk.** The staging (95 lines) and the unit (25) go with it. Publishing costs more lines than it saves.
 - **What stays on the host either way:** the rendering and the manifests' checks (155), which an install from a clone needs; the options; and **the check that no other container runs before Docker is restarted** (about 45, with what finds the stack's containers).
-- **The decided path starts from the first row.** With the user's versions it comes to **about −215** in the form we recommend; the tag `main` had about −200 ([both counted](findings/09-version-on-host.md#balance)).
+- **The decided path starts from the first row.** With the user's versions it comes to **about −130 to −145**, by the count of the third PoC's patch, not to −215 as this page had it ([counted](findings/09-version-on-host.md#balance)). The table above is the older estimate.
 - **Both numbers assume** the sysctl for the late address (about 3 lines, decided against), no snapshot around Docker's restart, and that the port check and the removal of strangers go. Each of these that is kept makes the gain smaller. Keeping the last two is about 35 lines of today's code (our count).
 - Once, and then deleted: the migration script, about 100.
-- **Untested:** level 2 from a clone, and the first row as a whole. The PoC ran its mounts, boot and restart, with a published file.
+- **Untested:** level 2 from a clone. The first row was run in its decided form, with versions ([lab/065 to 070](../../lab/level2/README.md#balance-of-the-decided-form)).
 
 <a id="who-becomes-root"></a>
 ## The price: what the registry's writer gets
@@ -85,24 +85,24 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 | Containers made anew | those whose image changed | all 12 | a bugfix: those whose image changed. A minor: all 12 |
 | Who writes the registry gets, at an update | the sandbox and its secrets | the same, nothing with digests | the sandbox and its secrets |
 | Security updates without doing anything about the file | always | never | **until the next minor** |
-| Lines, about | −200 | −240 | **−215** |
+| Lines, about | −200 (estimate) | −240 (estimate) | **−130 to −145** (host's part counted; −215 by the estimate that the other two rest on) |
 | Our units | the broker's two | the broker's two | the broker's two |
 
 **In steps:**
 
 1. **The home copies move** [to a place of their own](findings/01-stack-py.md#homes), **first**: without that, subpath mounts are not safe ([lab/041](../../lab/041-mounts-led-elsewhere/README.md)).
-2. **Mounts from disk.** Files where they lie, the volume by subpath, the host's values in `.env`. `claude-sandbox-stack.service` goes, by [the migration](migration.md). The web server's container starts last.
+2. **Mounts from disk.** Files where they lie, the volume by subpath, the host's values and the options in the one file. `claude-sandbox-stack.service` goes, by [the migration](migration.md). The web server's container starts last.
 3. **CI makes the versions** ([08](findings/08-release-numbers.md)), after the jobs' kinds have a file of their own ([10](findings/10-interfaces.md)); the file names the minor, and `install-host.sh` ends with the command ([09](findings/09-version-on-host.md)).
 4. **Beside it:** [one base for the three images](findings/05-image-per-service.md#a-cheaper-gain-one-base). No image for each service.
 
-A small PoC of both updates (ASM-94, 95, 100, 102) fits before step 3.
+The third PoC ran steps 1 to 3 in a patched copy of the product, but for GitHub itself (ASM-96). **They are to be built** (decided), with [one merged compose file](findings/09-version-on-host.md#one-file).
 
 ```mermaid
 flowchart LR
   ci["CI"] -- "1.4.3, and 1.4 moved to it" --> reg[("ghcr.io: four images")]
   ci -- "each release" --> arc["GitHub release: the archive"]
   arc -- "a minor or a major" --> inst["sudo install-host.sh"]
-  inst -- "writes the tag 1.5" --> etc["/etc/claude-sandbox: compose file, .env"]
+  inst -- "writes the tag 1.5 and the kept options" --> etc["/etc/claude-sandbox/compose.yml"]
   inst --> brk["broker: two systemd units, as today"]
   inst -- "at its end" --> cmd["sudo docker compose up -d"]
   you["a bugfix: by hand"] --> cmd
@@ -117,7 +117,7 @@ flowchart LR
 - **Nothing updates by itself.** Without a unit, a timer or a container with Docker's socket somebody has to run the command. A restart or a boot is not enough.
 - **`1.4` gets no security updates once `1.5` is out**, and the command does not say so.
 - **The rule for minors goes by paths.** It calls some changes a minor that are none (a comment in a contract), and does not see a change in the form of an answer, a chat event or a field inside an argument.
-- **A minor restarts the whole stack.** Open runs go on, by what lab/050 showed for each image; all at once is untested (ASM-94).
+- **A minor restarts the whole stack.** Open runs go on, but the web UI is away for about 11 s and the sandbox service for about 5 s ([lab/066](../../lab/066-minor-update/README.md)).
 - The registry's writer gets the sandbox and its secrets at the next bugfix.
 - At a minor, and at a bugfix of the web server, without the web UI's address there (a VPN that is down) the web UI is down until the command is run again ([lab/051](../../lab/051-web-server-last/README.md)).
 - A taken port is reported by Docker's own message, and a stranger's container with our label is left where it is. Accepted.
@@ -144,7 +144,7 @@ anew, or thrown away, by such a move. [Why](findings/06-openshell.md).
 | 7 | May old images stay? | until somebody runs `docker image prune` (default) |
 | 8 | Is it tried on a real machine first? | **no**; [the unexplained fault](decisions.md#docker-init) stays open |
 
-None is left open.
+After the third PoC the user decided on what it had left to them: [8 to 11](decisions.md). None is left open.
 
 For the owner to do, once: switch on "Enable release immutability" in the repository's settings when CI makes a release each time.
 
@@ -156,9 +156,9 @@ For the owner to do, once: switch on "Enable release immutability" in the reposi
 <a id="assumptions"></a>
 ## Assumptions and the PoCs' verdicts
 
-What carries over to the decided path: [from the first PoC](decisions.md#carries-over), [from the second](findings/09-version-on-host.md#carries-over). Eight are new and `untested`.
+What carries over to the decided path: [from the first PoC](decisions.md#carries-over), [from the second](findings/09-version-on-host.md#carries-over). The third ran the decided path itself; of its eight assumptions ASM-96 alone is `untested`.
 
-Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull requests #583 (040 to 049) and #589 (050, 051).
+Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull requests #583 (040 to 049), #589 (050, 051) and #600 (065 to 072).
 
 | ID | In short | Status | On |
 |---|---|---|---|
@@ -172,20 +172,20 @@ Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab
 | ASM-60 | a network that is gone | `doable` ([lab/048](../../lab/048-network-gone/README.md)) | [02](findings/02-mechanisms.md) |
 | ASM-81 | the one command with the moving tag `main` | `doable` ([lab/050](../../lab/050-main-tag/README.md)): (a) to (d); (e) with small changes; (f) a file that is too old is not said clearly. **The tag is withdrawn since** | [02](findings/02-mechanisms.md) |
 | ASM-80 | the published container started last | `doable` ([lab/051](../../lab/051-web-server-last/README.md)) | [07](findings/07-late-address.md) |
-| **ASM-94** | a minor: `install-host.sh` brings the whole stack to it, an open run beside it | `untested` | [09](findings/09-version-on-host.md) |
-| **ASM-95** | `install.sh` and a new run bring no older image back | `untested` | [09](findings/09-version-on-host.md) |
+| ASM-94 | a minor: `install-host.sh` brings the whole stack to it, an open run beside it | `doable` ([lab/066](../../lab/066-minor-update/README.md)): the web UI away about 11 s, the sandbox service about 5 s | [09](findings/09-version-on-host.md) |
+| ASM-95 | `install.sh` and a new run bring no older image back | `doable` ([lab/067](../../lab/067-no-older-image/README.md)) | [09](findings/09-version-on-host.md) |
 | **ASM-96** | CI makes a release at GitHub | `untested` | [08](findings/08-release-numbers.md) |
-| **ASM-97** | a clone's file and update | `untested` | [09](findings/09-version-on-host.md) |
-| **ASM-98** | the weekly build releases no image of older inputs | `untested` | [08](findings/08-release-numbers.md) |
-| **ASM-100** | a bugfix by the plain command | `untested` | [09](findings/09-version-on-host.md) |
-| **ASM-101** | CI's program gives the right versions | `untested` | [08](findings/08-release-numbers.md) |
-| **ASM-102** | a bugfix's images fit the older host's part | `untested` | [10](findings/10-interfaces.md) |
+| ASM-97 | a clone's file and update | `doable` ([lab/069](../../lab/069-install-from-clone/README.md)) | [09](findings/09-version-on-host.md) |
+| ASM-98 | the weekly build releases no image of older inputs | `doable` ([lab/072](../../lab/072-weekly-older-inputs/README.md)), with stand-ins for `docker` and `gh`; the release's job was not run after it | [08](findings/08-release-numbers.md) |
+| ASM-100 | a bugfix by the plain command | `doable` ([lab/065](../../lab/065-bugfix-update/README.md)) | [09](findings/09-version-on-host.md) |
+| ASM-101 | CI's program gives the right versions | `doable` ([lab/071](../../lab/071-version-program/README.md)), with a stand-in for GitHub | [08](findings/08-release-numbers.md) |
+| ASM-102 | a bugfix's images fit the older host's part | `doable` ([lab/070](../../lab/070-bugfix-on-older-host/README.md)), for one pair of commits | [10](findings/10-interfaces.md) |
 | ASM-63 | one base for the images | `untested` | [05](findings/05-image-per-service.md) |
 | ASM-61, ASM-62 | only for level 3 | `untested` | [04](findings/04-broker-container.md) |
 | ASM-64 | only for a move to OpenShell | `untested` | [06](findings/06-openshell.md) |
 
-Without an ID: no unit of ours but the broker's two, **confirmed** ([lab/043](../../lab/043-no-other-unit/README.md)); that `up --wait` needs Compose 5.8.1, **refuted**, 5.7.1 is enough ([lab/049](../../lab/049-wait-one-shot/README.md)).
+Without an ID: no unit of ours but the broker's two, **confirmed** ([lab/043](../../lab/043-no-other-unit/README.md)); [the migration in its new order](migration.md#order), a run open, cut short after every step without a boot and begun again, **confirmed** ([lab/068](../../lab/068-migration-order/README.md)); that `up --wait` needs Compose 5.8.1, **refuted**, 5.7.1 is enough ([lab/049](../../lab/049-wait-one-shot/README.md)).
 
-**Still untested:** versions on the real stack; an older broker with newer images (within a minor the broker is the same, by the rule); an installation from a clone, whose images are built on the machine (STK-39); a migration while a run is open; publishing to ghcr.io from CI (not needed any more); a physical machine.
+**Still untested:** CI making a release at GitHub (ASM-96); the one merged compose file; `make-way` and `back` as the lab's copy has them; the migration of an installation from a clone; a physical machine. **Unexplained:** the cause of [the `docker-init` fault](decisions.md#docker-init).
 
-**Confidence:** high that the mounts from disk work and that the unit can go; medium for the numbers of lines, whose larger part is counted and the rest estimated.
+**Confidence:** high that the mounts from disk work and that the unit can go; high for both updates on stand-in hosts; medium for the numbers of lines, whose larger part is counted and the rest estimated, and for the merged file, which nobody has run.

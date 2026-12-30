@@ -64,3 +64,8 @@ The user has given a scheme, `<major>.<minor>.<bugfix>`, and what sets each part
 - **Questions:** which tags, and which the file names; what "fetched automatically" can mean; what has to count as an interface, from the code; how CI decides; the risk of a rule by paths and the least guard; the digest against a bugfix without a new file; what a major is.
 - **Criteria:** as above, and: a bugfix is one command; the rule cannot be forgotten.
 - **Method:** the code on both sides of the host's boundary; the rule run over the pushes to `main`; Compose with a tag that moves within a minor ([F8 to F12](experiments/fixed-tags.md#f8)).
+
+## After the third PoC (2026-12-30)
+
+- **Task:** fold in the verdicts of lab/065 to 072 and the user's decisions after them. No new research question.
+- **Method:** each experiment's README and log against the pages; correct the migration's order and the balance; keep apart what is decided, what was run and what stays open.

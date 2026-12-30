@@ -50,6 +50,8 @@ The check that no other container runs stays in both cases: Docker's restart wou
 A snapshot matters only with a published file: there the usual command fetches **the newest release**, or fails without the registry. A container that came back from it is not made anew by the next usual command
 ([E1b](../experiments/compose.md#e1b)). A cut-short run is made good by the usual command, which install-host.sh should then name. **Lost:** today a boot makes it good too; without the unit, removed containers do not come back by themselves.
 
+**Open:** for the decided path the lab's copy of the product has both without the unit ([decided.py](../../../lab/level2/decided.py)), but **neither was run in that form**. lab/047 ran them with a published file.
+
 ## Assumptions
 
 | ID | In short |

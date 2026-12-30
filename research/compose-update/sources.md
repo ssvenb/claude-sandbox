@@ -55,4 +55,6 @@ It is one already (INST-08). Apache-2.0; v5.8.1 of 2026-11-27, last commit 2026-
 - Today's rule that a failed weekly build of one image holds no archive back (CI-48, CI-56) does not go with one tag for all four images: then there is no release.
 - **What restarting does.** The user's third part "can be installed just by restarting the docker stack"; [lab/050](../../lab/050-main-tag/README.md) (c) and [F8](experiments/fixed-tags.md#f8) show that no restart fetches or exchanges an image. `up -d` does.
 - **"Interface directories"** and `src/interfaces/`: the name is there, but most of it is code inside the containers, and what the host shares lies elsewhere ([10](findings/10-interfaces.md)).
+- **Our estimate against the count:** −215 lines, of it −45 in CI, against about −145 and −10 to −15 by [the PoC's patch and prototype](../../lab/level2/README.md#balance-of-the-decided-form). The count holds ([09](findings/09-version-on-host.md#balance)).
+- **The migration's order:** this wiki had the unit go after the stack is up, [lab/068](../../lab/068-migration-order/README.md) has it go before `install-host.sh`. The lab's holds; it was run.
 - **What STK-09's test does.** `src/broker/README.md` says that a change of the template counts its version up; the tests ask only that it be past fixed numbers, and `fc560300` changed the broker without either.

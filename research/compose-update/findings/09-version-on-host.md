@@ -1,14 +1,15 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # The version on the host, and how each kind of update goes
 
-[Decided](../decisions.md): the compose file that `install-host.sh` writes from a release's archive names the version; `install-host.sh` runs `docker compose up -d` itself at its end; versions are `<major>.<minor>.<bugfix>`, and a bugfix needs no new compose file. **Since then also decided:** the file names `X.Y` without a digest, `pull_policy: always`, and `docker compose up -d` is automatic enough. How that fits together is worked out here. What is tried is in [fixed-tags.md](../experiments/fixed-tags.md); the rest is **inference** from the code at `3fe72bbc` and the PoCs.
+[Decided](../decisions.md): the compose file that `install-host.sh` writes from a release's archive names the version; `install-host.sh` runs `docker compose up -d` itself at its end; versions are `<major>.<minor>.<bugfix>`, and a bugfix needs no new compose file. **Since then also decided:** the file names `X.Y` without a digest, `pull_policy: always`, and `docker compose up -d` is automatic enough. How that fits together is worked out here. What is tried is in [fixed-tags.md](../experiments/fixed-tags.md); what [lab/065 to 069](../options.md#assumptions) ran on the real stack is named; the rest is **inference** from the code at `3fe72bbc` and the PoCs.
 
 ## In short
 
 - **The file names `1.4`, with `pull_policy: always` (decided).** Then the plain `docker compose up -d` is the bugfix update, and `install-host.sh` ends with the same command.
 - **"Automatically" goes as far as that command.** Nothing fetches in the background, and **restarting is not enough**: neither a boot, nor Docker's restart, nor `docker compose restart` fetches or exchanges anything.
-- **A bugfix makes anew only the containers whose image changed. A minor makes all 12 anew.**
+- **A bugfix makes anew only the containers whose image changed** ([lab/065](../../../lab/065-bugfix-update/README.md): 2 to 8 s). **A minor makes all 12 anew** ([lab/066](../../../lab/066-minor-update/README.md)): the web UI's pages are away for about 11 s, its API for 13, the sandbox service for about 5. An open run goes on in both.
+- **`install-host.sh` rewrites the options before it brings the stack up**, into [one merged file](#one-file) (decided).
 - **No digest beside `1.4` (decided):** with one, no bugfix ever arrives.
 - **Somebody has to learn of a minor**, since `1.4` gets no more fixes from then on, and the command does not say so.
 
@@ -33,8 +34,22 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 - **Why `./install.sh` too:** `claude-sandbox`, the command, is a link to the folder that `install.sh` last ran in. A minor may have changed what `run.sh` and the services say to each other; an older `run.sh` then stops with the op's name (SVC-49). Whoever uses the web UI alone can leave it out. It is so today. The web UI's General shows the flags.
 - **Nobody has to know a version**: the address is always the newest release's ([gh-latest]). The folder's name has it.
 - **To run the newest archive's `install-host.sh` always works**, for a bugfix too: the file stays as it is, and its last command fetches.
-- **At a first installation** `install-host.sh` leaves its last command out, since the stack has no options yet (STK-27); `./install.sh` brings it up, as today.
+- **At a first installation** `install-host.sh` leaves its last command out, since the stack has no options yet (STK-27); `./install.sh` brings it up, as today. The sign is that `options.json` is not there ([lab/066](../../../lab/066-minor-update/README.md)).
+- **Where that command fails**, `install-host.sh`'s message has a sentence on [the `docker-init` fault](../decisions.md#docker-init): remove the container that does not start, then the command again (decided).
 - **Where the web UI's address is not there**, that command ends with 1, all else up. `install-host.sh` should then end with a warning, not as failed.
+
+<a id="one-file"></a>
+## One file, with the options in it
+
+**Fact** (lab/066): `install.sh`'s options (the port, `--skip`, the sign-in) and the digests of root's files are part of what Compose is given. A new file without them would bring the stack up without them. So `install-host.sh` calls root's program first, which reads the kept `options.json` and writes them anew; then it runs the command.
+
+| | Files in `/etc/claude-sandbox` |
+|---|---|
+| As lab/065 to 070 ran it | four: `compose.yml` (an `include` of the next two), `stack.yml`, `options.yml`, `.env` |
+| **Decided** | **one, `compose.yml`, merged, the options in it** |
+
+**Not run in a PoC.** What the PoC noted of it ([level2](../../../lab/level2/README.md#balance-of-the-decided-form)): root's program could write it by `docker compose config`; about the same number of lines; the file is then no longer the template's text, and `install-host.sh` **still has to keep the template beside it**, since a changed option is merged anew. Where that lies is for whoever builds it.
+**To try while building** (inference): that `--skip` leaves nothing in the web server's `depends_on` of a container that is not there ([lab/051](../../../lab/051-web-server-last/README.md)); that `pull_policy` and the tag `X.Y` come through the merging unchanged; that a changed option makes only its own containers anew.
 
 <a id="automatic"></a>
 ## "Fetched automatically": what that can mean
@@ -59,14 +74,14 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 
 | | |
 |---|---|
-| **`install.sh`** | hands over no images. The broker brings up the file on disk. **An older archive's `install.sh` brings no older image back** (ASM-95) |
+| **`install.sh`** | hands over no images. The broker brings up the file on disk. **An older archive's `install.sh` brings no older image back**, and fetches nothing ([lab/067](../../../lab/067-no-older-image/README.md)). Its check of the template's version (STK-09) stays for a clone only (decided): in an older archive it would advise to run the older `install-host.sh`, which brings the older minor back |
 | **The runs' image** | the broker takes the `jobs` container's, 2 lines (lab/050 (e)). A new run then has the bugfix that the stack has, not one that is only in the registry |
-| **A clone** | has no version, so its file has the bare names of the images built there. Its update stays `git pull` and `./install.sh`, with `install-host.sh` where the file changed (STK-09) (ASM-97) |
+| **A clone** | has no version, so its file has the bare names of the images built there. Its update stays `git pull` and `./install.sh`, with `install-host.sh` where the file changed (STK-09). The sign is that the archive's file with the version, `release` in the PoC, is not there ([lab/069](../../../lab/069-install-from-clone/README.md)) |
 | **The registry away, or a tag not there** | exit 1, naming the image, no container touched ([F6](../experiments/fixed-tags.md#f6), lab/050 (d)) |
 | **Old images** | they stay until somebody runs `docker image prune` (taken as a default). **The plain command removes a bugfix's**, which have lost the name `1.4` to the newer image. **It leaves a minor's**, which keep theirs: for these it takes `sudo docker image prune -a --filter label=claude-sandbox.host-image` ([F4](../experiments/fixed-tags.md#f4)) |
 
 <a id="back"></a>
-**Going back.** To an older minor: its archive and `install-host.sh`, which brings that minor's newest bugfix. To an older bugfix: [pin it](#pin). Untested, and nothing says that older services can read what newer ones have stored.
+**Going back.** To an older minor: its archive and `install-host.sh`, which brings that minor's newest bugfix. The first was run between two releases of the same code ([lab/066](../../../lab/066-minor-update/README.md)). To an older bugfix: [pin it](#pin), untested on the stack. Nothing says that older services can read what newer ones have stored.
 
 <a id="mismatch"></a>
 ## Can images meet a file that does not fit?
@@ -115,29 +130,27 @@ A bugfix needs no news: the command brings it. **A minor does**: until somebody 
 <a id="balance"></a>
 ## The balance
 
-Lines at `3fe72bbc`; what goes is counted, what comes estimated. It starts from [lab/050's](../../../lab/050-main-tag/README.md#what-it-needs-in-the-product).
+Against today's code at `3fe72bbc`. The host's part is counted, by the patch that the third PoC ran with ([lab/level2](../../../lab/level2/README.md#balance-of-the-decided-form)); the other rows are estimates.
 
-| | `main` (lab/050) | **The user's scheme** |
-|---|---|---|
-| Mounts from disk, the unit gone, the file by `install-host.sh` | −150 | −150 |
-| `install.sh` and the broker hand on no digests | −23 | −23 |
-| CI ([counted](08-release-numbers.md#what-goes-of-todays-ci)) | −20 | −45 |
-| The loop for a late address, the sysctl | −15 | −15 |
-| The names with registry and tag; a clone told apart, here by the missing version | +8 | +8 |
-| The web server last | +4 | +4 |
-| `install-host.sh` runs the command, but not at a first installation | – | +3 |
-| The commands in the web UI's General: one for a bugfix, three for a minor | −2 | +3 |
-| **Together** | **about −200** | **about −215** |
-| With a check in the image | about −180 | about −197, decided against |
-| With digests, and no bugfix by command | – | about −200, decided against |
+| | Lines |
+|---|---|
+| The host's part, as the PoC's patch has it | −256 +118: **−138** |
+| Goes besides, not taken out by the patch: what nothing calls any more in `stack.py`, about 35; the removal of old images (STK-13, dropped), 10 | about −45 |
+| CI: the new program in place of the archive's swap ([08](08-release-numbers.md#what-goes-of-todays-ci)) | about −10 to −15 |
+| Tests of the units' listing | about +50 |
+| **Together** | **about −130 to −145** |
 
-- **What goes:** the staging, the unit, the digests' list, the swap of the archive, `unpushed` but for its comparison, the loop. **What comes:** the version worked out by CI, two tags for each image, a list of paths, `VERSION`, the last command of `install-host.sh`.
-- **The scheme costs about 25 lines more than one counter for all releases** (about −240, our recommendation before). For that a bugfix is one command and touches only what changed.
-- **Not counted:** CI's tests; moving the jobs' kinds, which adds nothing; `install.sh`'s removal of old images (10 lines), which can go (STK-13).
+- **The sum of the rows is about −145**, the PoC's figure. The range is the one that the task for this update gave, without a breakdown of its lower end. Not in the sum: the one merged file (about the same number of lines, by the PoC's estimate) and the sentence on `docker-init` (0 to 2).
+- **This page had estimated −215.** The difference of 70: CI gets shorter by about 12 lines, not by 45, and the host's part by about 183, not by 220. The tests' 50 lines are in both.
+- **What goes:** the staging, the unit, the digests' list, the swap of the archive, `unpushed` but for its comparison, the loop. **What comes:** the version worked out by CI, two tags for each image, a list of paths, `VERSION`, the last command of `install-host.sh` and the writing of the options before it.
+- **Against the other ways** we have estimates alone, of the kind that gave −215 here: −200 for the tag `main`, −240 for one counter for all releases. So the scheme costs about 25 lines more than the counter; for that a bugfix is one command and touches only what changed.
+- **Not counted:** CI's tests; moving the jobs' kinds, which adds nothing.
 - Once, then deleted: the migration script, about 100.
 
 <a id="carries-over"></a>
-## What the PoCs show for it
+## What the first two PoCs show for it
+
+The third PoC, below, has since run what this table calls open, but for ASM-96.
 
 | | Carries over | Does not |
 |---|---|---|
@@ -148,17 +161,17 @@ Lines at `3fe72bbc`; what goes is counted, what comes estimated. It starts from 
 | 050, ghcr.io | fetching without a login | a tag moved there, and CI making them (ASM-96) |
 | [051](../../../lab/051-web-server-last/README.md) | all. A bugfix makes the web server anew only where its image changed, **a minor always**: one that is installed without the address leaves the web UI down until the command is run again | |
 | [040 to 049](../decisions.md#carries-over) | mounts, boot, units, Docker's restart | |
-| [`docker-init`](../decisions.md#docker-init) | unexplained as before | |
+| [`docker-init`](../decisions.md#docker-init) | the cause unexplained as before; what helps is known | |
 
-## Assumptions for a small PoC
+## Assumptions, all shown by the third PoC
 
-| ID | In short |
-|---|---|
-| ASM-94 | a minor: `install-host.sh` ends with the command, all containers anew at once, an open run goes on |
-| ASM-95 | `install.sh`, an older archive's too, and a new run bring no older image, and an option's change fetches none |
-| ASM-97 | a clone's file fetches nothing and its update works |
-| ASM-100 | a bugfix by the plain `up -d`, on the real stack |
+| ID | In short | Status |
+|---|---|---|
+| ASM-94 | a minor: `install-host.sh` ends with the command, all containers anew at once, an open run goes on | `doable` ([lab/066](../../../lab/066-minor-update/README.md)) |
+| ASM-95 | `install.sh`, an older archive's too, and a new run bring no older image, and an option's change fetches none | `doable` ([lab/067](../../../lab/067-no-older-image/README.md)) |
+| ASM-97 | a clone's file fetches nothing and its update works | `doable` ([lab/069](../../../lab/069-install-from-clone/README.md)) |
+| ASM-100 | a bugfix by the plain `up -d`, on the real stack | `doable` ([lab/065](../../../lab/065-bugfix-update/README.md)) |
 
-One stand-in host of `lab/level2` does for 94, 95 and 100, and for [ASM-102](10-interfaces.md). [ASM-98 and 101](08-release-numbers.md) do with the stand-ins of CI's own tests, ASM-96 needs a repository at GitHub that may be written to. No unit, timer or drop-in is needed for any of it.
+**Their limits:** stand-in hosts, a registry of the lab's in place of ghcr.io, the lab's patch in place of the product's code, four files in place of one. A minor that takes a container away, and a machine that goes from an archive to a clone or back, were not run. After each step the broker's two units were there alone.
 
-**Confidence:** high for what Compose does (tried) and for the bugfix path (lab/050); medium for a minor, whose whole path nobody has run, and for the lines.
+**Confidence:** high for what Compose does (tried) and for both updates, on stand-in hosts; medium for the lines, and for the one merged file, which nobody has run.

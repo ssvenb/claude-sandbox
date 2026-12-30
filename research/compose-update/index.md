@@ -21,7 +21,8 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 - **A minor or major** is the newest archive and `install-host.sh`; `./install.sh` too for whoever uses `run.sh`.
 - **A minor is a change in a list of nine entries**: what `install-host.sh` puts on the host, and the services' contracts. **`src/interfaces/` is not that list.** Extracted has to be one table of about 25 lines ([10](findings/10-interfaces.md)).
 - **No digest in the file**: with one [no bugfix arrives](findings/09-version-on-host.md#digest). A host can be pinned by hand.
-- **The balance:** about −215 lines against today; −200 with `main`, −240 with one counter for all releases.
+- **It is to be built** (decided after the third PoC), with **one merged compose file** that has the options in it. That file was not run in a PoC, which had four ([09](findings/09-version-on-host.md#one-file)).
+- **The balance:** about −130 to −145 lines against today, not −215 as we had estimated ([09](findings/09-version-on-host.md#balance)).
 
 **The weak places:** a host on `1.4` gets no security updates once `1.5` is out, and is not told by the command. And a change in the form of an answer, in a chat event or inside an argument that a contract gives as `object` shows in no path; its author has to raise the minor by hand. No test and no check watches over that, by decision.
 
@@ -29,7 +30,8 @@ What else holds:
 
 - **The stack's systemd unit goes**; only the Docker broker's two remain. The unit exists because `stack.py` mounts keys and directories under `/run`, which is empty after a boot. Mounted from disk, Docker brings the stack up by itself.
 - **The price, accepted for a moving tag:** whoever can write to our registry gets the sandbox and its secrets at the next update, not the host. A bugfix by command has the same price.
-- **Shown by the PoCs:** the mounts, the boot, the units, an update beside a running session, the web server last (ASM-80), the tag `main` (ASM-81). **Not run on the real stack: versions** (ASM-94 to ASM-98, ASM-100 to ASM-102).
+- **Shown by the PoCs:** the mounts, the boot, the units, an update beside a running session, the web server last (ASM-80), the tag `main` (ASM-81), and **versions on the real stack**: a bugfix, a minor, a clone, the migration, each with a run open that went on ([verdicts](options.md#assumptions)). CI's part ran on stand-ins for GitHub alone.
+- **A minor takes the web UI away for about 11 s and the sandbox service for about 5 s** ([lab/066](../../lab/066-minor-update/README.md)).
 - **One thing has to move first:** the agents' home copies lie where the agent service could lead the sandbox service's mount elsewhere ([why](findings/01-stack-py.md#homes)).
 - **Not now:** the broker as a container (level 3), an image for each service. One shared base for the three images saves more.
 - **OpenShell later:** the mounts from disk carry over whole.
@@ -38,8 +40,10 @@ What else holds:
 
 - **For the user:** nothing. [The questions and answers](options.md#questions).
 - **A web UI at an address that comes late**: its container starts last, decided and shown ([lab/051](../../lab/051-web-server-last/README.md)). After a boot at which the address comes late, the web UI stays down until the command is run again.
-- **[A fault that nobody has explained](decisions.md#docker-init)**: two or three times one container did not start. A run on a real machine would settle it; the user goes on without one.
-- **Untested besides:** an installation from a clone, a migration while a run is open, a real machine; ASM-61 to ASM-64.
+- **[A fault that nobody has explained](decisions.md#docker-init)**: three or four times one container did not start. The cause is open; removing that container and running the command again helped. A sentence says so, no code (decided).
+- **ASM-96, CI making a release at GitHub**, is untested: it needs a repository whose packages and releases may be written to.
+- **`make-way` and `back`**, Docker's restart for Sysbox, were changed in the lab's copy of the product but not run in that form ([03](findings/03-boot-and-restart.md)).
+- **Untested besides:** the one merged file, the migration of an installation from a clone, a real machine; ASM-61 to ASM-64.
 
 ## Pages
 
@@ -55,7 +59,7 @@ What else holds:
 | [findings/06-openshell.md](findings/06-openshell.md) | what carries over, what would be thrown away |
 | [findings/07-late-address.md](findings/07-late-address.md) | why a loop in the web server's image cannot help, and what can |
 | [findings/08-release-numbers.md](findings/08-release-numbers.md) | the tags, how CI sets the versions, the weekly rebuild, what a major is, what of CI goes |
-| [findings/09-version-on-host.md](findings/09-version-on-host.md) | the commands of each update, what "automatically" can mean, the digest, the balance, what of the second PoC carries over |
+| [findings/09-version-on-host.md](findings/09-version-on-host.md) | the commands of each update, what "automatically" can mean, the digest, the one merged file, the balance, what the PoCs show |
 | [findings/10-interfaces.md](findings/10-interfaces.md) | what makes a release a minor: the list, what would have to be extracted, the risk of a path rule and the least guard |
 | [affected-ids.md](affected-ids.md) | requirement IDs by level |
 | [migration.md](migration.md) | what a migration must stop, disable, delete and move, in order |

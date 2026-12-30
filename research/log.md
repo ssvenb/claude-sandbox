@@ -178,3 +178,7 @@ from #4910 is the shared supervisor (09, 01), which replaces what the entry abov
 Recorded the answers in findings/10, with the reading of the sixth marked as such. Open internet is a new hard conflict with OpenShell (#3856, checked in v0.1.14 and v0.1.15). Option B shrinks to the credential proxy
 adding the GitHub token, with the agent's network open; `iron-proxy` for each run becomes the fallback. New page 11: trusted code shared by all runs. Rewrote options.md. Added ASM-76..ASM-79; ASM-70 now covers all
 three agents, and page 07 names rule 45 (both non-blocking findings of the review of #581).
+
+## [2026-12-30] lint | existing-projects: the user's answers, review round 1
+
+One finding, taken. VIRT-08 is about the sandbox's Docker daemon, not KVM, so it moves to the sidecar and does not go (07, 10).

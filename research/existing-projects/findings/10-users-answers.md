@@ -107,7 +107,7 @@ supervisor is put on a network of the run's by **a changed driver**. The second 
 | Answer | IDs |
 |---|---|
 | 1, 2 | SEC-10, TOK-* (the token stays outside); CPX-01, CPX-08 (real host names, `CONNECT`); **not** NET-04 |
-| 3 | PERM-01..PERM-03, VIRT-05..VIRT-09 (can go), a new op of the sandbox service for packages |
+| 3 | PERM-01..PERM-03, VIRT-05, VIRT-06, VIRT-07, VIRT-09 (`kvm`, can go; VIRT-08 is about Docker and moves to the sidecar), a new op of the sandbox service for packages |
 | 4 | as in [08](08-vpn-upstream.md#requirements-that-would-change), without a closed network |
 | 5 | as in [09](09-restarts.md#requirements-that-would-change) |
 | 6 | [11](11-shared-trusted.md#requirements-that-would-change) |

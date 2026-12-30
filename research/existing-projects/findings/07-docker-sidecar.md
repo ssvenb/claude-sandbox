@@ -128,7 +128,7 @@ The workload has no network; each TCP connection goes through the supervisor.
 | SEC-113 | Goes for the sidecar once it is on isolated networks alone |
 | PERM-02, PERM-03 | Refused beside `docker`, or the user picks |
 | SEC-105, `sandbox.create` | For way B: join the network of a container of the same run |
-| VIRT-05..VIRT-09 (`kvm`) | Can go: the user takes a GCP VM instead (gcp-vm, VM-50) |
+| VIRT-05, VIRT-06, VIRT-07, VIRT-09 (`kvm`) | Can go: the user takes a GCP VM instead (gcp-vm, VM-50) |
 
 ## Is it worth it without OpenShell?
 

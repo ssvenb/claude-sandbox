@@ -91,6 +91,8 @@ OpenShell's paths are at v0.1.14 as above, the driver's at `94d6a576` of os-desk
 | os-3856 | https://github.com/ai-openshell/openshell/issues/3856, comments up to 2026-12-28 |
 | os-hosts | `crates/openshell-policy/src/lib.rs`, `TldWildcard` and `InvalidHostWildcard`, at v0.1.14 and v0.1.15 |
 | os-dns | `crates/openshell-supervisor-network/src/policy_dns/mod.rs`, line 481 (rules without a host are skipped); `policy_dns/runtime.rs`, `MAX_MAPPINGS` 1024, both address families together; at v0.1.14 and v0.1.15 |
+| os-6705 | https://github.com/ai-openshell/openshell/issues/6705 (open, `state:accepted`) |
+| os-attach | `docs/how-it-works/sandboxes/overview.mdx`, "Connect to a Sandbox"; `proto/openshell.proto`, `ExecSandboxEvent` |
 | os-virtual | `crates/openshell-supervisor-network/src/proxy.rs` at v0.1.15: `virtual_connect_stream`, used for each transparent open, then `dial_upstream` |
 | iron-tenancy | README of `iron-proxy`, section "Tenancy mode" |
 | iron, again | README of 2026-12-30, section "Tunnel listener"; last release v0.67.0 (2026-12-30) |

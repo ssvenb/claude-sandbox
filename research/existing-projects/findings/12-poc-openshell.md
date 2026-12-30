@@ -2,6 +2,8 @@
 
 # Towards a PoC of OpenShell
 
+**The PoC is done: [results](#results).** What stands before them is the plan.
+
 Of 2026-12-30. Records what the user decided after [page 10](10-users-answers.md) and prepares the PoC of option A. Read in OpenShell's source at v0.1.15; nothing was run. Names in brackets are rows of
 [sources.md](../sources.md).
 
@@ -60,7 +62,8 @@ With this idea **the stock driver suffices**, with one limit: **names**.
 
 So a changed driver is **not** needed for the VPN any more. Neither is it for the sidecar, whose port is published on the host with mutual TLS. **ASM-74 decides nothing any more.**
 
-## What is still open for A
+<a id="what-is-still-open-for-a"></a>
+## What was open for A before the PoC
 
 | Open | How it is settled |
 |---|---|
@@ -87,3 +90,27 @@ Landlock ([os-matrix]), and Sysbox for the second. In full in [assumptions.md](.
 | 6 | **ASM-71** | the gateway without Docker's socket | nothing: the gateway may have it |
 
 **For the engineer:** the fourth needs a real Claude login, which only the user can give. The others need none of the user's: a GitHub token of the engineer's own does for the first, and stand-ins for the VPN.
+
+<a id="results"></a>
+## Results
+
+Run on 2026-12-30 on OpenShell v0.1.15 in a virtual machine, reviewed and merged (#590). **Nothing was refuted.** Facts from the experiments' logs:
+
+| ID | Verdict | What was seen | What it takes |
+|---|---|---|---|
+| ASM-79 | **inconclusive** ([050](../../../lab/050-open-internet-proxy/README.md)) | 20 of 20 public hosts by our proxy; GitHub's token added to `GET`s; model's host by placeholder; the rest refused. **Not shown:** `gh api user`, a clone of a private repository | `tls: skip` for the proxy; each command started by `exec` sets the proxy variables itself |
+| ASM-73 | **doable** ([051](../../../lab/051-docker-beside-sandbox/README.md)) | attach, exec, build, port, bind mount | ports on the host for each run, terminal devices in the policy, a forwarder for `localhost` |
+| ASM-72 | **doable** ([052](../../../lab/052-gateway-restarts/README.md)) | 9 of 9 back, planned and after a kill | our repair after a kill, not trusting the first phase |
+| ASM-75 | **inconclusive** ([053a](../../../lab/053a-claude-through-our-proxy/README.md)) | Claude Code answers through our credential proxy, against a stand-in | a real login to show it |
+| ASM-47 | **inconclusive** ([053b](../../../lab/053b-claude-by-placeholder/README.md)) | Claude Code takes OpenShell's placeholder, against a stand-in | a real `claude setup-token` to show it |
+| ASM-82 | **doable** ([054](../../../lab/054-vpn-by-policy/README.md)) | HTTPS, HTTP and TCP by policy, against a stand-in network | a supervisor image of ours with a name server set |
+| ASM-71 | **doable** ([055](../../../lab/055-gateway-without-socket/README.md)) | the driver apart, five calls | one more container |
+
+**Changed by it:** the forward proxy must refuse **the host's own public address** too, which is not a private one. And our own sandboxes, which run under Sysbox, can neither run nor test OpenShell: work on it needs a virtual machine
+(a gcp-vm run, or CI: **inference**, untried).
+
+### Not covered
+
+- **Both proxies in one gateway.** The forward proxy is the one part that could undo the VPN's policy. **ASM-83.**
+- **A session's input and output.** **Fact:** a command's output comes as plain pieces without a position, and attaching to the main process replays 1 MiB at most ([os-attach]). So the API alone does not give what RTM-16
+  promises. **Inference** (medium): it need not. The bridge in the sandbox writes to a file, and our service reads from a byte count on and sends input with numbers, as the bridge confirms them today (SBX-44). **ASM-84.**

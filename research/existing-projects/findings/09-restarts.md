@@ -42,7 +42,7 @@ sequenceDiagram
 ```
 
 - **Why stop them ourselves.** An explicit stop is kept as `Stopped`, and the restarted gateway leaves such a sandbox alone ([os-shutdown], [os-docker]). So its own
-  recovery, where both issues lie, is never used. **Inference**, high confidence; **ASM-72** tests it.
+  recovery, where both issues lie, is never used. **Confirmed** by the PoC (ASM-72, [lab/052](../../../lab/052-gateway-restarts/README.md)): 9 of 9 sandboxes back with their files.
 - **The prompt to go on** exists in kind: after a failed API call the claude agent's bridge prompts it to carry on (AGT-67). This would be one more cause, for all three agents.
 - **Danger of repeating.** A command may have run though its answer was lost (a push, a deployment). The note must say "check first".
 
@@ -61,7 +61,8 @@ Sources: [os-4910], [os-6945]. So what tells them apart is the supervisor, one f
 [01](01-openshell.md#restarts)**: with a supervisor for each sandbox, orderly restarts work.
 
 - **With `supervisor_network_mode = "bridge"`** each sandbox has a supervisor of its own ([os-docker-src]), and we want that mode anyway (CPX-10). So #6945 should not meet us. **Inference**, medium.
-- **For a crash** our service watches for sandboxes in `Error` with the reason `StartFailed`, and stops and starts them. That is a small loop, and it needs no fix from them.
+- **For a crash** our service watches for sandboxes in `Error` with the reason `StartFailed`, and stops and starts them. That is a small loop, and it needs no fix from them. **Confirmed** (lab/052): all 9 in `Error`, all repaired in 5 to 7 s. The loop must not trust the first
+  phase it reads: the old `Ready` stayed for up to about 15 s.
 - **Not the VM driver:** there a restart can damage the disk for good (#6524, [os-6524]).
 - **Suspending** in place of stopping, which would keep the processes, the Docker driver does not support ([os-docker-src]).
 

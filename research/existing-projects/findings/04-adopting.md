@@ -29,6 +29,8 @@ flowchart LR
 **Updated 2026-12-30:** the four conflicts can be resolved, at a price ([06](06-broker.md) to [09](09-restarts.md)). Item 4 of the list below is then needed for a VPN for each run, no longer to
 keep Docker's socket from the gateway. Under "What we would lose", `sudo` and KVM remain; Docker and VPN move beside the sandbox.
 
+**After the PoC:** what adopting costs is listed anew in [options.md](../options.md#what-a-costs).
+
 ## What goes, what stays
 
 Lines are our Python, shell and JavaScript without tests at `e11ef753`, to show proportion, not effort.

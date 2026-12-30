@@ -10,7 +10,7 @@ The user wants it kept possible. What OpenShell is, how our parts map to it and 
 **Level 2 fits it best, level 3 hardly matters to it, and images for each service would partly be thrown away.** OpenShell's own compose file is built like level 2: a preparing container, state on disk, images by name, Docker's
 restart policy. The one real conflict, who holds Docker's socket, comes with the gateway whatever we choose now.
 
-**After the PoC** (inference): the first step, the mounts from disk without a published file, carries over whole and blocks nothing. What makes level 2 *easier* here, the gateway and its settings arriving in one artifact, comes with publishing, which can be added when such a move is decided. The user has [decided](../decisions.md) for that first step, with moving tags.
+**After the PoC** (inference): the first step, the mounts from disk without a published file, carries over whole and blocks nothing. What makes level 2 *easier* here, the gateway and its settings arriving in one artifact, comes with publishing, which can be added when such a move is decided. The user has [decided](../decisions.md) for that first step, with versions. A gateway's file and settings would then come with the archive, as ours do.
 
 ## What OpenShell expects of a deployment
 

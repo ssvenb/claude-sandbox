@@ -26,7 +26,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-88, INST-161 | words around `stack.up` | x | x | x |
 | **The file** | | | | |
 | STK-01, STK-02 | what `/etc/claude-sandbox/compose.yml` is | x | x | x |
-| STK-31 | no loop and no sysctl; the web server started last, and by a command (open) | x | x | x |
+| STK-31 | no loop and no sysctl; the web server started last, and by a command | x | x | x |
 | SEC-108 | "on the compose file … alone", root's own | | x | x |
 | SEC-109 | opened and staged by root's program → a volume's subpath, and no container may write where another's mount lies | x | x | x |
 | STK-21, SEC-128 | the volume's table: the home copies beside `agent/` | x | x | x |
@@ -45,9 +45,27 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-144, INST-145 | where the address range is kept | | | x |
 | SVC-38, RTM-16 | what the broker's own replacement may interrupt | | | x |
 
-**The path [decided](decisions.md)** (mounts from disk, moving tags, nothing published) is the column 1. One row differs from it: STK-31, where neither the sysctl nor the broker's loop comes. CI-33 and CI-46 change only if the user picks [a tag for each template version](options.md#which-tag), which is open; STK-09's "tag (1)" stands for that too.
+**The path [decided](decisions.md)** (mounts from disk, versions `<major>.<minor>.<bugfix>`, nothing published) is nearest to column 1. It differs from it, as worked out ([08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md), [10](findings/10-interfaces.md)):
 
-**Behaviour given up by decision, not only reworded:** STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead is open](findings/07-late-address.md)).
+| ID | What changes |
+|---|---|
+| STK-05 | the file names each image's tag; install.sh hands over none |
+| STK-06 | a minor makes every container anew, a bugfix those whose image changed |
+| STK-07, STK-27 | `install-host.sh` brings the stack up at its end, but not before there are options |
+| STK-09 | stays; the number raised by hand matters for a clone alone |
+| STK-13 | a minor's old images keep their names; who removes them |
+| STK-31 | the web server started last, no loop, no sysctl |
+| STK-33, STK-39 | "the archive's list"; a clone is told by the missing version |
+| WEB-335 | the command for a bugfix, those for a minor |
+| CI-32, CI-46 | two tags more for each image, made by the release's job |
+| CI-33, CI-35, CI-41, CI-42 | stay: `main` is CI's own memory |
+| CI-47, CI-48 | the weekly build pushes also where the inputs differ from `main`'s; it makes a bugfix; if one image fails there is none |
+| CI-49, CI-50, CI-56 | a GitHub release for each version, in place of one whose archive is replaced; no `images.json` |
+| CI-38, CI-51 | one job that writes both the registry's tags and the releases, and builds nothing |
+
+**New:** what each part of a version means and what sets it, the list of paths, `VERSION`.
+
+**Behaviour given up by decision, not only reworded:** STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead](findings/07-late-address.md)).
 
 **New requirements** (levels 1 to 3): the one command and what it leaves alone; the guard's message; that what ran goes on where an update is refused. At level 2 also: who may publish the file.
 

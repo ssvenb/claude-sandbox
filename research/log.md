@@ -178,3 +178,30 @@ Added ASM-80 and ASM-81 (ASM-66 to 79 are pull request #573's).
 ## [2026-12-30] lint | compose-update: review round 1 of pull request #584
 
 Two findings, both right, both on what was recorded as the user's word. Publishing was not chosen since it adds more logic than it removes, not since its price was refused. And only moving tags are decided: a tag for each template version is our proposal, now marked so and open beside `main`, compared in options.md. ASM-81 holds for either.
+
+## [2026-12-30] verdict | compose-update ASM-80, ASM-81
+
+Pull request #589 (lab/050, lab/051). Both `doable`. Page 07 is now `doable`; 02 stays `open` by ASM-57. ASM-81 holds for the tag `main`: (a) to (d); (e) refuted for today's code, confirmed with small changes, also without the stack's unit; (f) new images on an older compose file fail while the command ends with 0.
+ASM-80 needs `service_started`, not `service_healthy`; after a boot with a late address the web UI waits for the command. Recorded an unexplained fault with `docker-init`, for a real machine.
+
+## [2026-12-30] query | compose-update: a fixed tag for each release
+
+After (f) the user withdrew the tag `main`: a fixed version tag for each release, never moved, the images updating with the compose file. Recorded that alone in decisions.md. Wrote findings/08 (how CI numbers releases), findings/09 (where the version lives, an update's commands, the balance) and experiments/fixed-tags.md.
+Recommended, not decided: the workflow's run number, and the tag in the compose file that install-host.sh writes. **New:** a new tag makes a container anew though its image is the same, so each update restarts the whole stack; ghcr.io cannot lock a tag. Balance about -250 lines, against -200 for `main`.
+Added ASM-94..ASM-97 (ASM-82 to 93 are on other branches).
+
+## [2026-12-30] lint | compose-update: review round 1 of pull request #595
+
+One finding, right. That all four images' jobs succeeded does not say that each image is of the commit: the weekly job succeeds and leaves `main` on an older image where no package is newer. A release could then have an older image beside a newer compose file. Page 08 now has the weekly job compare the inputs too, which also repairs that image.
+Of `unpushed` the comparison stays, so the balance is about -240 lines, not -250. "Cannot arrive" is said to rest on that. Added ASM-98.
+
+## [2026-12-30] query | compose-update: the user's versions, and review round 2 of pull request #595
+
+The user decided further: the compose file names the version, `install-host.sh` ends with `docker compose up -d`, versions are `<major>.<minor>.<bugfix>` with a rule for each part. The review withdrew its approval since the pages recommended otherwise. Rewrote findings/08 and 09, wrote findings/10 on what counts as an interface, added F8 to F12 to experiments/fixed-tags.md.
+Recommended, not decided: the file names `X.Y`, which CI moves, with `pull_policy: always` and no digest; the user's yes to a digest came before the scheme and conflicts with it. No restart fetches anything. The rule was run over the last 8 pushes: two minors, one for a comment alone. Balance about -215 lines.
+Corrected: a release is made with `--target`, else a push in between would be missed in the next difference. `install-host.sh` bringing the stack up changes the order of the migration. ASM-94 to 96 reworded for the scheme (none has reached the default branch); added ASM-100 to ASM-102 (ASM-99 is another branch's).
+
+## [2026-12-30] query | compose-update: the user's answers, and the review's two gaps in the list
+
+The user answered all questions: no digest, the file names `X.Y` with `pull_policy: always`; `docker compose up -d` is automatic enough; the minor by the list and by hand, without a guard; first release `0.1.0`; no trial on a real machine, so the `docker-init` fault stays open. By default: GitHub's mails, and old images until `docker image prune`. Recorded in decisions.md, the pages follow.
+The review of pull request #595 found two gaps in the list of page 10, both right. The build cache's values are in `image.py`, which `configure-build-cache.sh` runs: now listed whole, since it hardly ever changes. And a contract gives 26 arguments as `object` alone, whose fields can change past it: now named as a hole, for the author to raise the minor by hand. All that `install-host.sh` runs or copies was followed this time.

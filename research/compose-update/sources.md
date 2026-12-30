@@ -28,6 +28,19 @@ All accessed 2026-12-30. The repository is read at `3fe72bbc`.
 | os-0115 | https://github.com/ai-openshell/openshell/releases/tag/v0.1.15 (2026-12-30) |
 | os-drivers | https://github.com/ai-openshell/openshell/blob/v0.1.15/docs/extensibility/drivers.mdx |
 | PoC | [lab/040](../../lab/040-stack-from-compose/README.md) to [lab/049](../../lab/049-wait-one-shot/README.md) and [lab/level2](../../lab/level2/README.md), pull request #583; the product's images and code at `3fe72bbc` |
+| PoC 2 | [lab/050](../../lab/050-main-tag/README.md), [lab/051](../../lab/051-web-server-last/README.md), pull request #589 |
+| gh-token | https://docs.github.com/en/actions/concepts/security/github_token (what is done with `GITHUB_TOKEN` starts no further run, with named exceptions) |
+| gh-releases | https://docs.github.com/en/rest/releases/releases ("latest" by `created_at`, the commit's date; `make_latest`; the permission for a commit with other workflow files) |
+| gh-create | https://cli.github.com/manual/gh_release_create, read as `gh release create --help` of 2.108.0 (a draft, the files, then published; `--target`, `--latest`) |
+| gh-concurrency | https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency (by default one job runs and one waits in a group; a newer one takes the place of the one that waits) |
+| pull-policy | https://github.com/compose-spec/compose-spec/blob/main/05-services.md#pull_policy (`always`, `never`, `missing`, and others by age) |
+| gh-latest | https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases |
+| gh-immutable | https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases |
+| gh-billing | https://docs.github.com/en/billing/concepts/product-billing/github-packages (container storage free at present, a month's notice before a change) |
+| ghcr-immutable | https://github.com/orgs/community/discussions/181783 (asked 2025-12-12, open); https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry names no such setting |
+| bx-create | https://github.com/docker/buildx/blob/master/docs/reference/buildx_imagetools_create.md (`--prefer-index`) |
+| compose-hash | https://github.com/docker/compose at v5.8.1: `internal/confighash/hash.go` (`image` is among the hashed keys, `pull_policy` and `depends_on` are not), `pkg/compose/reconcile.go` |
+| CI's logs | the runs of `tests.yml` on `main` since 2026-12-28 23:00: numbers 2598, 2602, 2627, 2629, 2636, 2681, 2771, 2773 |
 
 ## Docker Compose, as a dependency
 
@@ -38,3 +51,8 @@ It is one already (INST-08). Apache-2.0; v5.8.1 of 2026-11-27, last commit 2026-
 - Bind mounts in a published file: the documentation says no, the release notes and our try say yes.
 - `up --wait` beside a one-shot container: an open issue says status 1, [E2](experiments/volumes-and-boot.md#e2) gave 0. **Settled:** the PoC got 0 from 5.7.0 to 5.8.1, whether or not another container depends on it ([lab/049](../../lab/049-wait-one-shot/README.md)).
 - Docker advises against restart policies together with a process manager ([restart-doc]). Today's stack has both, the unit and `unless-stopped`; without the unit it follows the advice.
+- **What a new tag does to a container whose image is the same.** [lab/050](../../lab/050-main-tag/README.md) (a) and [044](../../lab/044-update-keeps-session/README.md) had only the changed image's containers made anew, [F2](experiments/fixed-tags.md#f2) all. No contradiction: there the image's name stayed, or changed for that image alone.
+- Today's rule that a failed weekly build of one image holds no archive back (CI-48, CI-56) does not go with one tag for all four images: then there is no release.
+- **What restarting does.** The user's third part "can be installed just by restarting the docker stack"; [lab/050](../../lab/050-main-tag/README.md) (c) and [F8](experiments/fixed-tags.md#f8) show that no restart fetches or exchanges an image. `up -d` does.
+- **"Interface directories"** and `src/interfaces/`: the name is there, but most of it is code inside the containers, and what the host shares lies elsewhere ([10](findings/10-interfaces.md)).
+- **What STK-09's test does.** `src/broker/README.md` says that a change of the template counts its version up; the tests ask only that it be past fixed numbers, and `fc560300` changed the broker without either.

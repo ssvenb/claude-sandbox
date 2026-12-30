@@ -1,0 +1,3 @@
+#!/bin/sh
+# v COMMAND: run it in the machine; stdin is passed on
+exec docker exec -i poc-ssh ssh -i /vm/key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=15 lab@127.0.0.1 "$@"

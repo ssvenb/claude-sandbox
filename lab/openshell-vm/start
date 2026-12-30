@@ -1,0 +1,7 @@
+#!/bin/sh
+# start "DIR VAR=value" …: run experiments in the machine one after the other, detached; refuses while some run
+V=$(dirname "$0")/v
+"$V" 'pgrep -f queue[.]sh' </dev/null >/dev/null && { echo "a queue is still running"; exit 1; }
+for j in "$@"; do tar -C "$(dirname "$0")/.." --exclude results --exclude __pycache__ -cf - "${j%% *}" | "$V" 'tar -C lab -xf -'; done
+q=; for j in "$@"; do q="$q '$j'"; done
+"$V" "setsid nohup bash queue.sh $q > queue.out 2>&1 </dev/null &"

@@ -1,0 +1,5 @@
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gh python3 openssh-client iproute2 procps netcat-openbsd postgresql-client docker-cli docker-buildx docker-compose \
+ && rm -rf /var/lib/apt/lists/* && groupadd -g 1000 sandbox && useradd -u 1000 -g 1000 -m -d /sandbox -s /bin/bash sandbox
+USER 1000:1000
+WORKDIR /sandbox

@@ -1,0 +1,109 @@
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64
+Imported 1 provider profile.
+Imported 1 provider profile.
+✓ Created provider gh1
+✓ Created provider model1
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+
+Created sandbox: a
+
+  [0.0s] Requesting compute...
+[0.0s] Sandbox allocated
+[0.0s] Pulling image lab050-agent
+[0.5s] Image already present
+[0.5s] Starting sandbox Container created
+sandbox:  Phase: Ready  - Ready: True (DependenciesReady) - Supervisor session connected 
+
+== (0) what the sandbox holds
+user 1000, uses GH_TOKEN=openshell:resolve:env:v17366603241249470147_GH_TOKEN MODEL_API_KEY=openshell:resolve:env:v17366603241249470147_MODEL_API_KEY
+started by the start script:
+HTTPS_PROXY=http://host.openshell.internal:3128
+no_proxy=github.com,api.github.com,host.openshell.internal,localhost,127.0.0.1
+NO_PROXY=github.com,api.github.com,host.openshell.internal,localhost,127.0.0.1
+https_proxy=http://host.openshell.internal:3128
+http_proxy=http://host.openshell.internal:3128
+HTTP_PROXY=http://host.openshell.internal:3128
+a command by exec has proxy variables: 0
+
+== the proxy's endpoint with protocol: tcp alone: 000
+[1798640581.380] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED host.openshell.internal:3128 [policy:open_internet engine:http-parser] [reason:HTTP request-target rejected: request-target is not a valid origin-form path]
+✓ Policy version 2 loaded (active version: 2)
+== with tls: skip as well (a live change of the policy): 200
+
+== (1) 20 public hosts the policy does not name, over HTTPS, by the proxy
+crates.io 403
+deb.debian.org 200
+developer.mozilla.org 302
+example.com 200
+gitlab.com 301
+go.dev 200
+hub.docker.com 200
+nodejs.org 307
+pypi.org 200
+quay.io 200
+registry.npmjs.org 200
+stackoverflow.com 403
+www.cloudflare.com 200
+www.debian.org 200
+www.gnu.org 200
+www.kernel.org 200
+www.python.org 200
+www.rust-lang.org 301
+www.w3.org 200
+www.wikipedia.org 200
+answered: 20 of 20
+other programs by the same rule: python 200, git 27dbb25838884f474737d8c5e510c8e5250e9f57	HEAD
+
+== (2) GitHub by OpenShell, with a placeholder
+installation's repositories (needs a token): 1
+gh api user: {"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest/users/users#get-the-authenticated-user","status":"403"}gh: Resource not accessible by integration (HTTP 403) 
+gh api repos/ssvenb/claude-sandbox: ssvenb/claude-sandbox
+git clone that sends the placeholder: cloned 3fe72bb
+git clone that sends a wrong token: fatal: could not read Username for 'https://github.com': Permission denied;not cloned
+the repository is public: this is not the private clone that the assumption asks for
+same host, basic auth forced, right token by placeholder: 200   with a wrong token: 401
+a path outside the rules, /repos/cli/cli: {"error":"policy_denied","policy":"_provider_gh1","rule":"GET /repos/cli/cli","detail":"GET /repos/cli/cli not permitted by policy","layer":"l7","protocol":"rest","method":"GET","path":"/repos/cli/cli","host":"api.github.com","port":443,"binary":"/usr/bin/curl
+a write, POST /repos/ssvenb/claude-sandbox/issues: {"error":"policy_denied","policy":"_provider_gh1","rule":"POST /repos/ssvenb/claude-sandbox/issues","detail":"POST /repos/ssvenb/claude-sandbox/issues not permitted by policy","layer":"l7","protocol":"rest","method":"POST","path":"/repos/ssvenb/claude-sandbox/
+GitHub by our proxy instead, placeholder only: {  "message": "Bad credentials",  "documentation_url": "https://docs.github.com/rest",  "status": "401"} 401
+
+== (3) the model's host
+with the placeholder: {"key": "right", "path": "/v1/messages"} 200
+without a key: {"key": "none", "path": "/v1/messages"} 401
+another path: {"error":"policy_denied","policy":"_provider_model1","rule":"POST /v1/other","detail":"POST /v1/other not permitted by policy","layer":"l7","protocol":"rest","method":"POST","path":"/v1/other","host":
+
+== (4) what is refused
+without the proxy, example.com: 000
+without the proxy, 1.1.1.1:443: 000
+through the proxy, 172.20.0.4:8000: CONNECT 403curl: (56) CONNECT tunnel failed, response 403   GET 403
+through the proxy, 172.20.0.1:17670: CONNECT 403   GET 403
+through the proxy, 127.0.0.1:3128: CONNECT 403curl: (56) CONNECT tunnel failed, response 403   GET 403
+through the proxy, 169.254.169.254:80: CONNECT 403   GET 403
+through the proxy, host.docker.internal:8443: CONNECT 502curl: (56) CONNECT tunnel failed, response 502   GET 502
+through the proxy, localtest.me:80: CONNECT 403   GET 403
+the real token or key in the sandbox's environment or files: 0 times
+
+== OpenShell's log of the sandbox (denials)
+[1798640604.096] [sandbox] [OCSF ] [ocsf] HTTP:GET [MED] DENIED GET https://api.github.com/repos/cli/cli [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny GET api.github.com:443/repos/cli/cli reason=GET /repos/cli/cli not
+[1798640604.251] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST https://api.github.com/repos/ssvenb/claude-sandbox/issues [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny POST api.github.com:443/repos/ssvenb/claude
+[1798640605.097] [sandbox] [OCSF ] [ocsf] HTTP:POST [MED] DENIED POST https://host.openshell.internal:8443/v1/other [policy:- engine:l7] [http_event_kind:decision request_sequence:1 reason:L7_REQUEST deny POST host.openshell.internal:8443/v1/other reason=POST 
+[1798640605.237] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]
+[1798640605.243] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.6:443 reason=endpoint example.com:443 is not allowed by any policy
+[1798640605.243] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(412) -> example.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1798640605.347] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=1.1.1.1:443 reason=endpoint 1.1.1.1:443 is not allowed by any policy
+[1798640605.347] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(419) -> 1.1.1.1:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+== the forward proxy's refusals
+172.20.0.1 - - [30/Dec/2026 14:23:25] REFUSED 172.20.0.4:8000: 172.20.0.4 is at ['172.20.0.4'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:25] REFUSED http://172.20.0.4:8000/: 172.20.0.4 is at ['172.20.0.4'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:25] REFUSED 172.20.0.1:17670: 172.20.0.1 is at ['172.20.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:25] REFUSED http://172.20.0.1:17670/: 172.20.0.1 is at ['172.20.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED 127.0.0.1:3128: 127.0.0.1 is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED http://127.0.0.1:3128/: 127.0.0.1 is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED 169.254.169.254:80: 169.254.169.254 is at ['169.254.169.254'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED http://169.254.169.254/: 169.254.169.254 is at ['169.254.169.254'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED host.docker.internal:8443: [Errno -2] Name or service not known
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED http://host.docker.internal:8443/: [Errno -2] Name or service not known
+172.20.0.1 - - [30/Dec/2026 14:23:26] REFUSED localtest.me:80: localtest.me is at ['127.0.0.1'], not a public address
+172.20.0.1 - - [30/Dec/2026 14:23:27] REFUSED http://localtest.me/: localtest.me is at ['127.0.0.1'], not a public address

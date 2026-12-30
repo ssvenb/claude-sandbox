@@ -1,0 +1,56 @@
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+
+== stock supervisor image: names by Docker's name server
+  [may-stock] https   : curl: (6) Could not resolve host: app.vpn.lab
+  [may-stock] http    : curl: (6) Could not resolve host: app.vpn.lab
+  [may-stock] raw tcp : socket.gaierror: [Errno -2] Name or service not known
+  [may-stock] by address, https 10.77.0.10: curl: (7) Failed to connect to 10.77.0.10 port 443 after 0 ms: Could not connect to server
+  [may-stock] the proxy itself, 172.20.0.1:3129: curl: (7) Failed to connect to 172.20.0.1 port 3129 after 0 ms: Could not connect to server
+  [may-stock] public example.com: 200
+  [not-stock] https   : curl: (7) Failed to connect to app.vpn.lab port 443 after 13 ms: Could not connect to server
+  [not-stock] http    : curl: (7) Failed to connect to app.vpn.lab port 80 after 16 ms: Could not connect to server
+  [not-stock] raw tcp : PermissionError: [Errno 13] Permission denied
+  [not-stock] by address, https 10.77.0.10: curl: (7) Failed to connect to 10.77.0.10 port 443 after 0 ms: Could not connect to server
+  [not-stock] the proxy itself, 172.20.0.1:3129: curl: (7) Failed to connect to 172.20.0.1 port 3129 after 0 ms: Could not connect to server
+  [not-stock] public example.com: 200
+
+== our supervisor image: OPENSHELL_TRUSTED_DNS_SERVER=172.20.0.1:5353
+  [may-dns] https   : inside-the-vpn
+  [may-dns] http    : inside-the-vpn
+  [may-dns] raw tcp : raw:hello
+  [may-dns] by address, https 10.77.0.10: curl: (7) Failed to connect to 10.77.0.10 port 443 after 0 ms: Could not connect to server
+  [may-dns] the proxy itself, 172.20.0.1:3129: curl: (7) Failed to connect to 172.20.0.1 port 3129 after 0 ms: Could not connect to server
+  [may-dns] public example.com: 200
+  [not-dns] https   : curl: (7) Failed to connect to app.vpn.lab port 443 after 14 ms: Could not connect to server
+  [not-dns] http    : curl: (7) Failed to connect to app.vpn.lab port 80 after 23 ms: Could not connect to server
+  [not-dns] raw tcp : PermissionError: [Errno 13] Permission denied
+  [not-dns] by address, https 10.77.0.10: curl: (7) Failed to connect to 10.77.0.10 port 443 after 0 ms: Could not connect to server
+  [not-dns] the proxy itself, 172.20.0.1:3129: curl: (7) Failed to connect to 172.20.0.1 port 3129 after 0 ms: Could not connect to server
+  [not-dns] public example.com: 200
+
+== a container beside them, on Docker's bridge
+  through the proxy without the login: curl: (56) CONNECT tunnel failed, response 407
+  directly: curl: (28) Connection timed out after 10002 milliseconds
+  through the proxy with the login (check that the login is what counts): inside-the-vpn
+
+== what the proxy was asked
+      2 "CONNECT 10.77.0.10:443 HTTP/1.1" 200 -
+      1 "CONNECT 10.77.0.10:443 HTTP/1.1" 407 -
+      1 "CONNECT 10.77.0.10:5432 HTTP/1.1" 200 -
+      1 "CONNECT 10.77.0.10:80 HTTP/1.1" 200 -
+      3 "CONNECT 104.20.23.154:443 HTTP/1.1" 200 -
+      1 "CONNECT 172.66.147.243:443 HTTP/1.1" 200 -
+      2 CONNECT 10.77.0.10:443
+      1 CONNECT 10.77.0.10:5432
+      1 CONNECT 10.77.0.10:80
+      3 CONNECT 104.20.23.154:443
+      1 CONNECT 172.66.147.243:443
+      1 NO LOGIN 10.77.0.10:443
+== what the name server was asked
+      3 app.vpn.lab 1 own
+      2 example.com 1 forwarded
+      2 ipv4only.arpa 28 forwarded

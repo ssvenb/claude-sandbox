@@ -11,6 +11,8 @@
   "what the installers do for any driver, by its manifest")
 (shared "REQUIREMENTS.md: Installation and running › Drivers › Systemd units"
   "the units that there may be on the host at all")
+(shared "REQUIREMENTS.md: Installation and running › The migration script"
+  "what it moves over is the stack's, every service's and the installer's; the section goes with the script (MIG-27)")
 (shared "REQUIREMENTS.md: Installation and running › The host services' environment"
   "the environment file is the drivers', the sweep's and the executor's alike")
 (shared "REQUIREMENTS.md: Installation and running › Docker's build cache"

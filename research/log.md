@@ -161,3 +161,20 @@ Added ASM-54..ASM-64; ASM-45..ASM-53 are that pull request's.
 
 Two findings, both right. Today the registry alone decides nothing (digests from the release), so level 1 costs security too: its writer gets the sandbox's secrets. The options, the level 3 page and the question to the user say so now, with digests in two steps as the way that keeps today's safety.
 And a container can replace a place that another mounts: the home copies lie inside the agent service's directory. E9 shows it and that a place beside it repairs it; the migration then moves that directory. Added ASM-65, reworded ASM-54.
+
+## [2026-12-30] verdict | compose-update ASM-54..ASM-60, ASM-65
+
+Pull request #583 (lab/040 to 049, lab/level2). `doable`: ASM-54, 55, 56, 58, 59, 60, 65. `inconclusive`: ASM-57, untested for CI and ghcr.io. ASM-61 to 64 stay `untested`. Pages options, 01 and 03 are now `doable`; 02 stays `open` by ASM-57.
+Without an ID: no unit of ours but the broker's two (lab/043, confirmed); Compose 5.8.1 for `up --wait` (lab/049, refuted), so 5.7.1 stays the least.
+Corrected: the rendering stays on the host for a clone and does not move to CI; an update without the late address leaves 8 containers down; no snapshot and no preparing container needed; the migration page rewritten from lab/043.
+**The recommendation changed**, for the user to decide: mounts from disk with nothing published (about -150 lines) before level 2 (about -80), by the user's aim of a simpler project. Its price: no single command for an update. Open: publishing, the late address, STK-17 and SEC-121.
+
+## [2026-12-30] query | compose-update: the user's decisions, and a loop in the web server's image
+
+The user decided: mounts from disk, moving image tags, nothing published; STK-17's message and SEC-121's removal dropped; neither the sysctl nor the broker's loop for a late address. Recorded in decisions.md, with what of lab/040 to 049 carries over (tags were not run). Options, index and affected-ids follow it.
+Asked whether a loop in the web server's image would do: no, Docker binds the address before the container's program starts. lab/046's 8 containers were down since Compose cancels all pending starts at the first error, not by a dependency. Wrote findings/07: start that container last, run the command again.
+Added ASM-80 and ASM-81 (ASM-66 to 79 are pull request #573's).
+
+## [2026-12-30] lint | compose-update: review round 1 of pull request #584
+
+Two findings, both right, both on what was recorded as the user's word. Publishing was not chosen since it adds more logic than it removes, not since its price was refused. And only moving tags are decided: a tag for each template version is our proposal, now marked so and open beside `main`, compared in options.md. ASM-81 holds for either.

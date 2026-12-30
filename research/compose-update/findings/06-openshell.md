@@ -10,6 +10,8 @@ The user wants it kept possible. What OpenShell is, how our parts map to it and 
 **Level 2 fits it best, level 3 hardly matters to it, and images for each service would partly be thrown away.** OpenShell's own compose file is built like level 2: a preparing container, state on disk, images by name, Docker's
 restart policy. The one real conflict, who holds Docker's socket, comes with the gateway whatever we choose now.
 
+**After the PoC** (inference): the first step, the mounts from disk without a published file, carries over whole and blocks nothing. What makes level 2 *easier* here, the gateway and its settings arriving in one artifact, comes with publishing, which can be added when such a move is decided. The user has [decided](../decisions.md) for that first step, with moving tags.
+
 ## What OpenShell expects of a deployment
 
 **Fact**, from its `deploy/docker/docker-compose.yml` and `gateway.toml` ([os-compose]):
@@ -42,10 +44,10 @@ restart policy. The one real conflict, who holds Docker's socket, comes with the
 
 | Carries over | Would be thrown away or redone |
 |---|---|
-| the compose file from a registry, digests as one set, the guard, the host's values in `.env` | an image for the credential proxy or for each service |
+| the compose file from a registry (if it is published), digests as one set, the guard, the host's values in `.env` | an image for the credential proxy or for each service |
 | secrets and state mounted from disk, no staging in `/run` | the broker's work for **agents'** containers: mounts by checked paths, features, attachments. Do not rebuild it for a container now (item 1 of [level 3](04-broker-container.md#the-work)) |
 | no unit for the stack; Docker's restart policy | — |
-| the broker for the runs' **executors** and the late address (#573: "the broker stays") | — |
+| the broker for the runs' **executors** (#573: "the broker stays") | — |
 
 **So:** decide level 3 together with OpenShell, not before. The question "may a container hold Docker's socket?" is the same one, and is then asked once.
 

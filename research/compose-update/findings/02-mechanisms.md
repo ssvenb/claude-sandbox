@@ -2,6 +2,8 @@
 
 # Mechanisms that could replace the unit and `stack.py up`
 
+**Decided since** ([decisions](../decisions.md)): mounts from disk, and images by a moving tag. The compose file is not published; what this page says of that stays as the record.
+
 ## In short
 
 - **Mount the files from disk.** That alone lets the unit go.
@@ -24,7 +26,7 @@
 | Short-form ports with variables cannot be published (5.8.1) | [E1b](../experiments/compose.md#e1b) |
 | **Compose applies it as written**: "treats every Compose file as trusted input" | [trust] |
 | The cache is not checked again: a changed file in it was run as root | [E1b](../experiments/compose.md#e1b) |
-| Young: fixes for overrides (v2.40.3), digests and the cache (v5.7.1, 2026-11), so 5.7.1 is the least to ask for (inference) | [compose-rel] |
+| Young: fixes for overrides (v2.40.3), digests and the cache (v5.7.1, 2026-11), so **5.7.1 is the least to ask for** (inference). `up --wait` beside a one-shot container needs no newer one: 5.7.0 to 5.8.1 behave the same, but for several replicas of it, which we do not have | [compose-rel], [lab/049](../../../lab/049-wait-one-shot/README.md) |
 
 **The cache matters** because it lies in the caller's home. `sudo` gives root's own unless `HOME` is in `env_keep`, which its manual discourages ([sudoers]).
 
@@ -43,16 +45,21 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 ```
 
 It asks nothing. To go back to a release, or to hold one, root writes its digest in place of `:main`.
-The artifact names each image by digest, so it is what `images.json` is today: one consistent set. Whether our CI can publish it so that root fetches it without a login is ASM-57.
+The artifact names each image by digest, so it is what `images.json` is today: one consistent set.
+
+**What the PoC showed of it** ([lab/045](../../../lab/045-publish-and-fetch/README.md)), against a registry of its own: the real file is published with its bind mounts and without a terminal; root, without a login, brings the stack up from it and is asked nothing.
+**Untested** (ASM-57, `inconclusive`): that a workflow's `GITHUB_TOKEN` publishes it to ghcr.io, and that root fetches that one. A new package there starts out private, so the owner has to make it public once, by hand.
+
+**A clone has no published file and no digests** (STK-39). It needs a second way, a file rendered on its own disk, so publishing leaves two ways to get the file. Untested.
 
 <a id="guard"></a><a id="the-guard"></a>
 ## The guard
 
 The one command must say when it is not enough. **A variable that the release requires** does it: the host part writes `HOST_PART_2=1` into `.env`, the release says
 `${HOST_PART_2:?run install-host.sh of the new archive}`. The update stops with that sentence and nothing is touched ([E8](../experiments/compose.md#e8)). A container cannot do this:
-when a preparing container fails, the others are already replaced and **the stack is down** ([E7](../experiments/compose.md#e7)).
+when a preparing container fails, the others are already replaced and **the stack is down** ([E7](../experiments/compose.md#e7)). The real stack's guard did the same as E8 ([lab/045](../../../lab/045-publish-and-fetch/README.md)).
 
-Level 1 has no such place, since no new file arrives. There the images' tag has to carry it: CI moves `:v11` only while the template's version is 11.
+**The path that the user has decided on has no such place**, since no new file arrives. What could stand in for it is **our proposal, open for the user**: a tag for each template version, `:v11` say, which CI moves only while the template's version is 11. A host with an older file then gets nothing new, and is not told. With the one tag `main` it gets images that may not fit ([compared](../options.md#which-tag)).
 
 ## A preparing container
 
@@ -66,7 +73,7 @@ Two forms, both tried:
 
 The first is simpler and does not need the newest Compose. It would be root's, without a network, with `CHOWN` and `DAC_OVERRIDE` alone, and make only what is missing
 ([E2](../experiments/volumes-and-boot.md#e2)). It is an exception to SEC-110, and it would hold the service key while it runs. **Without it**, a new secret or
-directory needs the host part again; with the guard that is said clearly. So it is optional.
+directory needs the host part again; with the guard that is said clearly. **The PoC needed none** ([lab/040](../../../lab/040-stack-from-compose/README.md)): the host part makes what is missing. So leave it out.
 
 ## Rejected
 
@@ -81,8 +88,9 @@ directory needs the host part again; with the guard that is said clearly. So it 
 
 | ID | In short |
 |---|---|
-| ASM-54 | our real stack runs from such a file, without `stack.py up` |
-| ASM-57 | our CI publishes it, and root fetches it without a login |
-| ASM-60 | a run that ends while a service is down leaves no container that `up` cannot start |
+| ASM-54 | our real stack runs from such a file, without `stack.py up`: `doable` ([lab/040](../../../lab/040-stack-from-compose/README.md)) |
+| ASM-57 | our CI publishes it, and root fetches it without a login: `inconclusive` ([lab/045](../../../lab/045-publish-and-fetch/README.md)) |
+| ASM-60 | a run that ends while a service is down leaves no container that `up` cannot start: `doable` ([lab/048](../../../lab/048-network-gone/README.md)) |
+| ASM-81 | the one command with moving tags changes only what differs |
 
-**Confidence:** high for what Compose does (tried), medium for our containers on it (ASM-54).
+**Confidence:** high for what Compose does (tried), high for our containers on it, on a stand-in host (ASM-54); open for ghcr.io (ASM-57) and for a clone.

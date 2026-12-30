@@ -6,7 +6,7 @@ Of 2026-12-29; last revised 2026-12-30 after [the PoC of OpenShell](findings/12-
 
 ## Where A stands: possible, not yet proven, and no clear saving
 
-**Recommendation: do not decide for A yet, but keep going towards it.** Build first what both options need. Settle the three gaps below. Then, if they close, bring OpenShell in as **a second backend behind our runtime port, for the
+**Recommendation: do not decide for A yet, but keep going towards it.** Build first what both options need. Settle the four gaps below. The layout it would have is on [page 13](findings/13-container-layout.md). Then, if they close, bring OpenShell in as **a second backend behind our runtime port, for the
 agents' containers of one project group**, with today's way beside it, and switch over only if that proves less work.
 
 **Why not now:** the PoC refuted nothing, but its first condition is not fully shown, the two proxies were never run together, and no driver is published. **Why not B outright:** the user aims at less to maintain in the long run, and the two take
@@ -162,7 +162,7 @@ stronger wall.
 <a id="assumptions-for-a-poc"></a>
 ## Assumptions for a PoC
 
-**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
+**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. Before building, not before deciding: ASM-99, GitHub tokens minted by the gateway ([13](findings/13-container-layout.md#github-tokens-g1-to-g5)). [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
 
 **For both options:**
 

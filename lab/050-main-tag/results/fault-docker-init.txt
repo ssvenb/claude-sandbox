@@ -1,0 +1,25 @@
+The fault in container agent at a first start, on the host of the part 'waits' (2026-12-30), looked into by hand; error lines as Docker and Compose gave them.
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "/usr/local/bin/docker-init" to rootfs at "/sbin/docker-init": create mountpoint for /sbin/docker-init mount: make mountpoint "/sbin/docker-init": openat docker-init: no such file or directory
+
+$ find <its writable layer>; the command again; docker rm -f of that container; the command
+/var/lib/docker/overlay2/d3904b5e989a4b30b9c244f9f27273cc6cb93dcae8a617febd6831cb966d9429/diff
+/var/lib/docker/overlay2/d3904b5e989a4b30b9c244f9f27273cc6cb93dcae8a617febd6831cb966d9429/work
+/var/lib/docker/overlay2/d3904b5e989a4b30b9c244f9f27273cc6cb93dcae8a617febd6831cb966d9429/work/work
+again: 1
+condition "service_healthy" of service "jobs" 
+dependency failed to start: container claude-sandbox-jobs-1 is unhealthy
+
+claude-sandbox-agent-1
+after removing that container: 1
+claude-sandbox-agent-1 Created
+claude-sandbox-web-server-1 Created
+claude-sandbox-web-1 Created
+claude-sandbox-credentials-1 Up 15 seconds (healthy)
+claude-sandbox-poll-1 Created
+claude-sandbox-credproxy-1 Created
+claude-sandbox-delegation-1 Created
+claude-sandbox-plugin-data-1 Created
+claude-sandbox-sweep-1 Created
+claude-sandbox-jobs-1 Up 3 minutes (unhealthy)
+claude-sandbox-sandbox-1 Up 3 minutes (healthy)
+claude-sandbox-orchestrator-1 Up 3 minutes (unhealthy)

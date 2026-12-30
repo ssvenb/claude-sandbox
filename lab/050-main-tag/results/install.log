@@ -1,0 +1,19 @@
+=== (e) 1. today's installation, from an archive; its containers' images: ['real']
+    the newest images put under the names that today's file has: ['new']
+    install.sh --port 8788: exit 0, 32 s; 12 containers, of the images: ['real']
+PASS  TODAY a changed option brings the archive's older images back: install.sh hands over images.json, and Stack.fetched puts each name on the archive's digest
+
+=== (e) 2. the file names the images by the tag, install.sh as today
+    install.sh --port 8789: exit 1, 3 s; 0 containers, of the images: -
+      Checked 11 packages in 4ms
+      ❌ install.sh: refused: the option images: 'claude-sandbox-services' is none of the stack's that a registry has ()
+
+=== (e) 3. three places of the product changed: no list of digests handed over, a clone known by another sign than the missing list, `--pull missing` in place of `never`
+    install.sh --port 8789: exit 0, 28 s; 12 containers, of the images: ['new']
+PASS  a changed option leaves the tag's images
+    install.sh --port 8790: exit 0, 15 s; 12 containers, of the images: ['new']
+PASS  with newer ones in the registry it neither fetches them nor brings older ones back; made anew: ['web', 'web-server']
+    install.sh --port 8791: exit 0, 24 s; 12 containers, of the images: ['new', 'newer']
+PASS  after a fetch the next changed option takes what was fetched
+
+VERDICTS (e (today)) confirmed; (e) confirmed

@@ -1,14 +1,14 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # A published address that comes late: can a loop in the web server's image help?
 
-Asked by the user on 2026-12-30, who wants neither the sysctl line nor the broker's loop ([decisions](../decisions.md)). Assessed from the code at `3fe72bbc`, the recorded results of [lab/046](../../../lab/046-late-address/README.md), and the source of Docker Engine 29.10.2 and Compose 5.8.1. No new experiment.
+Asked by the user on 2026-12-30, who wants neither the sysctl line nor the broker's loop ([decisions](../decisions.md)). Assessed from the code at `3fe72bbc`, the recorded results of [lab/046](../../../lab/046-late-address/README.md), and the source of Docker Engine 29.10.2 and Compose 5.8.1. **Since then decided, and shown by [lab/051](../../../lab/051-web-server-last/README.md)**: the web server's container starts last.
 
 ## In short
 
 - **No, a loop inside the image cannot help.** Without the address Docker does not start the container, so nothing in it runs.
-- **What to do instead (recommended, not decided):** have Compose start the web server's container **last**. Then an update without the address leaves that one container down and nothing else. Once the address is there, run the command again.
-- It needs a **small PoC** (ASM-80).
+- **What to do instead (decided):** have Compose start the web server's container **last**. Then an update without the address leaves that one container down and nothing else. Once the address is there, run the command again.
+- **Shown** (ASM-80) for a first start, three updates and a boot, with the broker's two units alone in every listing.
 
 ## Why a loop in the image cannot help
 
@@ -47,7 +47,7 @@ At a boot Docker starts each container for itself, so there only the web server 
 
 ## Recommendation
 
-**Start it last, and run the command again**, for the user to decide.
+**Start it last, and run the command again.** Decided.
 
 ```yaml
   web-server:
@@ -60,12 +60,18 @@ At a boot Docker starts each container for itself, so there only the web server 
 - **What is given up:** after a boot at which the VPN comes up later than Docker, **the web UI stays away until somebody runs a command**. STK-31 promises that it comes by itself; that part goes, or the sysctl or a loop comes back. Running sessions, services and `run.sh` are not touched.
 - **Where it hurts:** a machine that boots unattended and is reached only over that web UI. Somebody needs another way in, SSH for instance.
 
-**Does it need a PoC? Yes, a small one.** Repeat part 3 of lab/046 with the `depends_on`, and the first start of all; then let the address come and run the command. The boot is shown already. Without the PoC the risk is small: at worst it behaves as in lab/046.
+**What the PoC showed** ([lab/051](../../../lab/051-web-server-last/README.md)): without the address the web server's container alone was down, the 11 others healthy, and the command ended with 1 and named the address. Once it was there, the same command brought the web UI in 1 to 2 s and touched nothing else. A port taken by another program ends in the same place.
+
+- **It must depend on the others being started, not healthy** (`service_started`). With `service_healthy` a stack that is partly down blocks its own repair ([lab/050](../../../lab/050-main-tag/README.md), part `waits`).
+- **After a boot nothing brings the web UI by itself**: 25 s after the address had come it was still down.
+- **A driver left out by `--skip`** must not be in the list, or be left out by a profile with `required: false`; else Compose stops.
+- About 4 lines, not 3.
+- **With a fixed tag for each release every update makes the web server anew**, so each one that is run without the address leaves the web UI down (inference). With `main` that was so only where its image had changed.
 
 ## Assumption
 
 | ID | In short |
 |---|---|
-| ASM-80 | started last, the published container alone stays down without its address, and the command brings it once the address is there |
+| ASM-80 | started last, the published container alone stays down without its address, and the command brings it once the address is there: `doable` ([lab/051](../../../lab/051-web-server-last/README.md)) |
 
-**Confidence:** high that a loop in the image and a restart policy cannot help (source and lab/046); medium to high that starting last works (source only).
+**Confidence:** high that a loop in the image and a restart policy cannot help (source and lab/046); high that starting last works, on a stand-in host with the address on its loopback device.

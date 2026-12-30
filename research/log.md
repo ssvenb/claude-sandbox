@@ -178,3 +178,14 @@ Added ASM-80 and ASM-81 (ASM-66 to 79 are pull request #573's).
 ## [2026-12-30] lint | compose-update: review round 1 of pull request #584
 
 Two findings, both right, both on what was recorded as the user's word. Publishing was not chosen since it adds more logic than it removes, not since its price was refused. And only moving tags are decided: a tag for each template version is our proposal, now marked so and open beside `main`, compared in options.md. ASM-81 holds for either.
+
+## [2026-12-30] verdict | compose-update ASM-80, ASM-81
+
+Pull request #589 (lab/050, lab/051). Both `doable`. Page 07 is now `doable`; 02 stays `open` by ASM-57. ASM-81 holds for the tag `main`: (a) to (d); (e) refuted for today's code, confirmed with small changes, also without the stack's unit; (f) new images on an older compose file fail while the command ends with 0.
+ASM-80 needs `service_started`, not `service_healthy`; after a boot with a late address the web UI waits for the command. Recorded an unexplained fault with `docker-init`, for a real machine.
+
+## [2026-12-30] query | compose-update: a fixed tag for each release
+
+After (f) the user withdrew the tag `main`: a fixed version tag for each release, never moved, the images updating with the compose file. Recorded that alone in decisions.md. Wrote findings/08 (how CI numbers releases), findings/09 (where the version lives, an update's commands, the balance) and experiments/fixed-tags.md.
+Recommended, not decided: the workflow's run number, and the tag in the compose file that install-host.sh writes. **New:** a new tag makes a container anew though its image is the same, so each update restarts the whole stack; ghcr.io cannot lock a tag. Balance about -250 lines, against -200 for `main`.
+Added ASM-94..ASM-97 (ASM-82 to 93 are on other branches).

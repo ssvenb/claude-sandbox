@@ -48,3 +48,11 @@ Also asked: would an image for each service help? And, added while the work ran:
 
 The user's aim, stated since: **the change makes the project simpler, and no systemd unit of ours remains except the Docker broker's.** "Our own code and units that go" therefore weighs high, the second half of it as a condition. The question whether to publish the file is weighed anew by that,
 from the PoC's balance; [options.md](options.md) has the result.
+
+## After the second PoC (2026-12-30)
+
+The user has decided on a fixed tag for each release. Written before this part of the research:
+
+- **Questions:** how CI numbers releases without a person; where the version lives on the host and what an update's commands are; what of lab/050 and 051 carries over; the balance.
+- **Criteria, by weight:** the least logic, counted as what goes and what comes; no unit, timer or drop-in; images that do not fit the file cannot arrive, or are refused clearly; the fewest steps, and nothing to know beforehand; a tag that cannot be overwritten; what the registry's writer gets.
+- **Method:** the code of `.github/` and of the two halves of `stack.py`; CI's logs for how often something is released; GitHub's, Docker's and Compose's documentation and source; small experiments with a registry of its own ([fixed-tags.md](experiments/fixed-tags.md)).

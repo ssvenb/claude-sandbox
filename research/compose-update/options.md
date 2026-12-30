@@ -2,7 +2,9 @@
 
 # Options and recommendation
 
-**Decided** ([decisions](decisions.md)): mounts from disk, images by moving tags, no published file; in the table below, column 1.
+**Decided** ([decisions](decisions.md)): mounts from disk, no published file, **a fixed tag for each release, the images updating with the compose file**. What is open of it is compared in [08](findings/08-release-numbers.md) and [09](findings/09-version-on-host.md), and recommended [below](#recommendation).
+
+The table compares the levels as they stood before that. The decided path is none of its columns: nearest is "Today", without the unit, with the images from the file.
 
 The command is the same at every level: `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d` (level 1 adds `--pull always`).
 At every level it needs the stack's mounts on disk first ([findings/01](findings/01-stack-py.md)); that is also what lets the unit go.
@@ -36,7 +38,7 @@ The user's aim is that this change makes the project simpler, and that no system
 
 - **All of the gain comes from mounting from disk.** The staging (95 lines) and the unit (25) go with it. Publishing costs more lines than it saves.
 - **What stays on the host either way:** the rendering and the manifests' checks (155), which an install from a clone needs; the options; and **the check that no other container runs before Docker is restarted** (about 45, with what finds the stack's containers).
-- **The decided path is the first row with tags in place of digests, and was not counted.** It drops the handling of digests; a tag for each template version, if [picked](#which-tag), adds to CI.
+- **The decided path starts from the first row.** With a fixed tag for each release it comes to **about −250** in the form we recommend; the tag `main` had about −200 ([both counted](findings/09-version-on-host.md#balance)).
 - **Both numbers assume** the sysctl for the late address (about 3 lines, decided against), no snapshot around Docker's restart, and that the port check and the removal of strangers go. Each of these that is kept makes the gain smaller. Keeping the last two is about 35 lines of today's code (our count).
 - Once, and then deleted: the migration script, about 100.
 - **Untested:** level 2 from a clone, and the first row as a whole. The PoC ran its mounts, boot and restart, with a published file.
@@ -44,7 +46,7 @@ The user's aim is that this change makes the project simpler, and that no system
 <a id="who-becomes-root"></a>
 ## The price: what the registry's writer gets
 
-**Decided: the price of level 1 is accepted.** Level 2 was not chosen because the PoC showed that publishing the file [adds more logic than it removes](#balance); the user gave no word on its price. One command that fetches the newest takes what the registry says at that moment. **Both level 1 and level 2 cost security against today**; level 2 costs more.
+**Decided: the price of level 1 is accepted**, when the images were to come by a moving tag. A fixed tag has the same price at an update, and a digest behind it takes it away for about 15 lines ([09](findings/09-version-on-host.md#digest)). Level 2 was not chosen because the PoC showed that publishing the file [adds more logic than it removes](#balance); the user gave no word on its price. One command that fetches the newest takes what the registry says at that moment. **Both level 1 and level 2 cost security against today**; level 2 costs more.
 
 | | Whoever writes our registry, and nothing else, gets |
 |---|---|
@@ -60,47 +62,60 @@ The user's aim is that this change makes the project simpler, and that no system
 <a id="recommendation"></a>
 ## Recommendation, without OpenShell
 
-**By the user's decision: mounts from disk, images by moving tags, nothing published.** Which tag is [open](#which-tag). We had recommended the same with digests from the archive. The tags bring what that lacked, the one command:
+**The compose file names the release's tag, `install-host.sh` writes it, CI counts the releases by its own run number.** Fixed tags are decided; this form of them is ours to propose and the user's to decide.
 
-| | Digests from the archive | **Moving tags (decided)** | Level 2, the file published |
+An update is then:
+
+```bash
+curl -fL https://github.com/ssvenb/claude-sandbox/releases/latest/download/claude-sandbox.tar.gz | tar -xz
+sudo ./claude-sandbox-v2774/install-host.sh --user "$USER"
+sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
+```
+
+| | The tag `main` (withdrawn) | **The file names the tag (recommended)** | `${VERSION}` in `.env` |
 |---|---|---|---|
-| An update of images | archive and `./install.sh` | **one command**, with `--pull always` | one command |
-| A change of the compose file | `install-host.sh` | `install-host.sh`; **the command does not say so**, whichever tag | the same one command |
-| Who writes the registry gets | nothing | **the sandbox and its secrets** | root on the host |
-| Simpler | about −150 lines | about the same, not counted | about −80, two ways to get the file |
+| An update | one command, at times `install-host.sh` before it | archive, `install-host.sh`, one command | one command with the version in it, at times `install-host.sh` before it |
+| **Images that do not fit the file** | can arrive, and the command looks like a success | **cannot arrive** | can arrive, the same |
+| To know beforehand | whether the file has changed | nothing | the version, and whether the file has changed |
+| Containers made anew | those whose image changed | **all 12** | all 12 |
+| Who writes the registry gets, at an update | the sandbox and its secrets | the same; nothing with digests, about 15 lines | the sandbox and its secrets |
+| Going back to a release | no | yes (untested) | the images alone |
+| Lines, about | −200 | **−250** | −225, with a check |
 | Our units | the broker's two | the broker's two | the broker's two |
-| Run in the PoC | its parts | its parts, **the tags not** | yes, but for ghcr.io and a clone |
 
 **In steps:**
 
 1. **The home copies move** [to a place of their own](findings/01-stack-py.md#homes), **first**: without that, subpath mounts are not safe ([lab/041](../../lab/041-mounts-led-elsewhere/README.md)).
-2. **Mounts from disk.** Files where they lie, the volume by subpath, the host's values in `.env`. `claude-sandbox-stack.service` goes, by [the migration](migration.md).
-3. **Tags.** The compose file and `install.sh` name the images by the moving tag that the user picks ([open](#which-tag)). [What that asks for](decisions.md#what-the-decided-path-asks-for-besides).
+2. **Mounts from disk.** Files where they lie, the volume by subpath, the host's values in `.env`. `claude-sandbox-stack.service` goes, by [the migration](migration.md). The web server's container starts last.
+3. **CI makes a release each time** ([08](findings/08-release-numbers.md)), and the file and `install.sh` go by its tag ([09](findings/09-version-on-host.md)).
 4. **Beside it:** [one base for the three images](findings/05-image-per-service.md#a-cheaper-gain-one-base). No image for each service.
 
-A short PoC of the tags (ASM-81) and of [the start order](findings/07-late-address.md) (ASM-80) fits before step 2; one host can do both.
+A small PoC of the update (ASM-94, ASM-95) fits before step 3.
 
 ```mermaid
 flowchart LR
-  inst["install-host.sh"] --> etc["/etc/claude-sandbox: compose file, .env"]
-  cmd["sudo docker compose up -d --pull always"] --> etc
-  ci["CI: moves the images' tag"] --> reg[("ghcr.io: images")]
-  etc -- "tags" --> reg
-  reg --> eng["Docker: changes only what differs"]
-  eng --> stack["the stack; Docker restarts it at a boot"]
+  ci["CI: release v2774"] --> reg[("ghcr.io: four images, tag v2774")]
+  ci --> arc["GitHub release v2774: the archive"]
+  arc --> inst["sudo install-host.sh"]
+  inst -- "writes the tag v2774" --> etc["/etc/claude-sandbox: compose file, .env"]
+  inst --> brk["broker: two systemd units, as today"]
+  cmd["sudo docker compose up -d"] --> etc
+  etc -- "tag" --> reg
+  reg --> stack["the stack; Docker restarts it at a boot"]
   var["/var/lib/claude-sandbox: keys, files"] -- mounted --> stack
-  brk["broker: two systemd units, as today"] --> stack
+  brk --> stack
 ```
 
 **Trade-offs, said plainly**
 
-- The registry's writer gets the sandbox and its secrets at the next update. Accepted.
-- After a release with another compose file the command does not say that `install-host.sh` is due. What it does instead depends on [the tag](#which-tag).
-- An update can fall between the moves of two tags.
+- **An update is no longer one command**, and needs `install-host.sh` each time, also where only an image has changed. In return no image can come that does not fit.
+- **Every update restarts the whole stack.** Open runs go on, by what lab/050 showed for each image; all at once is untested (ASM-94).
+- The registry's writer gets the sandbox and its secrets at an update, unless the file names the digests too.
+- At each update without the web UI's address there (a VPN that is down) the web UI is down until the command is run again ([lab/051](../../lab/051-web-server-last/README.md)).
 - A taken port is reported by Docker's own message, and a stranger's container with our label is left where it is. Accepted.
 - Whoever stops a container by hand finds it stopped after a boot.
 - Where install-host.sh is cut short between removing the containers and bringing them back, a boot no longer repairs it; the command does ([lab/047](../../lab/047-docker-restart-sysbox/README.md)).
-- run.sh stays the version of the unpacked archive, and says so where an operation no longer fits (SVC-49). Old images stay until something removes them.
+- run.sh stays the version of the unpacked archive, and says so where an operation no longer fits (SVC-49). Old images stay until somebody removes them ([one command](findings/09-version-on-host.md#what-else-touches-the-images)).
 
 ## Recommendation, with OpenShell in mind
 
@@ -112,30 +127,27 @@ anew, or thrown away, by such a move. [Why](findings/06-openshell.md).
 
 | # | Question | Our recommendation |
 |---|---|---|
-| 1 | **A late address: is it enough that the web UI's container alone stays down and somebody runs the command again?** A loop in its image cannot help ([why](findings/07-late-address.md)) | yes: start it last, after a small PoC |
-| 2 | **Which moving tag: `main`, or one for each template version?** [Compared below](#which-tag) | one for each template version |
-| 3 | How should somebody learn that a release needs `install-host.sh`, now that no guard says so? | a line in the web UI's General (WEB-335) |
-| 4 | Who removes old images after the one command? | nobody; `docker image prune` now and then |
+| 1 | **Does the compose file name the version, so that an update is the archive, `install-host.sh` and the command?** Or is one command with the version in it worth a check, and a failure that looks like a success where the check is missing? | the file names it |
+| 2 | **Should the file name each image's digest behind the tag?** About 15 lines. ghcr.io cannot lock a tag, and whoever may write there could otherwise change a release before a host fetches it. You accepted that for a moving tag; here the reason for it is gone | yes; the least logic is without |
+| 3 | **Is a plain counter as version enough**, `v2773` with gaps, or do you want the date in it, `20261230.2773`, for two lines more? | the counter |
+| 4 | **Should `install-host.sh` run the last command itself?** About 3 lines; an update is then two steps | leave it out at first |
+| 5 | **How should somebody learn of a new version?** [Ways](findings/09-version-on-host.md#learning) | GitHub's own mail for releases, no code |
+| 6 | **May old images stay until somebody removes them by one command?** | yes |
+| 7 | **Can somebody try it once on a real machine?** That alone settles [the unexplained fault](decisions.md#docker-init) | yes, before the migration |
+
+For the owner to do, once: switch on "Enable release immutability" in the repository's settings when CI makes a release each time.
 
 <a id="which-tag"></a>
 ### Which moving tag
 
-The user decided on moving tags, not on which. The second is **our proposal** (inference).
-
-| | `main`, as CI moves it today (CI-33) | One for each template version, `:v11` say |
-|---|---|---|
-| Work in CI | none | a second tag, moved only while the template's version is 11 |
-| After a release with another compose file, on a host that still has the old one | **new images on a file that they may not fit**: a missing mount, variable or container can leave services down | **nothing new arrives**, the weekly security updates included; what runs goes on |
-| Is it said? | no; seen only where something breaks | no; not seen at all |
-
-We propose the second: a stack that stands still is better than one that breaks at an update. It needs question 3 answered with it. `main` is simpler, and good enough if whoever updates also looks whether the compose file has changed.
+**No longer asked.** `main` or one for each template version was open until 2026-12-30, when the user chose a fixed tag for each release, after seeing what lab/050 (f) showed of `main` with an older file.
 
 <a id="assumptions"></a>
-## Assumptions and the PoC's verdicts
+## Assumptions and the PoCs' verdicts
 
-[What of it carries over to the decided path](decisions.md#carries-over). Two are new and `untested`.
+What carries over to the decided path: [from the first PoC](decisions.md#carries-over), [from the second](findings/09-version-on-host.md#carries-over). Four are new and `untested`.
 
-Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull request #583.
+Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull requests #583 (040 to 049) and #589 (050, 051).
 
 | ID | In short | Status | On |
 |---|---|---|---|
@@ -147,14 +159,18 @@ Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab
 | ASM-56 | the late address | `doable` ([lab/046](../../lab/046-late-address/README.md)), after a boot; not an update without the address | [03](findings/03-boot-and-restart.md) |
 | ASM-59 | Docker's restart, Sysbox's installation | `doable` ([lab/047](../../lab/047-docker-restart-sysbox/README.md)) | [03](findings/03-boot-and-restart.md) |
 | ASM-60 | a network that is gone | `doable` ([lab/048](../../lab/048-network-gone/README.md)) | [02](findings/02-mechanisms.md) |
-| **ASM-81** | the one command with moving tags | `untested` | [02](findings/02-mechanisms.md) |
-| **ASM-80** | the published container started last | `untested` | [07](findings/07-late-address.md) |
+| ASM-81 | the one command with the moving tag `main` | `doable` ([lab/050](../../lab/050-main-tag/README.md)): (a) to (d); (e) with small changes; (f) a file that is too old is not said clearly. **The tag is withdrawn since** | [02](findings/02-mechanisms.md) |
+| ASM-80 | the published container started last | `doable` ([lab/051](../../lab/051-web-server-last/README.md)) | [07](findings/07-late-address.md) |
+| **ASM-94** | an update by a fixed tag, an open run beside it | `untested` | [09](findings/09-version-on-host.md) |
+| **ASM-95** | `install.sh` and a new run bring no older image back | `untested` | [09](findings/09-version-on-host.md) |
+| **ASM-96** | CI makes a release with its number at GitHub | `untested` | [08](findings/08-release-numbers.md) |
+| **ASM-97** | a clone's file and update | `untested` | [09](findings/09-version-on-host.md) |
 | ASM-63 | one base for the images | `untested` | [05](findings/05-image-per-service.md) |
 | ASM-61, ASM-62 | only for level 3 | `untested` | [04](findings/04-broker-container.md) |
 | ASM-64 | only for a move to OpenShell | `untested` | [06](findings/06-openshell.md) |
 
 Without an ID: no unit of ours but the broker's two, **confirmed** ([lab/043](../../lab/043-no-other-unit/README.md)); that `up --wait` needs Compose 5.8.1, **refuted**, 5.7.1 is enough ([lab/049](../../lab/049-wait-one-shot/README.md)).
 
-**Still untested:** moving tags; an installation from a clone, whose images are built on the machine (STK-39); a migration while a run is open; publishing to ghcr.io from CI (not needed any more); a physical machine.
+**Still untested:** fixed tags on the real stack; an older broker with newer images (cannot come up in the recommended form); an installation from a clone, whose images are built on the machine (STK-39); a migration while a run is open; publishing to ghcr.io from CI (not needed any more); a physical machine.
 
 **Confidence:** high that the mounts from disk work and that the unit can go; medium for the numbers of lines, whose larger part is counted and the rest estimated.

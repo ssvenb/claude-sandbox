@@ -26,21 +26,23 @@ As run in lab/043, with the level-2 files:
 
 1. **The new host part.** It writes no stack unit any more; the broker restarts on its new code.
 2. **Stop the `agent` and `sandbox` containers**; rename `state/agent/homes` to `state/homes`, as root and following no link; write root's files in `/etc/claude-sandbox`.
-   By [the decision](decisions.md) these are the rendered `compose.yml` in its new form, with the images' tags, and `.env` (inference). lab/043 had the published file's: a small `compose.yml`, `host.yml` and `.env`.
-3. **Bring the stack up** by the new file. The containers are made anew once, since their mounts differ.
+   By [the decision](decisions.md) these are the rendered `compose.yml` in its new form, with the release's tag at each image ([09](findings/09-version-on-host.md)), and `.env` (inference). `install-host.sh` of that release writes them. lab/043 had the published file's: a small `compose.yml`, `host.yml` and `.env`.
+3. **Bring the stack up** by the new file. Its images are fetched here, so a registry that does not answer stops the migration with nothing brought up; fetching them before step 2 (`docker compose pull`) avoids that (inference). The containers are made anew once, since their mounts differ.
 4. `systemctl disable --now claude-sandbox-stack.service`, delete `/etc/systemd/system/claude-sandbox-stack.service`, `systemctl daemon-reload`, `systemctl reset-failed` for it. Its stop touches no container.
    **Deleting the file alone is not enough**: the link stays, and systemd shows the unit as `not-found active/exited`.
 5. **Unmount all below `/run/claude-sandbox-stack`, then delete it.** The other way round deletes the user's data through the mounts.
 6. `loginctl disable-linger NAME`, under the condition above.
 7. Delete the timer's stamp.
 
-Afterwards only the broker's two units were there, and what the volume held; so too after an update, Docker's restart and a boot.
+**No unit, timer or drop-in is made anywhere in this.** Afterwards only the broker's two units were there, and what the volume held; so too after an update, Docker's restart and a boot.
 
 **Open for whoever writes it:**
 
 - The refusal that points to the script should tell by one thing, "which the script removes last". The unit's file is the natural one, but goes at step 4. Either steps 5 to 7 come before it, an order nobody ran, or the script says itself what is left.
 - **A migration while a run is open is untested.** That runs go on (SVC-38), and that a run with its home copy mounted keeps it through the rename, is inference.
 - An installation from a clone is untested.
+- **What it cannot repair by itself:** [the unexplained fault](decisions.md#docker-init) at the start of a container. The script should end with a look that all 12 run, and say which does not.
+- **The old GitHub release `archive`** stays as it is, since installed versions name its address in General. Whoever installs from it later gets the version before the change; delete it once every machine is moved.
 
 ## Not units of ours, but seen
 

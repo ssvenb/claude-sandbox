@@ -16,7 +16,9 @@
 
 **Confidence: medium.** The code allows it, and the outside facts agree. Nothing was run.
 
-- **Why V and not P.** P is what modelling it on gcp-vm suggests. But gcp-vm's broker never touches the VM's bytes, while P would parse guests and images in the process that holds the plugin's token.
+- **Why V and not P.** P is what modelling it on gcp-vm suggests. But gcp-vm's broker runs no guest and opens no disk image: Compute Engine does (`instance_body`, `plugins/gcp-vm/host/broker.py`).
+  What it handles of the VM is the SSH stream, which it copies unread (`relay`), and the output of its own logins, of which it reads a number (`agent_busy`). P would run QEMU, with the
+  agent's guest and images, in the container that holds the plugin's token. In V the broker is left with what gcp-vm's does.
   V also needs no change to root's Docker broker.
 - **Trade-offs.**
   - The agent loses its own QEMU command line. Nested KVM gives it back inside the VM, at some cost in speed.

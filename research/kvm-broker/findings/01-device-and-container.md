@@ -58,7 +58,9 @@ callers, so its text would grow by the process: ASM-86.
 - **Fact.** Docker's default seccomp profile allows `ioctl` (seccomp).
 - **Inference.** The host's udev resets, which defeat a one-off `setfacl` (issue), do not touch the container's own node: its mode and group
   are set when the container is made.
-- **Precedent.** KubeVirt gives unprivileged pods `/dev/kvm` from a device plugin and runs QEMU in them (kubevirt).
+- **Support for the group's way.** QEMU's documentation says that it is possible "to launch QEMU as a non-root user and configure UNIX groups for access to `/dev/kvm`" (qemu-sec).
+- **No precedent for the whole.** KubeVirt runs QEMU in pods that get `/dev/kvm` from a device plugin and are not `privileged`, but the pod its article shows runs as root with `NET_ADMIN`
+  (kubevirt). It shows that the device alone is enough in a container, not that a user without root and capabilities can open it. That is left to ASM-85.
 
 **Why it fails in the agent's container.** Sysbox documents it as a limitation: host devices show up as `nobody:nogroup`, and access is denied unless
 "others" may (sysbox-limits). A registered container without `nested_containers` is not under Sysbox.

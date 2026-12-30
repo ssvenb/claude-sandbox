@@ -150,3 +150,9 @@ Four findings, all taken. A service account key now comes before the sign-in whe
 key creation. Providers can be limited by custom constraints too. One subject for each authentication is recommended, with the trade-off
 (one subject would let any run mint for every registered service account), so token-auth's and gcp-vm's loading changes. Claims without a source
 were sourced, marked as inference or removed. ASM-40 also tests that another subject is refused.
+
+## [2026-12-30] ingest | compose-update
+
+Read the stack's and the broker's code and spec at 3fe72bbc, Compose's documentation, source and releases, and OpenShell's deployment files at v0.1.15; ran eight small experiments on Engine 29.10.2 with
+Compose 5.8.1. Wrote compose-update/ with three levels; recommended the images and the compose file from the registry, without the stack's unit, the broker unchanged. A later move to OpenShell weighed apart, from pull request #573, which is not merged.
+Added ASM-54..ASM-64; ASM-45..ASM-53 are that pull request's.

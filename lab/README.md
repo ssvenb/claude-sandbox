@@ -6,7 +6,7 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
 "networks only" verdict rests on), 039 from the session-cards research
-([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–049 are from the compose-update research
+([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–051 are from the compose-update research
 ([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine; what they share is in
 [level2/](level2/README.md). 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
@@ -65,3 +65,5 @@ README says what that limits, and where a verdict needs a real host, the command
 | [047-docker-restart-sysbox](047-docker-restart-sysbox/README.md) | ASM-59 | Sysbox installs in between, and the stack comes back from a snapshot | confirmed | 2026-12-30 |
 | [048-network-gone](048-network-gone/README.md) | ASM-60 | a run that ends while a container is stopped leaves none that `up` cannot start | confirmed | 2026-12-30 |
 | [049-wait-one-shot](049-wait-one-shot/README.md) | docker/compose#14523 | `up --wait` beside a one-shot container needs Compose 5.8.1, not 5.7.1 | refuted (5.7.1 is enough) | 2026-12-30 |
+| [050-main-tag](050-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
+| [051-web-server-last](051-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |

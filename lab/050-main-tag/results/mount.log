@@ -1,0 +1,32 @@
+=== a machine without an image, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always`: exit 0, 63 s, all 12 healthy 2.3 s later
+    before it, the web UI: GET /api/projects: {"projects":["p"]} [200 after 0.115632 s]; GET / : 200
+
+=== (f) a MOUNT is missing: the services look for their key in another file. The command: exit 0 after 19 s; it ends with
+       Container claude-sandbox-credentials-1 Started 
+       Container claude-sandbox-credproxy-1 Started
+    20 s later: not well: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']; made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']
+    the open run's containers: as before
+    $ sudo docker compose -f /etc/claude-sandbox/compose.yml ps -a
+      agent	Restarting (1) 4 seconds ago
+      credentials	Restarting (1) 2 seconds ago
+      credproxy	Restarting (1) 5 seconds ago
+      delegation	Restarting (1) 3 seconds ago
+      jobs	Up About a minute (healthy)
+      orchestrator	Up About a minute (healthy)
+      plugin-data	Restarting (1) 9 seconds ago
+      poll	Restarting (1) 4 seconds ago
+      sandbox	Restarting (1) 5 seconds ago
+      sweep	Up About a minute (healthy)
+      web	Up About a minute (healthy)
+      web-server	Up About a minute (healthy)
+    $ sudo journalctl -t claude-sandbox-sandbox   (last line of 11)
+      2026-12-30T13:44:31+00:00 ERROR sandbox service: cannot start: /home/sandbox/.local/state/claude-sandbox/service-2.key is missing: run ./install.sh to write it
+    $ sudo journalctl -t claude-sandbox-jobs   (last line of 83)
+      2026-12-30T13:44:35+00:00 WARNING job executor: taking the credentials service's jobs failed: the credentials service does not answer at credentials:17812 (No address associated with hostname): see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-credentials; it tries again
+    the web UI: GET /api/projects: [000 after 20.002089 s]; GET / : 200
+    3 minutes later: {'agent': 'restarting unhealthy', 'credentials': 'restarting unhealthy', 'credproxy': 'restarting unhealthy', 'delegation': 'restarting unhealthy', 'jobs': 'running unhealthy', 'orchestrator': 'running unhealthy', 'plugin-data': 'restarting unhealthy', 'poll': 'restarting unhealthy', 'sandbox': 'restarting unhealthy', 'sweep': 'running unhealthy', 'web': 'running unhealthy', 'web-server': 'running healthy'}
+    after a boot: not well: ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'orchestrator', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web']
+PASS  neither with time nor by a boot
+PASS  the newer file on disk (as install-host.sh would write it) and the command again: exit 0, all 12 healthy 21.8 s later
+
+VERDICTS (f: the old state does not come back by itself) confirmed; (f: a newer file repairs it) confirmed

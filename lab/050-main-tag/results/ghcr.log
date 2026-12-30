@@ -1,0 +1,10 @@
+=== ghcr.io/ssvenb/…:main, no login on the machine: exit 0 after 63 s, all 12 healthy 2.6 s later
+ghcr.io/ssvenb/claude-sandbox-runs:main sha256:97753170fbc5389c1b4d7f48fc1f59f46ff700d2e73be305591a870cb73493e8
+ghcr.io/ssvenb/claude-sandbox-services:main sha256:d164ecdcdcc4f0ce036e6ee817e7f83c88e44312eff40e2710eab8f920061ab8
+ghcr.io/ssvenb/claude-sandbox-web-server:main sha256:cd155ae7beebfbd5d6cfe274c05f03087ef1007cb7209d86f802d714ececc69f
+ghcr.io/ssvenb/claude-sandbox-drivers:main sha256:2ed56a0a98cd2148327565d37f05baf4dccaf7d3ba76d547086299b7eeb5cfdf
+
+PASS  the command brings up the stack from the tags that CI has moved
+PASS  again, nothing new: exit 0, 2.1 s, no container touched
+
+VERDICTS (ghcr.io) confirmed

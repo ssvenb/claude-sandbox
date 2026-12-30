@@ -1,0 +1,59 @@
+=== a machine without an image, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always`: exit 0, 29 s, all 12 healthy 1.6 s later
+name: claude-sandbox
+include:
+  - path: [./stack.yml, ./host.yml]
+25:  image: registry.lab/t050update/claude-sandbox-services:main
+149:    image: registry.lab/t050update/claude-sandbox-runs:main
+165:    image: registry.lab/t050update/claude-sandbox-drivers:main
+176:    image: registry.lab/t050update/claude-sandbox-drivers:main
+188:    image: registry.lab/t050update/claude-sandbox-drivers:main
+202:    image: registry.lab/t050update/claude-sandbox-web-server:main
+
+
+=== (b) nothing has moved: exit 0, 1.0 s, all healthy 0.8 s later
+    made anew: none; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 10, each once
+PASS  nothing is made anew or started again, and the session goes on
+
+=== (a) `main` of services has moved: exit 0, 13.3 s, all healthy 3.0 s later
+    made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 51, each once
+PASS  only what differs is made anew, and the session goes on
+
+=== (a) `main` of drivers has moved: exit 0, 7.8 s, all healthy 4.3 s later
+    made anew: ['orchestrator', 'sweep', 'web']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 87, each once
+PASS  only what differs is made anew, and the session goes on
+
+=== (a) `main` of runs has moved: exit 0, 3.6 s, all healthy 3.6 s later
+    made anew: ['jobs']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 114, each once
+PASS  only what differs is made anew, and the session goes on
+
+=== (a) `main` of web-server has moved: exit 0, 3.4 s, all healthy 2.1 s later
+    made anew: ['web-server']; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 135, each once
+PASS  only what differs is made anew, and the session goes on
+
+=== (b) nothing has moved: exit 0, 1.2 s, all healthy 1.5 s later
+    made anew: none; started again besides: none
+    the run's containers: the same, never restarted; its output: lines 1 to 150, each once
+PASS  nothing is made anew or started again, and the session goes on
+    the containers' images: {'agent': 'new services', 'credentials': 'new services', 'credproxy': 'new services', 'delegation': 'new services', 'jobs': 'new runs', 'orchestrator': 'new drivers', 'plugin-data': 'new services', 'poll': 'new services', 'sandbox': 'new services', 'sweep': 'new drivers', 'web': 'new drivers', 'web-server': 'new web-server'}
+
+=== (e) the runs' image: a new run after the update, the registry having a newer one that was not fetched
+PASS  the new run's container and its executor are of the image that `jobs` runs (new runs): not an older one, nor one that nobody fetched
+
+=== the images there are, those of before without a name:
+claude-agent:claude-p-623c8a19b9c1 97160e98a21e 45.8MB
+registry.lab/t050update/claude-sandbox-web-server:main 2dc783510b49 74.4MB
+registry.lab/t050update/claude-sandbox-runs:main 34af16536acd 307MB
+registry.lab/t050update/claude-sandbox-drivers:main 08951875b591 163MB
+registry.lab/t050update/claude-sandbox-services:main 3c9d646dc782 147MB
+registry.lab/t050update/claude-sandbox-drivers:<none> 7d2869085910 163MB
+registry.lab/t050update/claude-sandbox-services:<none> e6eeebb0ce07 147MB
+registry.lab/t050update/claude-sandbox-runs:<none> a8fb4adbe7b2 307MB
+registry.lab/t050update/claude-sandbox-web-server:<none> 744d5af135f6 74.4MB
+
+
+VERDICTS (b) confirmed; (a) confirmed; (e (runs)) confirmed

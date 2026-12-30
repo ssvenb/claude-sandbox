@@ -1,0 +1,35 @@
+=== a machine without an image, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always`: exit 0, 32 s, all 12 healthy 1.5 s later
+    before it, the web UI: GET /api/projects: {"projects":["p"]} [200 after 0.050115 s]; GET / : 200
+
+=== (f) the same with that logic, and the web server's container waits until the others are HEALTHY. The command: exit 1 after 5 s; it ends with
+       Container claude-sandbox-sandbox-1 Skipped: condition "service_healthy" of service "sandbox" not reached: interrupted by the unmet condition "service_healthy" of service "credproxy" 
+      dependency failed to start: container claude-sandbox-credproxy-1 is unhealthy
+    20 s later: not well: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']; made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']
+    the open run's containers: as before
+    $ sudo docker compose -f /etc/claude-sandbox/compose.yml ps -a
+      agent	Created
+      credentials	Restarting (1) 5 seconds ago
+      credproxy	Restarting (1) 6 seconds ago
+      delegation	Created
+      jobs	Up About a minute (healthy)
+      orchestrator	Up 59 seconds (healthy)
+      plugin-data	Created
+      poll	Created
+      sandbox	Restarting (1) 7 seconds ago
+      sweep	Up 55 seconds (healthy)
+      web	Up 54 seconds (healthy)
+      web-server	Up 46 seconds (healthy)
+    $ sudo journalctl -t claude-sandbox-sandbox   (last line of 11)
+      2026-12-30T14:06:50+00:00 ERROR sandbox service: cannot start: this image needs /etc/claude-sandbox/compose.yml of version 12, and this machine's is older (none): run install-host.sh of the newest archive, then the update's command again
+    the web UI: GET /api/projects: [000 after 20.002852 s]; GET / : 200
+    22 s later the web driver, which was not made anew, is: running unhealthy
+    the newer file on disk and the command: exit 1 after 1 s
+       Container claude-sandbox-jobs-1 Skipped: condition "service_healthy" of service "jobs" not reached: interrupted by the unmet condition "service_healthy" of service "orchestrator" 
+       Container claude-sandbox-sandbox-1 interrupted by the unmet condition "service_healthy" of service "orchestrator" 
+      dependency failed to start: container claude-sandbox-orchestrator-1 is unhealthy
+    {'agent': 'created (no check)', 'credentials': 'created (no check)', 'credproxy': 'created (no check)', 'delegation': 'created (no check)', 'jobs': 'running unhealthy', 'orchestrator': 'running unhealthy', 'plugin-data': 'created (no check)', 'poll': 'created (no check)', 'sandbox': 'created (no check)', 'sweep': 'running unhealthy', 'web': 'running unhealthy', 'web-server': 'running healthy'}
+NOT all healthy: {'agent': 'created (no check)', 'credentials': 'created (no check)', 'credproxy': 'created (no check)', 'delegation': 'created (no check)', 'jobs': 'running unhealthy', 'orchestrator': 'running unhealthy', 'plugin-data': 'created (no check)', 'poll': 'created (no check)', 'sandbox': 'created (no check)', 'sweep': 'running unhealthy', 'web': 'running unhealthy', 'web-server': 'running healthy'}
+    the command a second time: exit 1, healthy None s later
+FAIL  the newer file on disk (as install-host.sh would write it) and the command again: exit 1, all 12 healthy None s later
+
+VERDICTS (f: a newer file repairs it) NOT confirmed

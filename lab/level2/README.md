@@ -1,4 +1,4 @@
-# What 040 to 049 share: a stand-in host with the stack on it, the level-2 way
+# What 040 to 051 share: a stand-in host with the stack on it, the level-2 way
 
 No experiment of its own. It lies here once, since ten copies of it would be the larger part of those experiments. The standard library of Python 3.13 and Docker are all it
 needs; it imports nothing of the product, and runs what of it is to be tested (the two installers, the broker, the images) as it is.
@@ -12,6 +12,7 @@ needs; it imports nothing of the product, and runs what of it is to be tested (t
 | [patch_product.py](patch_product.py) | what of the product is another at level 2, in the host's copy alone: 2 places of `install-host.sh` and the broker's code |
 | [units.py](units.py) | the listing of every unit and unit file of ours |
 | [lab.py](lab.py) | the harness: hosts, the command, a run whose agent answers and counts |
+| [tags.py](tags.py) | for 050 and 051, the path that was decided after 040 to 049: the file on disk, the images by the moving tag `main`, nothing published, no loop for a late address |
 
 **The images are the real ones** of `ghcr.io/ssvenb` for commit `3fe72bbc`, by digest (`release.py`, `IMAGES`), with one thing put in: the recipe of the agent's image in `claude-sandbox-services` is a small one,
 whose program prints a numbered line each half second and answers what is typed. "Another image" in a release is the same with one file more.

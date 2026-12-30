@@ -6,8 +6,8 @@ Analysis of 2026-12-30 for [issue #588](https://github.com/ssvenb/claude-sandbox
 
 ## Answer
 
-**Yes, a broker can serve it, and best with each VM in a container of its own beside the broker**, not with QEMU inside the broker. Nothing was run on a host with KVM: ASM-83 to
-ASM-91 say what a PoC has to show, the first three before anything is built.
+**Yes, a broker can serve it, and best with each VM in a container of its own beside the broker**, not with QEMU inside the broker. Nothing was run on a host with KVM: ASM-85 to
+ASM-93 say what a PoC has to show, the first three before anything is built.
 
 | Question | Answer | Page |
 |---|---|---|

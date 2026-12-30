@@ -42,7 +42,7 @@ flowchart LR
 
 - **An agent's URL must never go into an image build** (c with the agent's input): the build runs on the host's network, and its result is shared by all runs.
 - **There is no list of allowed hosts to respect today.** The agent has an open way out (NET-04). If one comes, a1 follows it without a change.
-- **a3 is the fallback** if ASM-87 shows that streaming is too slow.
+- **a3 is the fallback** if ASM-89 shows that streaming is too slow.
 
 ## Formats
 
@@ -98,4 +98,4 @@ always needs becomes its default, cached for everyone.
 
 ## Assumptions
 
-ASM-87 (a streamed image boots, in time), ASM-88 (hostile images are refused or bounded), ASM-91 (the default image from a layer with an overlay on the volume).
+ASM-89 (a streamed image boots, in time), ASM-90 (hostile images are refused or bounded), ASM-93 (the default image from a layer with an overlay on the volume).

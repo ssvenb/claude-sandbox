@@ -11,7 +11,7 @@ Code at `3fe72bbc`; [sources](../sources.md) accessed 2026-12-30.
 | `run.start_process`, as gcp-vm's broker | **No.** The Docker broker refuses every feature for the kinds `run`, `executor` and `plugin` (`own_kind`, `src/broker/sandbox_api.py:199-211`), and `start_process` has no field to ask (SBX-38; `contained.py:89-106`) | the plugin's token, every service on the run's own network, the agent's network, a way out |
 | `register_container`, as VS Code and a demo | **Yes, by the code.** The port takes `features: ["kvm"]` (`runtime.py`, `WORKLOAD`); the sandbox service checks name, labels, networks and mounts, not features (`daemon.py:1529-1544`); the Docker broker refuses features for its own three kinds alone | nothing but what its spec names: no token, no service |
 
-**Fact, confidence high** for both, from the code. No plugin uses the second with `kvm` today, so it is untested: ASM-83.
+**Fact, confidence high** for both, from the code. No plugin uses the second with `kvm` today, so it is untested: ASM-85.
 
 So **no change to the Docker broker or the runtime port is needed**, if QEMU runs in a registered container and not in the broker's own process.
 
@@ -43,11 +43,11 @@ images as untrusted (qemu-sec), so the process that parses them should not hold 
 
 **Can the broker start it?** `register_container` takes any caller `plugin:<name>@<run>` (`RUNNERS`, `daemon.py:124`), and the process that
 `start_process` starts has that token (SBX-38). `src/services/sandbox/spec/ARCHITECTURE.md` names only "a hook or a page command or server" as
-callers, so its text would grow by the process: ASM-84.
+callers, so its text would grow by the process: ASM-86.
 
 ## Can its user open the device?
 
-**Yes, by the group, without an ACL** (inference from these facts; ASM-83).
+**Yes, by the group, without an ACL** (inference from these facts; ASM-85).
 
 - **Fact.** Docker reads the device's mode, owner and group from the host (containerd-dev), and runc makes a **node of its own** in the
   container with `mknod`; only in a user namespace does it bind the host's node instead (runc-dev). So the container sees `0660 root:kvm` with the
@@ -80,4 +80,4 @@ callers, so its text would grow by the process: ASM-84.
 
 ## Assumptions
 
-ASM-83 (the device opens and QEMU runs), ASM-84 (the broker starts and ends the VM's container, and nothing is left).
+ASM-85 (the device opens and QEMU runs), ASM-86 (the broker starts and ends the VM's container, and nothing is left).

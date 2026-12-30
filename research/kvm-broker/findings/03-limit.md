@@ -33,7 +33,7 @@ Brokers share only the plugin data service. It has put, get, list, remove and ap
 
 **This never exceeds the limit** (inference, confidence high): each broker writes before it reads, and the service is one process that answers
 after it has kept. Of two that race, the later writer sees both claims. Both may withdraw although one had room, so a refused claim is tried twice more after a
-random pause. Ranking the claims by name instead is **wrong**: a claim that comes later but sorts first would win too. ASM-86 tests it.
+random pause. Ranking the claims by name instead is **wrong**: a claim that comes later but sorts first would win too. ASM-88 tests it.
 
 The same step in the Docker broker, a cap on containers with `kvm`, would hold against a plugin gone bad too. It costs a change to root's part, and
 plugins are trusted (SEC-28). Not now.
@@ -61,11 +61,11 @@ connection and with almost no CPU time used by QEMU. A setting can turn it off.
 QEMU's documentation says its worst-case memory use "should be considered effectively unbounded" and asks the host to take countermeasures (qemu-sec). The sandbox sets
 no memory limit on any container (`create_body`). Two bounds need no change to the core:
 
-- `RLIMIT_AS` for the QEMU process, the guest's memory plus a fixed allowance: ASM-89.
+- `RLIMIT_AS` for the QEMU process, the guest's memory plus a fixed allowance: ASM-91.
 - Before `vm up`, the broker reads `MemAvailable` and refuses if the VM would not fit. Containers see the host's `/proc/meminfo`. This is a courtesy, not a guarantee.
 
 This machine shows the need: 22 GiB in all, 7 GiB available when read on 2026-12-30.
 
 ## Assumptions
 
-ASM-86 (the claims never exceed the limit), ASM-89 (the memory bound works).
+ASM-88 (the claims never exceed the limit), ASM-91 (the memory bound works).

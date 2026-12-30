@@ -47,7 +47,7 @@ needs another name (`kvm up`, `ssh kvm`, say), or the run must refuse the pair. 
 
 | Part | Needs | Useful alone |
 |---|---|---|
-| 0. PoC of ASM-83, ASM-84, ASM-85 | a host with KVM and the broker | decides whether to go on |
+| 0. PoC of ASM-85, ASM-86, ASM-87 | a host with KVM and the broker | decides whether to go on |
 | 1. `reached` in the sandbox service | 0 | yes, a mechanism of the core with its tests |
 | 2. The broker with one default image, one VM for each run, the host's limit; `/dev/kvm` leaves the agent's container | 1 | **closes #588** |
 | 3. `--image`, `--user-data`, `--iso`, console | 2 | yes |

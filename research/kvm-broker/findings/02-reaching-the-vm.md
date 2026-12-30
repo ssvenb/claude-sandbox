@@ -19,7 +19,7 @@ flowchart LR
   proxy, and on no other (NET-03, `daemon.py:1587-1604`). Two containers without a common network cannot connect (RTM-07). A unix socket in a shared volume
   would break rule 45, and `workload.exec` carries no stream.
 - **The smallest change:** a third way in `register_container`'s spec beside `outbound` and `served`, say `reached`: an isolated network whose
-  only members are that container and the calling plugin's process. It names no plugin and any plugin may use it (rules 1 and 3). ASM-85.
+  only members are that container and the calling plugin's process. It names no plugin and any plugin may use it (rules 1 and 3). ASM-87.
 - **SSH keys:** the broker makes the agent's key for each VM (`put_credential`, as VM-73) and also the VM's **host key**, handed in by cloud-init's `ssh_keys`
   (cloud-init-ssh). So `ssh` can check it strictly from the first connection; gcp-vm has to learn it afterwards.
 
@@ -32,7 +32,7 @@ address on the `reached` network alone, and QEMU's control socket must be no TCP
 |---|---|---|
 | Its own image | asks for one | [`vm up --image URL`](04-image-choice.md) |
 | Any QEMU flag | typed fields: CPUs, memory, disk, UEFI, an ISO | not raw flags: `guestfwd=…-cmd:` and tap scripts run programs (qemu-opts), and a second QEMU would slip past the limit |
-| `/dev/kvm` in the sandbox | none | **nested KVM in the VM**: its own QEMU there, with any flag. ASM-90 |
+| `/dev/kvm` in the sandbox | none | **nested KVM in the VM**: its own QEMU there, with any flag. ASM-92 |
 | QEMU in containers of its own Docker (which #588 breaks) | none | Docker inside the VM, with the VM's `/dev/kvm` |
 | `hostfwd` to its own `localhost` | — | `ssh -L`; `vm connect <port>` for a guest without SSH |
 | Files at hand | copy | `scp`, `rsync -e ssh`, as with gcp-vm; no shared folder |
@@ -50,4 +50,4 @@ as the agent does today, the host's local network. With P it would also reach th
 
 ## Assumptions
 
-ASM-85 (the network between broker and VM), ASM-90 (nested KVM is usable).
+ASM-87 (the network between broker and VM), ASM-92 (nested KVM is usable).

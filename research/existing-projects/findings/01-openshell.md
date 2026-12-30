@@ -35,7 +35,7 @@ flowchart LR
 | Apache 2.0, version 0.1.x | **Right.** It is also a CNCF **Sandbox** project since 2026-11-10, a tier the CNCF calls experimental | [os-repo], [cncf] |
 | Google tokens from a service account key | **Right, and more:** also from a gcloud login's refresh token | [os-google] |
 | GitHub App strategy in the source, perhaps undocumented | **Outdated.** `github_app_installation` is documented, with repository IDs and permissions, GitHub Enterprise Server included | [os-profiles] |
-| `external_account` / federated Google credential | **Not supported.** The minter knows six strategies, none federated, and no code impersonates a service account. Its token exchange always sends a client assertion, which Google's endpoint does not take; the request to change that is open and accepted (#5897) | [os-minter], [os-5897] |
+| `external_account` / federated Google credential (2026-12-30: a pull request, #5937, awaits its last review) | **Not supported.** The minter knows six strategies, none federated, and no code impersonates a service account. Its token exchange always sends a client assertion, which Google's endpoint does not take; the request to change that is open and accepted (#5897) | [os-minter], [os-5897] |
 | Path rules | **Yes**: method, path and query for REST; also GraphQL, WebSocket, MCP, JSON-RPC. The default is `audit`, which only logs; `enforce` has to be set | [os-rules] |
 | Exposing a service to the browser | **Yes**: a URL of its own for each service, `http://<workspace>--<sandbox>--<service>.openshell.localhost:<port>/`; without a login unless switched on | [os-gw], [os-sandboxes] |
 | Long-lived sessions | **Partly**: stop and start keep the files, not the processes. See [restarts](#restarts) | [os-sandboxes] |
@@ -52,7 +52,7 @@ flowchart LR
 | So no Docker inside: the request, which named Sysbox, was closed as stale, "not planned" | [os-4970] |
 | The Docker driver's per-sandbox settings are GPUs and mounts, nothing else: no runtime, device or capability | [os-docker-src] |
 | Linux 6.2 or later with Landlock; Docker Engine 28 or later | [os-matrix] |
-| The gateway needs to read and write Docker's socket | [os-container] |
+| The gateway needs to read and write Docker's socket; not where the driver runs apart ([06](06-broker.md#the-gateway-without-dockers-socket)) | [os-container] |
 
 <a id="restarts"></a>
 ## Restarts
@@ -61,6 +61,8 @@ flowchart LR
   in an orderly way, and starts them again afterwards ([os-shutdown], [os-docker-src]). This is design, not a bug.
 - **Fact.** The new start has failed for users: every sandbox in `Error` after a restart, on v0.1.5 (#4910) and on v0.1.14 (#6945). Both are open.
 - **Fact.** If the supervisor goes, the agent is frozen, and ended after 30 s by default unless it is recovered ([os-recovery]).
+- **More precisely** (2026-12-30): #4910 is a **crashed** gateway, #6945 a restart, orderly or not, with a supervisor shared by all sandboxes; orderly restarts with one
+  supervisor for each came back 12 of 12 times. See [09](09-restarts.md#what-the-two-issues-mean).
 - **Inference** (high confidence): every update of the gateway ends the agents' processes. That contradicts SVC-38.
 
 ## Maturity

@@ -24,6 +24,9 @@ flowchart LR
   brk --> exec
 ```
 
+**Updated 2026-12-30:** the four conflicts can be resolved, at a price ([06](06-broker.md) to [09](09-restarts.md)). Item 4 of the list below is then needed for a VPN for each run, no longer to
+keep Docker's socket from the gateway. Under "What we would lose", `sudo` and KVM remain; Docker and VPN move beside the sandbox.
+
 ## What goes, what stays
 
 Lines are our Python, shell and JavaScript without tests at `e11ef753`, to show proportion, not effort.
@@ -67,12 +70,12 @@ The broker stays: it brings up the stack and the runs' own containers, for which
 
 ## The simpler target
 
-It would not fit much better. The agent's side matches: untrusted sandbox, trusted supervisor. But the shared trusted container of a run is just
+(Before the relaxations.) It would not fit much better. The agent's side matches: untrusted sandbox, trusted supervisor. But the shared trusted container of a run is just
 what OpenShell has no place for, and all four conflicts remain.
 
 ## Assumptions
 
-Only if somebody still wants option A. The first two decide it.
+Only if somebody still wants option A. Since restarts may now end processes, ASM-45 and ASM-46 decide nothing any more; ASM-71 to ASM-75 do ([order](../options.md#assumptions-for-a-poc)).
 
 | ID | In short |
 |---|---|

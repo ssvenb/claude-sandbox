@@ -2,37 +2,43 @@
 
 # Could an existing project replace what we wrote ourselves?
 
-Analysis of 2026-12-29. [Plan](plan.md) · [OpenShell](findings/01-openshell.md) · [Our parts against it](findings/02-mapping.md) ·
+Analysis of 2026-12-29, with a follow-up of 2026-12-30. [Plan](plan.md) · [OpenShell](findings/01-openshell.md) · [Our parts against it](findings/02-mapping.md) ·
 [The others](findings/03-others.md) · [What adopting would mean](findings/04-adopting.md) · [The simpler target](findings/05-simpler-target.md) ·
 [Options](options.md) · [Sources](sources.md)
 
+The four conflicts, resolved: [the broker](findings/06-broker.md) · [Docker beside the agent](findings/07-docker-sidecar.md) ·
+[VPN at the proxy](findings/08-vpn-upstream.md) · [restarts](findings/09-restarts.md)
+
 ## Answer
 
-**No. Keep our architecture, and borrow one idea: a guarded way out for the agent.**
+**No. Keep our architecture and give the agent a guarded way out. New: move Docker and the VPN out of its container too.**
 
-- **The hypothesis is half right.** Keys outside the agent, added by a proxy with rules by method and path: that is solved elsewhere, and OpenShell does it well. The rest
-  of what we have, trusted code for each run, conversations, roles, orchestration and the UI, no project we found covers together.
-- **OpenShell fits neither today's architecture nor the simpler target.** Of 19 parts it covers 2, 7 partly, 6 not at all, and 4 conflict: its gateway holds Docker's socket and
-  the keys together, its sandbox allows no root or Docker inside and no VPN, and restarting its gateway stops every agent.
-- **None of the others fits as a whole** either. They need Kubernetes, are closed source, or are tools for one terminal.
-- **What they do better than we do:** today our agent has open internet and holds its GitHub token. A proxy for each run can close both. `iron-proxy`, a small
-  Apache-2.0 program, looks like it can do that without touching the rest.
-- **The simpler target saves less than it seems.** Only gcp-vm has a process of its own to merge. The objection to putting the demo and VS Code together is right by the code,
-  and points at a gap that exists already: VS Code should have an address of its own.
+- **With the user's four relaxations nothing conflicts with OpenShell any more**, but it still does not pay. It replaces little of our code, and most of what resolves the
+  conflicts we would have to write ourselves.
+- **1. The broker** can hand over the agents' containers. We can still decide who starts containers, and the gateway need not hold Docker's socket. The broker stays for the
+  stack, for image builds and for containers that are no sandbox.
+- **2. Docker in a Sysbox container beside the agent: do it, with or without OpenShell.** The agent then needs no root. One trap: its container must have `no-new-privileges`.
+- **3. The VPN on the proxy's side: do it too**, once there is an egress proxy. The VPN's cookie then never reaches the agent. OpenShell can do it only for a whole gateway, unless we change its driver.
+- **4. Restarts** can be survived if we stop and start the sandboxes ourselves. Today a resumed run loses unpushed files, and nobody continues a turn that was cut off.
+- **None of the other projects fits as a whole** either. They need Kubernetes, are closed source, or are tools for one terminal.
+- **VS Code should have an address of its own**, whatever else is decided.
 
-The [recommendation](options.md#recommendation-b-with-one-step-of-c) has the steps and trade-offs.
+The [recommendation](options.md) has the steps and trade-offs.
 
 ## Questions only you can answer
 
 | # | Question | What it decides |
 |---|---|---|
-| 1 | Do your projects need open internet for the agent (web search, reading documentation), or would a list of hosts do? | Whether step 2 of the recommendation is worth it, or only the log and the hidden token |
-| 2 | Which projects use `sudo`, Docker in the sandbox or a VPN? | If none does, two of the four conflicts with OpenShell fall away |
-| 3 | May a run's traffic be decrypted by a program of the sandbox's? | Rules by method and path, and the hidden GitHub token, need it |
+| 1 | Do your projects need open internet for the agent (web search, reading documentation), or would a list of hosts do? | Whether enforcing is worth it, or only the log and the hidden token |
+| 2 | May a run's traffic be decrypted by a program of the sandbox's? | Rules by method and path, and the hidden GitHub token, need it |
+| 3 | Do any projects need `sudo` **together with** Docker, or KVM? | With the sidecar, `sudo` and Docker exclude each other. KVM has no place in OpenShell |
+| 4 | Which hosts and ports inside a VPN do agents need? Is a declared list enough? | The VPN at the proxy reaches declared hosts, not whole networks |
+| 5 | May an interrupted agent go on by itself, spending tokens without being asked? And how long may its files be kept? | How restarts work; useful after a reboot too |
+| 6 | Only for OpenShell: may a container hold Docker's socket, and may all runs share one container for trusted code? | How much of the broker could go |
 
 ## What we could not find out
 
-- Whether any of it works as documented: nothing was run. Assumptions ASM-45 to ASM-53 are what a PoC would test, in [the order given](options.md#assumptions-for-a-poc).
+- Whether any of it works as documented: nothing was run. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-75.
+- Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
+- When #4910 will be fixed; it has no date.
 - Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.
-- When OpenShell will support federated Google credentials: the request has no date.
-- Why its Docker driver stops sandboxes with the gateway, and whether that is to change.

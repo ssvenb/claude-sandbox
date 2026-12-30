@@ -187,3 +187,7 @@ One finding, taken. VIRT-08 is about the sandbox's Docker daemon, not KVM, so it
 
 The user wants option A tried. New page 12 with the decisions, a proxy beside OpenShell's rules for open internet, and the VPN by policy. Corrected page 08: a changed driver is not needed, and plain HTTP probably takes the upstream
 proxy in a Docker sandbox. Reworded ASM-47, -71, -72, -73, -75 and -79 (none on main), added ASM-82 (ASM-80 and ASM-81 are taken on another branch), and marked ASM-74 as deciding nothing.
+
+## [2026-12-30] lint | existing-projects: towards a PoC, review round 1
+
+One finding, taken. That one upstream proxy of the gateway holds the VPN is the lead's idea, not the user's decision, which is only that no VPN for each run is needed (08, 12, index).

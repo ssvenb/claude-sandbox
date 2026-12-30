@@ -43,7 +43,10 @@ flowchart LR
 
 ## VPN by policy
 
-**The stock driver suffices**, with one limit: **names**. **Inference**, medium; **ASM-82** tests it.
+**Inference**, the lead's idea, checked against the source; confidence medium. **ASM-82** tests it. The user decided only that no VPN for each run is needed and that it is enough to configure who may use it; if
+ASM-82 is refuted, another way to do that is to be looked for.
+
+With this idea **the stock driver suffices**, with one limit: **names**.
 
 | Point | Result |
 |---|---|
@@ -80,7 +83,7 @@ Landlock ([os-matrix]), and Sysbox for the second. In full in [assumptions.md](.
 | 2 | **ASM-73** | Docker's client against a daemon in a Sysbox container | A is out: Docker is a must |
 | 3 | **ASM-72** | restarts, orderly and after a kill | A is out, unless a fix is near |
 | 4 | **ASM-75**, or else **ASM-47** | Claude Code on a subscription | A only with API keys; the user decides |
-| 5 | **ASM-82** | VPN by policy | no VPN under A, or a changed driver (ASM-74) |
+| 5 | **ASM-82** | VPN by policy | another way to say who may use the VPN; a changed driver (ASM-74) is one |
 | 6 | **ASM-71** | the gateway without Docker's socket | nothing: the gateway may have it |
 
 **For the engineer:** the fourth needs a real Claude login, which only the user can give. The others need none of the user's: a GitHub token of the engineer's own does for the first, and stand-ins for the VPN.

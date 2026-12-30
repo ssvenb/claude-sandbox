@@ -17,7 +17,7 @@ After the user's answers: [the answers and what they change](findings/10-users-a
 **Open: the user has decided on a PoC of OpenShell** ([plan](findings/12-poc-openshell.md)). It aims at having less to maintain ourselves. If the PoC fails, the answer is the one below.
 
 - **What the PoC decides:** open internet by a proxy of ours beside OpenShell's own rules (ASM-79), then Docker from a Sysbox container (ASM-73), then restarts (ASM-72).
-- **The VPN needs no changed driver:** one upstream proxy holds it, and each sandbox's policy says whether it may use it.
+- **The VPN probably needs no changed driver:** the idea to be tried is one upstream proxy that holds it, and each sandbox's policy to say whether it may use it (ASM-82).
 
 **Without OpenShell: keep our architecture, move Docker, the VPN and the GitHub token out of the agent's container, and let trusted code share containers.**
 

@@ -18,14 +18,14 @@ advice for root's unit ([05, R1](../compose-stack/findings/05-who-runs-compose.m
 sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 ```
 
-- **What it buys:** file, images and broker are of one release, so no check is needed, and nobody has to know a version. About −250 lines against today, against −200 with `main`.
+- **What it buys:** file, images and broker are of one release, so the host needs no check, and nobody has to know a version. It rests on CI releasing no image of older inputs, [one comparison in the weekly build](findings/08-release-numbers.md#weekly). About −240 lines against today, against −200 with `main`.
 - **What it costs:** an update is no longer one command, and **makes every container anew**, since Compose goes by the image's name too ([tried](experiments/fixed-tags.md#f2)).
 
 What else holds:
 
 - **The stack's systemd unit goes**; only the Docker broker's two remain. The unit exists because `stack.py` mounts keys and directories under `/run`, which is empty after a boot. Mounted from disk, Docker brings the stack up by itself.
 - **The price, accepted for a moving tag:** whoever can write to our registry gets the sandbox and its secrets at the next update, not the host. ghcr.io cannot lock a tag; [the digest behind it](findings/09-version-on-host.md#digest) would take the price away.
-- **Shown by the PoCs:** the mounts, the boot, the units, an update beside a running session, the web server last (ASM-80), the tag `main` (ASM-81). **Not run on the real stack: fixed tags** (ASM-94 to ASM-97).
+- **Shown by the PoCs:** the mounts, the boot, the units, an update beside a running session, the web server last (ASM-80), the tag `main` (ASM-81). **Not run on the real stack: fixed tags** (ASM-94 to ASM-98).
 - **One thing has to move first:** the agents' home copies lie where the agent service could lead the sandbox service's mount elsewhere ([why](findings/01-stack-py.md#homes)).
 - **Not now:** the broker as a container (level 3), an image for each service. One shared base for the three images saves more.
 - **OpenShell later:** the mounts from disk carry over whole.

@@ -54,4 +54,4 @@ Two PoCs ran before decision 1a: 040 to 049 with a published file and digests, 0
 
 - **`install.sh` hands on no images any more.** With today's code it brought the archive's older images back (lab/050, (e)). Three one-line changes there and two lines in the broker repair it, also with the stack's unit deleted.
 - **Old images keep their names**, and stay until somebody removes them. [One command does](findings/09-version-on-host.md#what-else-touches-the-images).
-- **The balance:** about −250 lines in the form we recommend ([counted](findings/09-version-on-host.md#balance)), against about −200 for the tag `main`.
+- **The balance:** about −240 lines in the form we recommend ([counted](findings/09-version-on-host.md#balance)), against about −200 for the tag `main`.

@@ -38,7 +38,7 @@ The user's aim is that this change makes the project simpler, and that no system
 
 - **All of the gain comes from mounting from disk.** The staging (95 lines) and the unit (25) go with it. Publishing costs more lines than it saves.
 - **What stays on the host either way:** the rendering and the manifests' checks (155), which an install from a clone needs; the options; and **the check that no other container runs before Docker is restarted** (about 45, with what finds the stack's containers).
-- **The decided path starts from the first row.** With a fixed tag for each release it comes to **about −250** in the form we recommend; the tag `main` had about −200 ([both counted](findings/09-version-on-host.md#balance)).
+- **The decided path starts from the first row.** With a fixed tag for each release it comes to **about −240** in the form we recommend; the tag `main` had about −200 ([both counted](findings/09-version-on-host.md#balance)).
 - **Both numbers assume** the sysctl for the late address (about 3 lines, decided against), no snapshot around Docker's restart, and that the port check and the removal of strangers go. Each of these that is kept makes the gain smaller. Keeping the last two is about 35 lines of today's code (our count).
 - Once, and then deleted: the migration script, about 100.
 - **Untested:** level 2 from a clone, and the first row as a whole. The PoC ran its mounts, boot and restart, with a published file.
@@ -75,12 +75,12 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 | | The tag `main` (withdrawn) | **The file names the tag (recommended)** | `${VERSION}` in `.env` |
 |---|---|---|---|
 | An update | one command, at times `install-host.sh` before it | archive, `install-host.sh`, one command | one command with the version in it, at times `install-host.sh` before it |
-| **Images that do not fit the file** | can arrive, and the command looks like a success | **cannot arrive** | can arrive, the same |
+| **Images that do not fit the file** | can arrive, and the command looks like a success | **cannot arrive**, if CI [compares the inputs](findings/08-release-numbers.md#weekly) | can arrive, the same |
 | To know beforehand | whether the file has changed | nothing | the version, and whether the file has changed |
 | Containers made anew | those whose image changed | **all 12** | all 12 |
 | Who writes the registry gets, at an update | the sandbox and its secrets | the same; nothing with digests, about 15 lines | the sandbox and its secrets |
 | Going back to a release | no | yes (untested) | the images alone |
-| Lines, about | −200 | **−250** | −225, with a check |
+| Lines, about | −200 | **−240** | −215, with a check |
 | Our units | the broker's two | the broker's two | the broker's two |
 
 **In steps:**
@@ -108,7 +108,7 @@ flowchart LR
 
 **Trade-offs, said plainly**
 
-- **An update is no longer one command**, and needs `install-host.sh` each time, also where only an image has changed. In return no image can come that does not fit.
+- **An update is no longer one command**, and needs `install-host.sh` each time, also where only an image has changed. In return no image can come that does not fit, provided that CI releases none of older inputs ([one comparison](findings/08-release-numbers.md#weekly)).
 - **Every update restarts the whole stack.** Open runs go on, by what lab/050 showed for each image; all at once is untested (ASM-94).
 - The registry's writer gets the sandbox and its secrets at an update, unless the file names the digests too.
 - At each update without the web UI's address there (a VPN that is down) the web UI is down until the command is run again ([lab/051](../../lab/051-web-server-last/README.md)).
@@ -145,7 +145,7 @@ For the owner to do, once: switch on "Enable release immutability" in the reposi
 <a id="assumptions"></a>
 ## Assumptions and the PoCs' verdicts
 
-What carries over to the decided path: [from the first PoC](decisions.md#carries-over), [from the second](findings/09-version-on-host.md#carries-over). Four are new and `untested`.
+What carries over to the decided path: [from the first PoC](decisions.md#carries-over), [from the second](findings/09-version-on-host.md#carries-over). Five are new and `untested`.
 
 Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull requests #583 (040 to 049) and #589 (050, 051).
 
@@ -165,6 +165,7 @@ Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab
 | **ASM-95** | `install.sh` and a new run bring no older image back | `untested` | [09](findings/09-version-on-host.md) |
 | **ASM-96** | CI makes a release with its number at GitHub | `untested` | [08](findings/08-release-numbers.md) |
 | **ASM-97** | a clone's file and update | `untested` | [09](findings/09-version-on-host.md) |
+| **ASM-98** | the weekly build releases no image of older inputs | `untested` | [08](findings/08-release-numbers.md) |
 | ASM-63 | one base for the images | `untested` | [05](findings/05-image-per-service.md) |
 | ASM-61, ASM-62 | only for level 3 | `untested` | [04](findings/04-broker-container.md) |
 | ASM-64 | only for a move to OpenShell | `untested` | [06](findings/06-openshell.md) |

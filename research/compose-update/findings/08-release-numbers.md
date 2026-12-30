@@ -32,7 +32,7 @@ The user has [decided](../decisions.md) on a fixed version tag for each release,
 flowchart LR
   push["push to main, or weekly"] --> img["four jobs `images`: build what changed, as today"]
   img --> tag["each tags its image v2773, unchanged ones too"]
-  tag --> all{"all four done, and still the branch's head?"}
+  tag --> all{"all four succeeded, and still the branch's head?"}
   all -- yes --> rel["a new GitHub release v2773 with the archive"]
   all -- no --> none["no release; the number stays unused"]
 ```
@@ -40,7 +40,24 @@ flowchart LR
 1. **`main` stays, as CI's own memory** of the last image, so that finding out what changed (CI-41, CI-42) stays as it is. No host goes by it any more.
 2. **Each of the four jobs ends by tagging**, also where it built nothing: `docker buildx imagetools create --prefer-index=false -t …:v2773 …:main`. It fetches no layer, and the digest stays the same ([F1](../experiments/fixed-tags.md#f1)); without the flag the image gets a wrapper and another digest ([bx-create]). It skips a tag that is there.
    These jobs may write packages already, so **no job needs a new permission** (CI-38, CI-51).
-3. **The job `archive` runs only if all four succeeded.** It puts the version into the archive, looks that each image can be fetched without a login (CI-50), and makes the release: `gh release create v2773 claude-sandbox.tar.gz --latest`. `gh` uploads into a draft and publishes last ([gh-create]), so a run that is cut short leaves nothing that anybody can download.
+3. **The weekly job pushes also where the inputs differ from `main`'s**, not only where a package is newer. [Why](#weekly).
+4. **The job `archive` runs only if all four succeeded.** Each tag is then of this commit's inputs. It puts the version into the archive, looks that each image can be fetched without a login (CI-50), and makes the release: `gh release create v2773 claude-sandbox.tar.gz --latest`. `gh` uploads into a draft and publishes last ([gh-create]), so a run that is cut short leaves nothing that anybody can download.
+
+<a id="weekly"></a>
+**Success of the four jobs is not enough today.** **Fact** (`push` and `nothing_newer` in `.github/images.py`): the weekly job ends successfully and leaves `main` where it is if no Debian, Alpine or Python package is newer. It does not compare the inputs (CI-40). So:
+
+1. A push changes the services' code and the host's part; the image's job fails, and `main` stays on the older image (CI-35).
+2. The weekly build runs before a push has repaired it. No package is newer, so it succeeds and leaves `main` there.
+3. All four are green, and the release would have **the older image beside the newer compose file**: the failure of [lab/050](../../../lab/050-main-tag/README.md) (f), which looks like a success.
+
+Today `images.py unpushed` stops that: it compares the inputs, and no archive is made (CI-56). Two ways to keep the safety:
+
+| | Lines | In the case above |
+|---|---|---|
+| **The weekly job leaves `main` alone only if the inputs are the same too** (recommended): `if weekly and nothing_newer(registry) and not changed(name)`, with the `changed` that is there | `unpushed` goes but for `changed`: −14 and +1 | the image that it has built anyway is pushed: the gap is **repaired** |
+| `unpushed` stays as it is | 0 | no release until a push repairs it |
+
+`changed` counts an image whose label cannot be read as changed, so that case is pushed too. **Inference** from the code; nobody has run it (ASM-98).
 
 **Two traps, both from the documentation:**
 
@@ -74,20 +91,22 @@ Lines at `3fe72bbc`, counted; what comes is an estimate.
 |---|---|
 | Goes: the swap of the archive on the one release, with its two names, renames, drafts and the comparison with the one there (`publish`, 48; `held`, 7) | −55 |
 | Goes: the digests' list (`digests` in `archive.py`; `images.json`) | −20 |
-| Goes: `images.py unpushed` and what it alone needs, about: if all four jobs succeeded, each image is of this commit (CI-56) | −22 |
+| Goes: `images.py unpushed` and what it alone needs, about, but for its comparison `changed` | −14 |
+| Comes: [that comparison in the weekly job](#weekly), without which this must not go | +1 |
 | Comes: the tag for each image | +7 |
 | Comes: the look that all four can be fetched without a login | +8 |
 | Comes: the release | +6 |
-| **Together** | **about −76** |
+| **Together** | **about −67** |
 
 Its tests change too (`.github/tests/acceptance/test_ci_archive.py`, 416 lines): those of the swap go, some for the tags come. Not counted.
 
-**One behaviour changes:** where one image's weekly build fails, there is no release that week. Today the archive then takes the others' new digests (CI-48, CI-56).
+**Two behaviours change:** the weekly build also repairs an image that a push had failed to renew (CI-47). And where one image's weekly build fails, there is no release that week. Today the archive then takes the others' new digests (CI-48, CI-56).
 
 ## Assumption
 
 | ID | In short |
 |---|---|
 | ASM-96 | our CI makes such a release at GitHub, with `GITHUB_TOKEN` alone, and a second attempt changes nothing: `untested` |
+| ASM-98 | after a push whose image failed, the weekly build makes no release with the older image: `untested` |
 
 **Confidence:** high for the numbers, `imagetools` (tried) and the documentation; medium for the whole job, which nobody has run, and for the lines.

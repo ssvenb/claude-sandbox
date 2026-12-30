@@ -58,7 +58,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | WEB-335 | the three commands |
 | CI-32, CI-46 | each image tagged with the release's number, unchanged ones too |
 | CI-33, CI-35, CI-41, CI-42 | stay: `main` is CI's own memory |
-| CI-47, CI-48 | a weekly rebuild is a release; if one image fails there is none |
+| CI-47, CI-48 | the weekly build pushes also where the inputs differ from `main`'s; a weekly rebuild is a release; if one image fails there is none |
 | CI-49, CI-50, CI-56 | a GitHub release for each number, in place of one whose archive is replaced; no `images.json` |
 | CI-51 | "change nothing but that release and its tag" → make one, change none |
 | CI-38 | stays: the same jobs write the registry |

@@ -189,3 +189,8 @@ ASM-80 needs `service_started`, not `service_healthy`; after a boot with a late 
 After (f) the user withdrew the tag `main`: a fixed version tag for each release, never moved, the images updating with the compose file. Recorded that alone in decisions.md. Wrote findings/08 (how CI numbers releases), findings/09 (where the version lives, an update's commands, the balance) and experiments/fixed-tags.md.
 Recommended, not decided: the workflow's run number, and the tag in the compose file that install-host.sh writes. **New:** a new tag makes a container anew though its image is the same, so each update restarts the whole stack; ghcr.io cannot lock a tag. Balance about -250 lines, against -200 for `main`.
 Added ASM-94..ASM-97 (ASM-82 to 93 are on other branches).
+
+## [2026-12-30] lint | compose-update: review round 1 of pull request #595
+
+One finding, right. That all four images' jobs succeeded does not say that each image is of the commit: the weekly job succeeds and leaves `main` on an older image where no package is newer. A release could then have an older image beside a newer compose file. Page 08 now has the weekly job compare the inputs too, which also repairs that image.
+Of `unpushed` the comparison stays, so the balance is about -240 lines, not -250. "Cannot arrive" is said to rest on that. Added ASM-98.

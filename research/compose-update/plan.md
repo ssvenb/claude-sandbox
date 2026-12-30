@@ -1,0 +1,45 @@
+**Feasibility:** no assumptions
+
+# Plan
+
+Written 2026-12-30, before the research. Code and spec at `3fe72bbc`.
+
+## Question
+
+How can an update of an installed claude-sandbox be done with **one** `docker compose` command, run by root with sudo, and which of our own systemd units can go with that?
+
+## The decision it serves
+
+How much that one command updates. The user has decided that it runs with sudo and that they stay out of the `docker` group. Open is the level:
+
+1. images only,
+2. images and the compose file,
+3. everything, the Docker broker as a container of the same file.
+
+Also asked: would an image for each service help? And, added while the work ran: which choice keeps a later move to NVIDIA OpenShell possible
+([pull request #573](https://github.com/ssvenb/claude-sandbox/pull/573))?
+
+## Constraints
+
+- SEC-17: the user is not in the `docker` group. SEC-108, SEC-109, SEC-111, SEC-122 to SEC-124: root's file, the mounts, the broker's socket, the secrets.
+- A run's containers outlive an update (SVC-38, rule 17).
+- Migration code is a script of its own (`CLAUDE.md`). Nothing in `spec/` is changed here.
+
+## Criteria
+
+| | Weight |
+|---|---|
+| One command updates what the level promises, and says so when it cannot | high |
+| Nothing becomes root on the host that is not today | high |
+| Comes up after a boot and after a restart of Docker, without a login | high |
+| Only what changed is made anew; runs go on | high |
+| Our own code and units that go | medium |
+| Effort and migration | medium |
+| Carries over to OpenShell | weighed apart |
+
+## Method
+
+1. List all that `stack.py` does around Compose, from the code.
+2. Read Compose's and Docker's documentation and source for what could take its place.
+3. Try each candidate on Docker Engine 29.10.2 with Compose 5.8.1, a restart of Docker in a nested daemon among them.
+4. Compare the levels, list the requirement IDs, write assumptions for what a real host must show.

@@ -1,4 +1,4 @@
-"""The migration in its new order, from today's installation: run.py [once|cuts|control], a machine each."""
+"""The migration in its new order, from today's installation: run.py [once|cuts|open|control], a machine each."""
 import json
 import subprocess
 import sys
@@ -12,7 +12,7 @@ from versions import ALL, SHORT, Held, Terminal, VHost, archive, changed, edit, 
 
 which = sys.argv[1] if len(sys.argv) > 1 else ""
 if not which:
-    sys.exit(max(p.wait() for p in [subprocess.Popen([sys.executable, "-B", __file__, w], stdout=subprocess.DEVNULL) for w in ("once", "cuts", "control")]))
+    sys.exit(max(p.wait() for p in [subprocess.Popen([sys.executable, "-B", __file__, w], stdout=subprocess.DEVNULL) for w in ("once", "cuts", "open", "control")]))
 OWNER, held = f"t068{which}", Held()
 lab.log_to(Path(__file__).with_name("results") / f"{which}.log")
 STATE = "/var/lib/docker/volumes/claude-sandbox-1234/_data/state"
@@ -116,6 +116,45 @@ def cuts():
     return h
 
 
+def cuts_open():
+    """Cut short after each step in turn and run again from the start, with a run open and NO boot in between: what was staged under /run is there until step 6"""
+    h, _ = today()
+    t = Terminal(h, "today")
+    assert t.until("tick 3"), t.read()[-2000:]
+    own = runs(h)
+    staged = lambda: int(h.sh("findmnt -rno TARGET | grep -c '^/run/claude-sandbox-stack/' || true"))  # noqa: E731
+    units = lambda: int(h.sh("systemctl list-units --all --plain --no-legend --full --type=mount | grep -c 'run-claude.x2dsandbox.x2dstack-' || true"))  # noqa: E731
+    say(f"=== before: {staged()} mounts below /run/claude-sandbox-stack, {units()} mount units of them")
+    asked = 0
+    for cut in [*range(9), None]:
+        s, status, said = migrate(h, "" if cut is None else cut)
+        what = "whole, after all the cuts" if cut is None else f"cut after step {cut}"
+        down = sorted(k for k, v in h.states().items() if not v.startswith("running"))
+        say(f"\n=== {what}: exit {status}, {s:.0f} s: {'; '.join(x[12:] for x in said.splitlines() if x[2:3] == ':')}\n    down: {down or 'none'}; mounts below /run/claude-sandbox-stack: {staged()}, mount units of them: {units()}")
+        held("cuts", status == (0 if cut is None else 9), "it ended there" + ("" if status in (0, 9) else last_lines(said)))
+        gone = cut is None or cut >= 6
+        first_seen, since = units(), time.monotonic()
+        while gone and units() and time.monotonic() - since < 10:  # systemd takes note of an unmounting a moment after it
+            time.sleep(0.1)
+        if gone and first_seen:
+            say(f"    systemd still listed {first_seen} mount units at the first look, none {time.monotonic() - since:.1f} s later")
+        held("cuts", (staged() == units() == 0) if gone else (staged() > 0 and units() > 0), "what was staged is " + ("gone, its mount units with it" if gone else "still there"))
+        answered = "not asked, the sandbox service being down"
+        if not down:
+            assert h.healthy() is not None
+            asked += 1
+            t.type(f"prompt {asked}")
+            answered = t.until(f"answer {asked} to 'prompt {asked}'", 40)
+        same = own == runs(h) and len(own) == 3 and all(x[2] for x in own.values())
+        first, last, whole = t.ticks()
+        held("the open run", same and whole and answered and not t.ended(), f"its 3 containers {'the same, never restarted' if same else 'NOT the same'}; run.sh's terminal: lines {first} to {last}, {'each once' if whole else 'NOT each once'}, {'ENDED' if t.ended() else 'open'}; a prompt answered: {answered}")
+        only = h.units(what)
+        if cut is None or cut >= 7:
+            held("units", only, "no unit of ours but the broker's two")
+    migrated(h, "whole")
+    return h
+
+
 def control():
     """The wrong orders: install-host.sh first (its refusal taken out); and unmounting before it"""
     h, new = today()
@@ -137,5 +176,5 @@ def control():
     return h
 
 
-h = {"once": once, "cuts": cuts, "control": control}[which]()
+h = {"once": once, "cuts": cuts, "open": cuts_open, "control": control}[which]()
 held.end(h)

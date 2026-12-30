@@ -29,7 +29,7 @@ The home copies have to have moved before the new `install-host.sh` runs, since 
 <!-- results -->
 ## How to run
 
-`./run.sh` (about 6 minutes, three machines side by side; `python3 run.py once|cuts|control` for one). Raw output: [once](results/once.log), [cuts](results/cuts.log), [control](results/control.log). The steps as they ran: [migrate.sh](migrate.sh), the lab's and no draft of the product's. Versions and the host: [../level2](../level2/README.md). The product in the decided form, made in a copy: [decided.py](../level2/decided.py); releases and hosts: [versions.py](../level2/versions.py).
+`./run.sh` (about 6 minutes, four machines side by side; `python3 run.py once|cuts|open|control` for one). Raw output: [once](results/once.log), [cuts](results/cuts.log), [open](results/open.log), [control](results/control.log). The steps as they ran: [migrate.sh](migrate.sh), the lab's and no draft of the product's. Versions and the host: [../level2](../level2/README.md). The product in the decided form, made in a copy: [decided.py](../level2/decided.py); releases and hosts: [versions.py](../level2/versions.py).
 
 "Today's installation" is that of the default branch at `3fe72bbc`: its archive, `install-host.sh` and `install.sh`, with one line changed that says which registry, then a boot (but on the control's machine). It leaves what [043](../043-no-other-unit/README.md) lists. The stamp of the old timer was put there by hand.
 
@@ -54,7 +54,18 @@ Steps 1 to 4 run only where the unit's file is there. Lingering stays as [migrat
 **In one go, a run open:** exit 0 after 27 s, the images fetched among it. All 12 on the new images, healthy. The run's containers keep ID and start, `run.sh`'s terminal (of the old folder) stays open with every line once and answers.
 **The run keeps its home copy through the rename:** what its agent wrote afterwards lay in `state/homes`. The web UI's pages gave no answer for 15.5 s, its API for 24 s, with two other machines at work beside it. (The log's list of containers lacks `sandbox` and `agent`: Docker keeps its last 256 events alone.) Afterwards: a second `migrate.sh` changes nothing, a bugfix arrives, `./install.sh` and a new run work, a boot brings all back.
 
-**Cut short after each step in turn, and begun again from the start each time:** it ends as in one go. After a cut at 1, 3 and 4 the machine was booted too: **the stack is then down until the script is run again** (`web-server` alone runs), since what the old containers mount lay under `/run`. Nothing is lost.
+**Cut short after each step in turn, and begun again from the start each time**, on two machines. Both end as in one go.
+
+| | A run open, **no boot in between** ([open](results/open.log)) | No run, **a boot** after the cuts at 1, 3 and 4 ([cuts](results/cuts.log)) |
+|---|---|---|
+| Cut after 0 or 1 | all runs on, 18 staged mounts with their 18 mount units | after the boot `web-server` alone runs, and nothing is staged any more, since `/run` is new |
+| after 2, 3 or 4 | `agent` and `sandbox` are down, the ten others run; the 18 are there | the same as after the boot |
+| **after 5** | the new stack runs, **the 18 are still there** | nothing was left to unmount |
+| after 6, 7, 8 and the whole script last | the 18 are gone, mounts and units; from 7 on the listing has the broker's two alone | the broker's two alone from 7 on |
+
+- **The run that was open** through all ten attempts: its containers keep ID and start. `run.sh`'s terminal stays open with every line once, and shows what came meanwhile once the sandbox service is back. A prompt is answered wherever that service runs.
+- **systemd is a moment behind the unmounting:** right after step 6 it can still list some of the mount units, and then none: 14 of 18 at the first look, none 0.6 s later. A look at the units at the script's end has to wait for that.
+- **A boot after a cut at 1 to 4 leaves the stack down until the script is run again**, since what the old containers mount lay under `/run`. Nothing is lost.
 
 **The controls:**
 
@@ -65,12 +76,14 @@ Steps 1 to 4 run only where the unit's file is there. Lingering stays as [migrat
 
 ## Verdict
 
-Confirmed: this order works, with a run open, and can be cut short at any step. Point 4 of the task.
+Confirmed: this order works with a run open, and can be cut short after any of its steps and begun again, with a run open or with a boot in between. Point 4 of the task.
 
 ## Limits
 
 - A stand-in host ([../level2](../level2/README.md)), not a real machine; the lab's registry, not ghcr.io, and the lab's hand in place of CI's.
 - The product's decided form is the lab's patch, not the product's code. The agent's image that a run builds is a small one that counts and answers.
+- **A boot with a run open is not among the cuts:** Docker's end is the run's, as today.
+- The cuts of one machine follow each other, so each begins where the resumed run before it was cut, not on a fresh installation.
 - **Cuts were between the steps, not inside one.** Inside `install-host.sh` they are not run; it is made to be run again.
 - An installation from a clone was not migrated. Step 0 falls away there, and `./install.sh` has to build the images before the stack can start (inference).
 - **The `docker-init` fault** ([070](../070-bugfix-on-older-host/README.md#docker-init)) did not come here. If it does at step 5, running the script again does not repair it: the script has to remove containers that were `Created` and never started, then give the command again. That is about 2 lines in step 8.

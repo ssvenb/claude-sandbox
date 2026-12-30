@@ -43,3 +43,8 @@ Also asked: would an image for each service help? And, added while the work ran:
 2. Read Compose's and Docker's documentation and source for what could take its place.
 3. Try each candidate on Docker Engine 29.10.2 with Compose 5.8.1, a restart of Docker in a nested daemon among them.
 4. Compare the levels, list the requirement IDs, write assumptions for what a real host must show.
+
+## After the PoC (2026-12-30)
+
+The user's aim, stated since: **the change makes the project simpler, and no systemd unit of ours remains except the Docker broker's.** "Our own code and units that go" therefore weighs high, the second half of it as a condition. The question whether to publish the file is weighed anew by that,
+from the PoC's balance; [options.md](options.md) has the result.

@@ -2,24 +2,49 @@
 
 # Moving an existing installation
 
-**Inference** from the code and `CLAUDE.md`'s rules for migrations. One script at the repository's root, run once by root, safe to run twice, deleted once done. One directory moves inside the volume, the agents' home copies; all else, and `/var/lib/claude-sandbox/<uid>`, stays where it is.
+One script at the repository's root, run once by root, safe to run twice, deleted once done (`CLAUDE.md`). About 80 to 120 lines (the PoC's estimate). **Fact** where [lab/043](../../lab/043-no-other-unit/README.md) is named: it moved a machine that the real installers had set up, first with the version before the stack,
+then with today's. The rest is **inference**.
 
-## Levels 1 and 2
+## What today's installation leaves
 
-1. Check that the new host part is there and its `.env` can be written from `options.json`.
-2. Stop the agent and the sandbox service's containers, and rename `state/agent/homes` to `state/homes`, as root and following no link ([why](findings/01-stack-py.md#homes)). It is one step within a file system; a run that has its copy mounted keeps it. The new broker, which looks there, comes with the host part.
-3. Bring the stack up by the new file. The containers are made anew once, since their mounts differ; runs go on (SVC-38).
-4. Only then remove:
+From [lab/043](../../lab/043-no-other-unit/README.md):
 
-| What | Why it goes |
+| What | Do |
 |---|---|
-| `claude-sandbox-stack.service`, disabled first | Docker's restart policy does it |
-| what is mounted under `/run/claude-sandbox-stack`, then the directory with `options.yml`, `containers.down` and `published.waits` | no staging. **Unmount first**: a removal through a mount would delete the user's data |
-| the rendered `/etc/claude-sandbox/compose.yml` | replaced by the small one (level 2) |
+| `claude-sandbox-stack.service`: the file, its link in `multi-user.target.wants`, active | **stop, disable, delete**, then `daemon-reload` and `reset-failed` |
+| 18 mount units `run-claude\x2dsandbox\x2dstack-*.mount`, which systemd makes of the staged mounts | **unmount**; they go with the mounts |
+| `/run/claude-sandbox-stack` | **delete, after unmounting** |
+| `~/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer`, which `migrate-to-stack.py` leaves behind | **delete** |
+| lingering for the user, which `migrate-to-stack.py` only names | **disable, only where nothing else of the user's needs it** |
+| the agents' home copies inside `state/agent` | **move** to `state/homes` ([why](findings/01-stack-py.md#homes)) |
 
-The refusal that points to the script (the rule: "it tells by one thing, which the script removes last"): the stack's unit file.
+The broker's `.socket` and `.service` stay.
 
-**Not** stop the unit before step 3: `make-way` does so today only to remove the containers, and the unit has no `ExecStop`, so stopping it stops nothing.
+## The steps, in this order
+
+As run in lab/043, with the level-2 files:
+
+1. **The new host part.** It writes no stack unit any more; the broker restarts on its new code.
+2. **Stop the `agent` and `sandbox` containers**; rename `state/agent/homes` to `state/homes`, as root and following no link; write root's files in `/etc/claude-sandbox`.
+   With a published file these are the small `compose.yml`, `host.yml` and `.env`; without one, the rendered `compose.yml` in its new form and `.env` (inference).
+3. **Bring the stack up** by the new file. The containers are made anew once, since their mounts differ.
+4. `systemctl disable --now claude-sandbox-stack.service`, delete `/etc/systemd/system/claude-sandbox-stack.service`, `systemctl daemon-reload`, `systemctl reset-failed` for it. Its stop touches no container.
+   **Deleting the file alone is not enough**: the link stays, and systemd shows the unit as `not-found active/exited`.
+5. **Unmount all below `/run/claude-sandbox-stack`, then delete it.** The other way round deletes the user's data through the mounts.
+6. `loginctl disable-linger NAME`, under the condition above.
+7. Delete the timer's stamp.
+
+Afterwards only the broker's two units were there, and what the volume held; so too after an update, Docker's restart and a boot.
+
+**Open for whoever writes it:**
+
+- The refusal that points to the script should tell by one thing, "which the script removes last". The unit's file is the natural one, but goes at step 4. Either steps 5 to 7 come before it, an order nobody ran, or the script says itself what is left.
+- **A migration while a run is open is untested.** That runs go on (SVC-38), and that a run with its home copy mounted keeps it through the rename, is inference.
+- An installation from a clone is untested.
+
+## Not units of ours, but seen
+
+While a run starts, systemd shows `run-claude\x2dsandbox\x2dbroker-<id>-1.mount` for moments: the mounts that the broker stages for it. And one `docker-<id>.scope` for each running container, which Docker has made. Neither has a file or is enabled ([lab/043](../../lab/043-no-other-unit/README.md)).
 
 ## Level 3 besides
 
@@ -27,4 +52,4 @@ The refusal that points to the script (the rule: "it tells by one thing, which t
 
 ## Overlap with the migration that is under way
 
-`migrate-to-stack.py` is still in the repository (MIG-16). Its removal should come first, so that there is one migration at a time (inference).
+`migrate-to-stack.py` is still in the repository (MIG-16). Its removal should come first, so that there is one migration at a time (inference). Since machines that it has moved keep the stamp and the lingering, the next script has to look for both.

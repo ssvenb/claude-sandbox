@@ -161,3 +161,10 @@ Added ASM-54..ASM-64; ASM-45..ASM-53 are that pull request's.
 
 Two findings, both right. Today the registry alone decides nothing (digests from the release), so level 1 costs security too: its writer gets the sandbox's secrets. The options, the level 3 page and the question to the user say so now, with digests in two steps as the way that keeps today's safety.
 And a container can replace a place that another mounts: the home copies lie inside the agent service's directory. E9 shows it and that a place beside it repairs it; the migration then moves that directory. Added ASM-65, reworded ASM-54.
+
+## [2026-12-30] verdict | compose-update ASM-54..ASM-60, ASM-65
+
+Pull request #583 (lab/040 to 049, lab/level2). `doable`: ASM-54, 55, 56, 58, 59, 60, 65. `inconclusive`: ASM-57, untested for CI and ghcr.io. ASM-61 to 64 stay `untested`. Pages options, 01 and 03 are now `doable`; 02 stays `open` by ASM-57.
+Without an ID: no unit of ours but the broker's two (lab/043, confirmed); Compose 5.8.1 for `up --wait` (lab/049, refuted), so 5.7.1 stays the least.
+Corrected: the rendering stays on the host for a clone and does not move to CI; an update without the late address leaves 8 containers down; no snapshot and no preparing container needed; the migration page rewritten from lab/043.
+**The recommendation changed**, for the user to decide: mounts from disk with nothing published (about -150 lines) before level 2 (about -80), by the user's aim of a simpler project. Its price: no single command for an update. Open: publishing, the late address, STK-17 and SEC-121.

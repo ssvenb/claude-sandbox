@@ -23,6 +23,7 @@ All accessed 2026-12-30. The repository is read at `3fe72bbc`.
 | os-010 | https://github.com/ai-openshell/openshell/blob/v0.1.15/docs/upgrade/0-1-0.mdx |
 | os-0115 | https://github.com/ai-openshell/openshell/releases/tag/v0.1.15 (2026-12-30) |
 | os-drivers | https://github.com/ai-openshell/openshell/blob/v0.1.15/docs/extensibility/drivers.mdx |
+| PoC | [lab/040](../../lab/040-stack-from-compose/README.md) to [lab/049](../../lab/049-wait-one-shot/README.md) and [lab/level2](../../lab/level2/README.md), pull request #583; the product's images and code at `3fe72bbc` |
 
 ## Docker Compose, as a dependency
 
@@ -31,5 +32,5 @@ It is one already (INST-08). Apache-2.0; v5.8.1 of 2026-11-27, last commit 2026-
 ## Contradictions between sources
 
 - Bind mounts in a published file: the documentation says no, the release notes and our try say yes.
-- `up --wait` beside a one-shot container: an open issue says status 1, [E2](experiments/volumes-and-boot.md#e2) gave 0. There another container depends on the one-shot one, which may be the difference.
+- `up --wait` beside a one-shot container: an open issue says status 1, [E2](experiments/volumes-and-boot.md#e2) gave 0. **Settled:** the PoC got 0 from 5.7.0 to 5.8.1, whether or not another container depends on it ([lab/049](../../lab/049-wait-one-shot/README.md)).
 - Docker advises against restart policies together with a process manager ([restart-doc]). Today's stack has both, the unit and `unless-stopped`; without the unit it follows the advice.

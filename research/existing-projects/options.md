@@ -2,14 +2,30 @@
 
 # Options and recommendation
 
-Of 2026-12-29; revised twice on 2026-12-30, last after [the user's answers](findings/10-users-answers.md). The versions before are in this file's history.
+Of 2026-12-29; revised three times on 2026-12-30, last after [the user's decision for a PoC](findings/12-poc-openshell.md). The versions before are in this file's history.
 
-## Recommendation: still B, in a smaller form, and then simplify
+## Where it stands: the decision rests on a PoC of option A
 
-**Keep our architecture; do not adopt OpenShell.** That stays the same. The reason changes, and so does what B is.
+**The user wants OpenShell tried**, to have less to maintain in the long run, accepts its youth as a risk, and lets go of requirements that stand in the way. With that **no known blocker of A is left that a
+workaround does not address**. Whether the workarounds work nobody knows: ASM-79 (open internet) and ASM-73 (Docker) decide first. The plan and what stays open are on [page 12](findings/12-poc-openshell.md).
 
-- **Most objections to OpenShell have fallen**: Docker's socket, trusted code, root, KVM. **One new one decides alone: agents need open internet, and OpenShell cannot allow it**
-  ([why](findings/10-users-answers.md#open-internet)). What is left of its worth without that, a list of hosts by program, is what the user does not want.
+| PoC | Then |
+|---|---|
+| ASM-79, ASM-73 and ASM-72 hold | A is possible. Before deciding: a session's input and output through its API, and how much of ours really goes |
+| One of them fails | B, below |
+
+**What serves both, and can start now:** interrupted runs that go on (step 3) and shared trusted containers (step 4). **What to hold back until the PoC is through:** the GitHub token by our own proxy (step 2) and the
+VPN container for each run (step 5), which A would replace. The sidecar (step 1) serves both, with another way to reach it.
+
+**Our own view** (inference, medium): A is worth trying now, not yet worth choosing. Its gain is that others maintain the wall around the agent and the adding of credentials. It costs two proxies of ours, the
+restart order and a client of its gateway.
+
+## Option B, the fallback
+
+What was recommended before that decision:
+
+- **Most objections to OpenShell have fallen**: Docker's socket, trusted code, root, KVM. **One new one remains: agents need open internet, and OpenShell cannot allow it** by itself
+  ([why](findings/10-users-answers.md#open-internet)).
 - **B no longer closes the agent's network.** It was "an egress proxy for each run with a list of hosts". It becomes: **our credential proxy, extended so that it adds the GitHub token**. The agent keeps its open
   way out. This is shared by all runs, needs no container for each, and decrypts only GitHub.
 - **Docker and the VPN still leave the agent's container.** Both are worth doing as before.
@@ -42,10 +58,10 @@ flowchart LR
 
 | | A. OpenShell under our UI | B. Ours, as above |
 |---|---|---|
-| **Open internet** | **No** (#3856 open). A detour through a proxy of ours would empty A of its point | Yes, as today |
-| Docker | Sidecar of ours, reached by a changed driver or an exception to rule 45; ports listed one by one | Sidecar of ours, ports at `localhost` (ASM-66) |
+| **Open internet** | Not by itself (#3856 open). **By a proxy of ours beside its rules: ASM-79** | Yes, as today |
+| Docker | Sidecar of ours, by a port published on the host (rule 45 would change); ports listed one by one | Sidecar of ours, ports at `localhost` (ASM-66) |
 | Packages without root | Image, or rebuild and restart | Also on request (ASM-77) |
-| VPN for one run | With the changed driver; databases need no relay then | A container and a small relay for declared hosts |
+| VPN | One for the gateway, who may use it by policy (ASM-82); databases need no relay | A container and a small relay for declared hosts |
 | Restarts | We stop, start and continue; a crash needs our repair (#4910) | We continue. The services' restarts interrupt nobody until step 4 |
 | Trusted code | Shared containers of ours | The same |
 | Subscription sign-in | Through our credential proxy as an allowed host (ASM-75), untested | Works |
@@ -58,19 +74,18 @@ flowchart LR
 | | A | B |
 |---|---|---|
 | **Shared by both** | Docker sidecar, VPN container, going on after an interruption, shared trusted containers | the same |
-| **Only here** | a client of the gateway in place of the runtime port, for output, input, attaching and state · policies for three agents and each project · certificates, database and driver in the stack · **a changed driver, kept up with a release about every week** · images without root at start · the repair after a crash · open internet, by a change to its supervisor that upstream has not accepted | `CONNECT`, a certificate authority and passing through in the credential proxy · a relay for the VPN's hosts · an op for packages |
+| **Only here** | a client of the gateway in place of the runtime port, for output, input, attaching and state · policies for three agents and each project · certificates, database and driver in the stack · a forward proxy and an upstream proxy with the VPN · images without root at start · the repair after a crash | `CONNECT`, a certificate authority and passing through in the credential proxy · a relay for the VPN's hosts · an op for packages |
 | **Goes** | the credential proxy's data plane and the GitHub minter at most (about 1,450 lines), less if the proxy stays for the sign-ins; the broker's container half ([11](findings/11-shared-trusted.md#does-the-docker-broker-go-too)) | a run's trusted containers and networks |
 
 A is B's shared part **plus** the longer list. So the shared part is right to build first in either case.
 
-## What still speaks against A, in order
+## What still speaks against A
 
-1. **Open internet.** Hard. Until it is solved upstream, A is out.
-2. **A changed driver**, for the sidecar and the VPN, in a second repository that moves weekly.
-3. **Youth.** Ten months old; a crashed gateway leaves every sandbox in `Error`; two critical advisories in December.
-4. **Little of our code goes.** Unchanged ([04](findings/04-adopting.md#what-goes-what-stays)).
+1. **Two workarounds at its core**, untried: the proxy for open internet and the published port for Docker.
+2. **Little of our code goes** ([04](findings/04-adopting.md#what-goes-what-stays)), measured against the aim of maintaining less. To be estimated again after the PoC.
+3. **A crashed gateway** leaves every sandbox in `Error` until our repair.
 
-No longer against it: who holds the socket, two places with keys, trusted code, `sudo`, KVM, declared hosts in a VPN, agents that stop at a restart.
+Accepted by the user: its youth, and requirements of ours that would change. No longer needed: a changed driver.
 
 **What speaks for it:** a sandbox without any network of its own, hardened by Landlock and seccomp, whose keeper is developed by others. For agents that do **not** need open internet it would be the
 stronger wall.
@@ -99,34 +114,32 @@ stronger wall.
 - **Shared trusted containers** give up the wall between runs, and an update of them interrupts every run.
 - **`sudo` and KVM go**; Docker, packages and a GCP VM take their place. The VM costs money and needs Google.
 
-## When to look again at OpenShell
-
-When **#3856 is solved in a release**, names enough included, **and** a driver setting puts a sandbox's supervisor on a network of our choice, **and** #4910 is fixed. All three, since each alone leaves
-us a patch to carry. Or when agents without open internet become the rule.
-
-**Confidence:** high that A is out while #3856 is open; high on steps 1 to 3 as aims; medium on the extended credential proxy (ASM-76) and on the effort of step 4.
+**Confidence:** medium that A works as sketched, by the source alone; high on steps 1 to 3 of B as aims; medium on the extended credential proxy (ASM-76) and on the effort of step 4.
 
 <a id="assumptions-for-a-poc"></a>
 ## Assumptions for a PoC
 
-In deciding order. The first group decides B; the second is only for A, and its first row can end it.
+**First, for A**, in deciding order, with what follows from each on [page 12](findings/12-poc-openshell.md#the-poc-in-deciding-order):
 
-| Order | ID | In short | If refuted | On |
-|---|---|---|---|---|
-| 1 | ASM-67 | a set-uid file from a test container gives the agent no root | the sidecar is off in this form | [07](findings/07-docker-sidecar.md#a-trap) |
-| 2 | ASM-66 | the agent's container in the sidecar's network: Docker's client, `localhost` ports, mounts, Testcontainers | way A: `docker:<port>` | [07](findings/07-docker-sidecar.md) |
-| 3 | ASM-76 | our proxy adds each run's GitHub token for `git` and `gh`, shared, and passes the rest through unread | ASM-50: `iron-proxy` for each run | [10](findings/10-users-answers.md#open-internet) |
-| 4 | ASM-77 | packages on request, without root for the agent | image, or rebuild and restart | [10](findings/10-users-answers.md#packages-without-sudo) |
-| 5 | ASM-70 | each of the three agents, cut off in a turn, carries on from the note | that agent waits for the user; step 4 costs more | [09](findings/09-restarts.md) |
-| 6 | ASM-78 | one executor for the jobs of two runs | executors stay as they are | [11](findings/11-shared-trusted.md) |
-| 7 | ASM-69 | HTTP, a database and ssh inside a VPN, from an agent without any capability | the VPN stays in the agent's container | [08](findings/08-vpn-upstream.md) |
-| 8 | ASM-51, ASM-52 | VS Code's address: the gap, and its repair | — | [05](findings/05-simpler-target.md#assumptions) |
-| A1 | ASM-79 | open internet under OpenShell. **Expected to be refuted** | A is out; the rest need not be tried | [10](findings/10-users-answers.md#open-internet) |
-| A2 | ASM-74 | a changed driver puts the supervisor on a run's network | exceptions to rule 45 | [08](findings/08-vpn-upstream.md) |
-| A3 | ASM-73 | Docker's client through the supervisor | no Docker, so A is out | [07](findings/07-docker-sidecar.md#through-openshell) |
-| A4 | ASM-72 | stop, new gateway, start: every sandbox back with its files; the same after a crash | A is out | [09](findings/09-restarts.md) |
-| A5 | ASM-75, ASM-47 | the subscription, by our credential proxy or by a provider | A is out if both are | this page, [04](findings/04-adopting.md#assumptions) |
-| A6 | ASM-71 | the gateway without Docker's socket | the gateway has it, which is allowed now | [06](findings/06-broker.md) |
+ASM-79 · ASM-73 · ASM-72 · ASM-75, or else ASM-47 · ASM-82 · ASM-71
 
-**Only as a fallback or for closed projects:** ASM-50 (if ASM-76 fails), ASM-48, ASM-49 and ASM-68 (a closed network). **Decide nothing any more:** ASM-45, ASM-46 (restarts may end processes) and ASM-53 (merging within
-one run).
+**Then, for both options:**
+
+| ID | In short | On |
+|---|---|---|
+| ASM-70 | each of the three agents, cut off in a turn, carries on from the note | [09](findings/09-restarts.md) |
+| ASM-78 | one executor for the jobs of two runs | [11](findings/11-shared-trusted.md) |
+| ASM-51, ASM-52 | VS Code's address: the gap, and its repair | [05](findings/05-simpler-target.md#assumptions) |
+
+**Only if A fails, for B**, in deciding order:
+
+| ID | In short | If refuted | On |
+|---|---|---|---|
+| ASM-67 | a set-uid file from a test container gives the agent no root | the sidecar is off in this form | [07](findings/07-docker-sidecar.md#a-trap) |
+| ASM-66 | the agent's container in the sidecar's network | way A: `docker:<port>` | [07](findings/07-docker-sidecar.md) |
+| ASM-76 | our proxy adds each run's GitHub token and passes the rest through unread | ASM-50: `iron-proxy` for each run | [10](findings/10-users-answers.md#open-internet) |
+| ASM-77 | packages on request, without root for the agent | image, or rebuild and restart | [10](findings/10-users-answers.md#packages-without-sudo) |
+| ASM-69 | hosts inside a VPN, from an agent without any capability | the VPN stays in the agent's container | [08](findings/08-vpn-upstream.md) |
+
+**Decide nothing any more:** ASM-45 and ASM-46 (restarts may end processes), ASM-53 (merging within one run), ASM-74 (no VPN for each run, so no changed driver; a fallback if ASM-82 fails). **Only for a closed network under B:** ASM-48, ASM-49,
+ASM-68.

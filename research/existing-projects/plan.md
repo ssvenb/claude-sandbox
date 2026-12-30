@@ -49,3 +49,7 @@ the issues as of 2026-12-30, the sources of Docker's client, Sysbox and NetBird,
 **Question.** What do [the answers](findings/10-users-answers.md) remove, and does the recommendation change? What do they simplify whatever becomes of OpenShell? **Criteria**, changed by them: open internet and
 Docker are musts; the boundary lies between untrusted and trusted alone; a restart may interrupt an agent that goes on after it. **Method.** The existing pages again, OpenShell's policy code at v0.1.14 and
 v0.1.15, `iron-proxy`'s README, our code and `spec/` at `ada5fc3d`. Nothing was run. Set down together with the results.
+
+## Third follow-up of 2026-12-30: preparing the PoC
+
+No new analysis: the user's decisions recorded, two ideas of the lead's checked against OpenShell's source at v0.1.15, the assumptions reworded for the engineer. See [page 12](findings/12-poc-openshell.md).

@@ -1,6 +1,6 @@
 """USR-01 (REQUIREMENTS.md › Services): no code of the sandbox's opens a directory or a file of the user's home, or one that a setting names; `tests/unit/test_architecture.py` fails on code
-that does, naming the file and the line. What may is no part of these stand-ins: run.sh's export and import, what install.sh reads of the files its flags name and of the host's certificates, and
-the migration script. That no container has any of it mounted: test_stack_file.py (STK-14).
+that does, naming the file and the line. What may is no part of these stand-ins: run.sh's export and import, and what install.sh reads of the files its flags name and of the host's certificates.
+That no container has any of it mounted: test_stack_file.py (STK-14).
 
 Read through the check itself, as test_service_contracts.py reads SVC-82's: a copy of this checkout (architecture.py) with stand-ins, and the check run on it. Two copies, made once for the module:
 - BREAKING: every stand-in below with its breaking line;

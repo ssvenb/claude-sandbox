@@ -158,7 +158,7 @@ def host():
         h.committed("an agent that answers")
         h.sh(f"mkdir -m 777 {TRACES}")
         h.installed = h.install()
-        # What an earlier version of the sandbox's left in the home, which is nobody's token any more (MIG-15).
+        # What an earlier version of the sandbox's left in the home, which is nobody's token any more.
         h.sh(f"mkdir -p -m 700 {HOME_STATE}; umask 077; cd {HOME_STATE}; [ -e service.key ] || echo of-before >service.key; [ -e driver.token ] || printf 'driver.%064d' 0 >driver.token", user=NAME)
         yield h
     finally:

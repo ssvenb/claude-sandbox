@@ -66,7 +66,7 @@ At a boot Docker starts each container for itself, so there only the web server 
 - **After a boot nothing brings the web UI by itself**: 25 s after the address had come it was still down.
 - **A driver left out by `--skip`** must not be in the list, or be left out by a profile with `required: false`; else Compose stops.
 - About 4 lines, not 3.
-- **With a fixed tag for each release every update makes the web server anew**, so each one that is run without the address leaves the web UI down (inference). With `main` that was so only where its image had changed.
+- **With the user's versions a minor always makes the web server anew**, so one that is installed without the address leaves the web UI down; a bugfix only where the web server's image has changed (inference).
 
 ## Assumption
 

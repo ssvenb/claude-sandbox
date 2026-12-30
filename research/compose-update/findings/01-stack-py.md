@@ -46,7 +46,7 @@ What lies deeper is the broker's (a run's home copy, its volumes), which goes on
 | The drivers' containers from their manifests, checked (`of_a_driver`, `keeps_apart`) | the same for every host: rendered as today by install-host.sh, and in CI too if the file is published. An install from a clone needs it on the host either way ([lab/045](../../../lab/045-publish-and-fetch/README.md)) |
 | Options (STK-28) checked, kept, and turned into a second file at each `up` (`checked`, `keep`, `with_options`) | the same program writes `.env` and an override file **when an option changes**, not at each start. The web driver's options have to come from its environment: an override replaces its whole command, and would keep an old one after an update ([lab/040](../../../lab/040-stack-from-compose/README.md)) |
 | `--skip`: the containers taken out (`!reset null`) | Compose profiles named in `.env` ([E1b](../experiments/compose.md#e1b)). Not an override: one for a container that a later release has no more would break it (inference) |
-| Images by digest, fetched and tagged (`fetched`, STK-05) | digests in the file (level 2), a moving tag (level 1), or, as [decided](../decisions.md), a fixed tag for each release. A run's containers use `claude-sandbox-runs` by that name; the broker would go by the image of the `jobs` container |
+| Images by digest, fetched and tagged (`fetched`, STK-05) | digests in the file (level 2), a moving tag (level 1), or, as [decided](../decisions.md), the tag of the minor, `1.4`. A run's containers use `claude-sandbox-runs` by that name; the broker would go by the image of the `jobs` container |
 
 ## What makes a container anew (STK-06)
 

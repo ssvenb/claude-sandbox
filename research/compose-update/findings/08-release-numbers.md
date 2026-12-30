@@ -1,112 +1,142 @@
 **Feasibility:** open
 
-# How CI could number releases by itself
+# How CI sets the versions, and which tags it publishes
 
-The user has [decided](../decisions.md) on a fixed version tag for each release, never moved, and asked: "Can we automate versions in CI/CD?" **Yes.** What the number is made of is open; this page compares and recommends. Code at `3fe72bbc`, sources accessed 2026-12-30.
+The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, and on what sets each part. It takes the place of the workflow's run number, which this page recommended before. How CI does it is open; this page works it out. Code at `3fe72bbc`, sources accessed 2026-12-30.
 
 ## In short
 
-- **Recommended: a counter, the workflow's own run number**, as `v2773`. GitHub hands it to the job, so nothing has to be looked up, kept or typed.
-- **Each release gets a GitHub release of its own**, never replaced. That, not the number, is what makes CI simpler: the code that swaps the archive on the one release goes.
-- **A weekly rebuild is a release like any other**, with the next number.
-- **ghcr.io cannot lock a tag.** Our CI can refuse to overwrite one; whoever else may write the registry can. [A digest beside the tag](09-version-on-host.md#digest) closes that.
+- **Two tags for each image (recommended).** `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. The compose file names `1.4`.
+- **CI works the version out** from the last GitHub release and the files changed since. Nobody keeps a number but the major's, one line in a file.
+- **A minor is a change below one short list of paths** ([10](10-interfaces.md)). Everything else is a bugfix; where nothing that anybody installs has changed there is no release.
+- **CI gets about 45 lines shorter**, by a release of its own each time in place of one archive that is swapped.
 
-## The schemes
+<a id="tags"></a>
+## Which tags, and which the file names
 
-| | **Counter** (`v2773`) | Date and counter (`20261230.2773`) | Commit (`3fe72bbc…`) | A person's git tag (`v1.4.0`) |
-|---|---|---|---|---|
-| By itself | yes | yes | yes | **no** |
-| What CI does for it | nothing: `github.run_number` ([gh-contexts]) | the date once for all jobs, about 2 lines | nothing; it tags so today (CI-32) | runs on the tag's push as well, which it does not do today; the person picks the number |
-| The weekly rebuild | the next number | the next | **the same commit again**: needs a suffix, as `<commit>-<yyyymmdd>` today (CI-47) | needs a person each week, or a second scheme |
-| Tells which is newer | yes | yes, and how old it is | no | yes |
-| Says what changed | no | no | which code | yes, if kept with care |
-| Can a number come twice | a re-run of a run keeps its number, so CI looks first (below). The count starts anew if the workflow's file is replaced by another | the same, without the last | the weekly one, without a suffix | if a person moves it |
+| The file names | A bugfix reaches the host | A minor reaches it by accident | Verdict |
+|---|---|---|---|
+| **`1.4`, moved to each bugfix** | by a command, no new file | **no**: it is `1.5` | **recommended**; the plain reading of the user's words |
+| `1.4.2`, fixed | only with a new file, or by hand | no | goes against "needs no docker compose update" |
+| `1`, or `main` | by a command | **yes**: new images on an older file, [lab/050](../../../lab/050-main-tag/README.md) (f) | what the user has given up |
+| `1.4` and a digest | **not at all**: the digest wins ([F11](../experiments/fixed-tags.md#f11)) | no | [the conflict](09-version-on-host.md#digest) |
 
-**The counter has gaps**: every push on any branch counts, so releases go from 2636 to 2681. Harmless. A counter without gaps would have to be looked up, and a push and a weekly build at the same time could take the same one.
+`1.4.2` is there to look something up, to pin a host, and to go back. **"Never moved" holds for it, not for `1.4`.**
 
-**Why not the date too?** It costs two lines and tells the age at a glance. A fair choice if the user wants to see that; the GitHub release shows the date anyway.
+**`1.4` stops for good once `1.5` is out.** A host that stays on it gets no security updates any more, and its command says that all is well. [How somebody learns of it](09-version-on-host.md#learning) therefore matters more than before.
 
-## What CI would do (inference, for the counter)
+<a id="how"></a>
+## What CI would do (inference)
 
 ```mermaid
-flowchart LR
-  push["push to main, or weekly"] --> img["four jobs `images`: build what changed, as today"]
-  img --> tag["each tags its image v2773, unchanged ones too"]
-  tag --> all{"all four succeeded, and still the branch's head?"}
-  all -- yes --> rel["a new GitHub release v2773 with the archive"]
-  all -- no --> none["no release; the number stays unused"]
+flowchart TD
+  img["four jobs `images`, as today"] --> ok{"all four succeeded, and still the branch's head?"}
+  ok -- no --> none["no release"]
+  ok -- yes --> maj{"VERSION is ahead of the last release?"}
+  maj -- yes --> M["2.0.0, or 1.5.0 by hand"]
+  maj -- no --> min{"a listed path changed since the last release?"}
+  min -- yes --> N["1.5.0"]
+  min -- no --> bug{"an image differs from its tag 1.4, or the host's part changed?"}
+  bug -- yes --> B["1.4.3"]
+  bug -- no --> none
 ```
 
-1. **`main` stays, as CI's own memory** of the last image, so that finding out what changed (CI-41, CI-42) stays as it is. No host goes by it any more.
-2. **Each of the four jobs ends by tagging**, also where it built nothing: `docker buildx imagetools create --prefer-index=false -t …:v2773 …:main`. It fetches no layer, and the digest stays the same ([F1](../experiments/fixed-tags.md#f1)); without the flag the image gets a wrapper and another digest ([bx-create]). It skips a tag that is there.
-   These jobs may write packages already, so **no job needs a new permission** (CI-38, CI-51).
-3. **The weekly job pushes also where the inputs differ from `main`'s**, not only where a package is newer. [Why](#weekly).
-4. **The job `archive` runs only if all four succeeded.** Each tag is then of this commit's inputs. It puts the version into the archive, looks that each image can be fetched without a login (CI-50), and makes the release: `gh release create v2773 claude-sandbox.tar.gz --latest`. `gh` uploads into a draft and publishes last ([gh-create]), so a run that is cut short leaves nothing that anybody can download.
+All of it in one job after the images, in place of today's `archive`:
+
+1. **The last version** is the latest GitHub release's name (`gh release view`). No file and no counter in the repository holds it.
+2. **What has changed** is `git diff --name-only 1.4.2 HEAD`, so a release that failed is made good by the next one: its changes are still in the difference.
+3. **`VERSION`**, a file of one line at the repository's root, says the least that the next release is to be: `1.0`. **Written to `2.0` by hand, in the pull request that is the refactoring, it makes the major.** The same file raises the minor by hand where the paths do not show it, and costs nothing more.
+4. **The order:** the tags `1.4.3` on all four images, then the GitHub release with the archive, then the tag `1.4` on all four. Each tag is made in the registry alone, by `docker buildx imagetools create --prefer-index=false` ([F1](../experiments/fixed-tags.md#f1)).
+   Cut short before the release, nothing counts and the number is used again. Cut short after it, the images differ from `1.4`, so the next run makes a bugfix that repairs it.
+5. **One at a time:** `concurrency` with a group of its own for this job, so that a push and a weekly build cannot take the same number ([gh-concurrency]).
+
+**`main` stays as CI's own memory** of the last image (CI-41, CI-42). No host goes by it.
+
+**What is new in permissions:** this one job writes the registry and the releases. CI-38 and CI-51 give each to a job of its own today, so both change. It builds nothing, and runs no code of a plugin, an agent or a test. The other way, each image's job moving its own tag, would move `1.4` for one image where another's job fails.
+
+**`--target` with the commit, said outright.** The release's tag must be on this very commit: were it on a newer one, that push's changes would be missing in the next difference, and an interface change would go out as a bugfix. This corrects what this page said before. The price: if a push that changes a workflow file comes in between, GitHub refuses the release ([gh-releases]), the check fails, and that push's own run makes it.
+**`--latest`** too, since a weekly rebuild shares its commit's date with the release before.
+
+A tag made with `GITHUB_TOKEN` starts no further run ([gh-token]).
 
 <a id="weekly"></a>
-**Success of the four jobs is not enough today.** **Fact** (`push` and `nothing_newer` in `.github/images.py`): the weekly job ends successfully and leaves `main` where it is if no Debian, Alpine or Python package is newer. It does not compare the inputs (CI-40). So:
+### The weekly rebuild
+
+**It is a bugfix**: `1.4.3`, by rule "an image differs from its tag". Where no package is newer there is none.
+
+**It must compare the inputs too.** **Fact** (`push` and `nothing_newer` in `.github/images.py`): the weekly job ends successfully and leaves `main` where it is if no Debian, Alpine or Python package is newer. It does not compare the inputs (CI-40). So:
 
 1. A push changes the services' code and the host's part; the image's job fails, and `main` stays on the older image (CI-35).
 2. The weekly build runs before a push has repaired it. No package is newer, so it succeeds and leaves `main` there.
-3. All four are green, and the release would have **the older image beside the newer compose file**: the failure of [lab/050](../../../lab/050-main-tag/README.md) (f), which looks like a success.
+3. All four are green, and the release would have **the older image beside the newer compose file**: lab/050 (f), which looks like a success.
 
-Today `images.py unpushed` stops that: it compares the inputs, and no archive is made (CI-56). Two ways to keep the safety:
+Today `images.py unpushed` stops that (CI-56). **Recommended:** the weekly job leaves `main` alone only if the inputs are the same too, `if weekly and nothing_newer(registry) and not changed(name)`, with the `changed` that is there. The image that it has built anyway is then pushed, so the gap is repaired. `unpushed` goes but for `changed`. Keeping `unpushed` instead is 14 lines more.
+**Inference** from the code; nobody has run it (ASM-98).
 
-| | Lines | In the case above |
+## What it would have made of the last days
+
+**Fact**, the rule run over the 8 pushes to `main` from 2026-12-28 23:00 to 2026-12-30:
+
+| Push | Listed paths changed | Would be |
 |---|---|---|
-| **The weekly job leaves `main` alone only if the inputs are the same too** (recommended): `if weekly and nothing_newer(registry) and not changed(name)`, with the `changed` that is there | `unpushed` goes but for `changed`: −14 and +1 | the image that it has built anyway is pushed: the gap is **repaired** |
-| `unpushed` stays as it is | 0 | no release until a push repairs it |
+| `e11ef753` | 38, the whole stack | 1.0.0 |
+| `6bd69b6b` | none; `src/orchestration/host/stack.py`, which `install.sh` runs | 1.0.1 |
+| `d72fb39b` | none, `.github/` alone | no release |
+| `fc560300` | `src/broker/sandbox_api.py` | **1.1.0** |
+| `0935e14b` | the seven `contract.py`, **in a comment alone** | **1.2.0** |
+| `3fe72bbc` | none; services, web driver and pages | 1.2.1 |
+| `9a8da86f`, `5241e49c` | none | no release |
 
-`changed` counts an image whose label cannot be read as changed, so that case is pushed too. **Inference** from the code; nobody has run it (ASM-98).
-
-**Two traps, both from the documentation:**
-
-- **No `--target`.** For a commit whose workflow files differ from the default branch's, GitHub asks for a permission that `GITHUB_TOKEN` cannot have ([gh-releases]). Without it the tag is on the branch's newest commit. The job looks at the head just before, so the two differ only if a push falls in between.
-- **`--latest` said outright.** Left to itself GitHub sorts by the date of the commit ([gh-releases]), which a weekly rebuild shares with the release before.
-
-A tag made with `GITHUB_TOKEN` starts no further run ([gh-token]).
+Two minors and two bugfixes in two days. **One of the minors was needless**: paths cannot tell a comment from a change. That costs an `install-host.sh` too many and breaks nothing. A small sample, of busy days.
 
 ## Can a tag be kept from being overwritten?
 
 | | |
 |---|---|
-| **An image's tag at ghcr.io** | **No.** The registry's documentation has no such setting, and the request for it is open, without an answer from GitHub ([ghcr-immutable]). Our CI looks first and leaves a tag that is there |
-| **The GitHub release, its archive and its git tag** | **Yes**, by the repository's setting "Enable release immutability", for releases made from then on ([gh-immutable]). The owner sets it, once. It cannot be used today, since the archive is replaced in place |
-| **What the host runs** | A tag that is overwritten later does not reach a host that has it: a plain `up -d` does not ask again ([F3](../experiments/fixed-tags.md#f3)). A host that fetches it for the first time gets the new content, unless the file names the digest too |
+| **An image's tag at ghcr.io** | **No.** Its documentation has no such setting, and the request for it is open, without an answer from GitHub ([ghcr-immutable]). `1.4` could not be locked anyway |
+| **The GitHub release, its archive and its git tag** | **Yes**, by the repository's setting "Enable release immutability", for releases made from then on ([gh-immutable]). The owner sets it, once |
 
-## How many pile up
+**Piling up:** by the days above two releases a day while work goes on, and up to 52 a year besides. An unchanged image is one more name for the same layers, storage at ghcr.io is free at present ([gh-billing]), and an archive is 0.4 MB. Nothing needs to be deleted.
 
-**Fact**, from CI's logs: of the 8 pushes to `main` from 2026-12-28 23:00 to 2026-12-30, 5 changed the archive and 3 changed nothing in it. No weekly build has run yet.
+<a id="what-goes-of-todays-ci"></a>
+## What goes of today's CI, and what comes
 
-- Without a look at what changed, **every push to `main` is a release**: 8 in those two days. With one it had been 5. The look costs about 15 lines, and a needless release harms nobody, since each host updates when its user says so. **Recommended: leave it out.**
-- **Weekly:** up to 52 a year; none where no image has a newer package only if that look is kept.
-- **Room:** an unchanged image is one more name for the same layers. Storage at ghcr.io is free at present ([gh-billing]); each archive is 0.4 MB.
-- **Nothing needs to be deleted**, and an old release can then be [gone back to](09-version-on-host.md#back).
-
-## What goes of today's CI
-
-Lines at `3fe72bbc`, counted; what comes is an estimate.
+Lines at `3fe72bbc`; what goes is counted, what comes is an estimate.
 
 | | Lines |
 |---|---|
-| Goes: the swap of the archive on the one release, with its two names, renames, drafts and the comparison with the one there (`publish`, 48; `held`, 7) | −55 |
+| Goes: the swap of the archive on the one release (`publish`, 48; `held`, 7) | −55 |
 | Goes: the digests' list (`digests` in `archive.py`; `images.json`) | −20 |
-| Goes: `images.py unpushed` and what it alone needs, about, but for its comparison `changed` | −14 |
+| Goes: `images.py unpushed`, about, but for its comparison `changed` | −14 |
 | Comes: [that comparison in the weekly job](#weekly), without which this must not go | +1 |
-| Comes: the tag for each image | +7 |
-| Comes: the look that all four can be fetched without a login | +8 |
+| Comes: the version: the last one, the difference, the list of paths, `VERSION` | +15 |
+| Comes: each image compared with its tag `1.4`, asked without a login (CI-50) | +10 |
+| Comes: the two tags | +8 |
 | Comes: the release | +6 |
-| **Together** | **about −67** |
+| Comes: in the workflow: one at a time, the whole history fetched, the permission | +4 |
+| **Together** | **about −45** |
 
-Its tests change too (`.github/tests/acceptance/test_ci_archive.py`, 416 lines): those of the swap go, some for the tags come. Not counted.
+With the run number it was about −67: the scheme costs some 22 lines in CI. Its tests change too (`.github/tests/acceptance/test_ci_archive.py`, 416 lines) and are not counted.
 
-**Two behaviours change:** the weekly build also repairs an image that a push had failed to renew (CI-47). And where one image's weekly build fails, there is no release that week. Today the archive then takes the others' new digests (CI-48, CI-56).
+**Two behaviours change:** the weekly build also repairs an image that a push had failed to renew (CI-47). And where one image's weekly build fails, there is no release that week; today the archive takes the others' new digests (CI-48, CI-56).
 
-## Assumption
+<a id="major"></a>
+## What a major is, mechanically
+
+**The same as a minor: a new archive and `install-host.sh`.** The number says to people that they have to read first. Besides:
+
+- **A migration script where one is needed**, at the repository's root, deleted once done (`CLAUDE.md`). New: it stays in the archives of the releases that had it, so a host that comes late takes that release first and then the newest.
+- **`install-host.sh` refuses by what it finds on the machine**, as it does today for the broker of an earlier version (MIG-02), not by comparing numbers. No new logic.
+- Nothing else. In particular CI does not judge what "changes the architecture": a person writes `VERSION`.
+
+The change that this topic is about, with its migration, would be the first release, `1.0.0` (our proposal).
+
+## Assumptions
 
 | ID | In short |
 |---|---|
-| ASM-96 | our CI makes such a release at GitHub, with `GITHUB_TOKEN` alone, and a second attempt changes nothing: `untested` |
+| ASM-96 | our CI makes such a release at GitHub, with `GITHUB_TOKEN` alone: `untested` |
 | ASM-98 | after a push whose image failed, the weekly build makes no release with the older image: `untested` |
+| ASM-101 | over a made-up history CI's program gives the right versions, and makes good what was cut short: `untested` |
 
-**Confidence:** high for the numbers, `imagetools` (tried) and the documentation; medium for the whole job, which nobody has run, and for the lines.
+**Confidence:** high for the rule's result over the last days (run), for `imagetools` (tried) and the documentation; medium for the whole job, which nobody has run, and for the lines.

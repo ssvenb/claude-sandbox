@@ -153,3 +153,100 @@ one
 ```
 
 **Shows:** Compose takes both together, and Docker goes by the digest: the content is the old one (`one`), whatever the tag names by now.
+
+# The second round: a tag that moves within a minor
+
+Run the same day, after the user's scheme `<major>.<minor>.<bugfix>`, on the same versions, with a registry and a project `ft4` of their own. Both services begin with the image `a` at `1.4.0` and `1.4`; `1.4.1` has another `svc` (`b`), `1.4.2` another `drv` (`c`). `tag` sets the exact tag and moves `1.4`. After each step: the container's ID, its image's name, and what it holds. Lines on layers and on what is about to be done are left out.
+
+```bash
+tag(){ docker buildx imagetools create --prefer-index=false -t $R/$1:$2 -t $R/$1:$3 $R/$1:x; }
+file(){ printf 'name: ft4\nx-c: &c {command: [sleep, "9999"], init: true, stop_grace_period: 1s%s}\nservices:\n  svc: {<<: *c, image: "%s"}\n  drv: {<<: *c, image: "%s"}\n' "$3" "$1" "$2" >compose.yml; }
+```
+
+<a id="f8"></a>
+## F8: a new bugfix, and commands that do not fetch it
+
+```
+== 1.4.0 out, file names 1.4
+svc 7d8490bf5fd6 localhost:5998/o/svc:1.4 holds a
+drv c858e42ec650 localhost:5998/o/drv:1.4 holds a
+== 1.4.1 out (svc another image): plain up -d
+ Container ft4-drv-1 Running 
+ Container ft4-svc-1 Running 
+exit 0
+svc 7d8490bf5fd6 localhost:5998/o/svc:1.4 holds a
+drv c858e42ec650 localhost:5998/o/drv:1.4 holds a
+== docker restart of both (as at a boot)
+svc 7d8490bf5fd6 localhost:5998/o/svc:1.4 holds a
+drv c858e42ec650 localhost:5998/o/drv:1.4 holds a
+== up -d --pull always
+ Container ft4-drv-1 Running 
+ Container ft4-svc-1 Recreated 
+ Container ft4-svc-1 Started 
+exit 0
+svc 699640241daf localhost:5998/o/svc:1.4 holds b
+drv c858e42ec650 localhost:5998/o/drv:1.4 holds a
+```
+
+**Shows:** without a word on pulling, `up -d` and a restart leave the older image. With it only the changed image's container is made anew.
+
+<a id="f9"></a>
+## F9: `pull_policy: always` in the file, a plain `up -d`
+
+`1.4.2` is out; `file … ', pull_policy: always'`, then `docker compose up -d`.
+
+```
+ Container ft4-svc-1 Running 
+ Container ft4-drv-1 Recreated 
+ Container ft4-drv-1 Started 
+exit 0
+svc 699640241daf localhost:5998/o/svc:1.4 holds b
+drv 6dd3bffc6001 localhost:5998/o/drv:1.4 holds c
+```
+
+**Shows:** the plain command brings the bugfix. The new word in the file made `svc` not anew.
+
+<a id="f10"></a>
+## F10: the registry away
+
+```
+== registry away, plain up -d, pull_policy always
+Error response from daemon: Get "http://localhost:5998/v2/": dial tcp [::1]:5998: connect: connection refused
+exit 1
+svc 699640241daf localhost:5998/o/svc:1.4 holds b
+drv 6dd3bffc6001 localhost:5998/o/drv:1.4 holds c
+== registry away, plain up -d --pull missing on the command line
+ Container ft4-svc-1 Running 
+ Container ft4-drv-1 Running 
+exit 0
+```
+
+**Shows:** with `pull_policy: always` the command fails without the registry, and touches nothing. `--pull missing` on the command line goes before the file.
+
+<a id="f11"></a>
+## F11: `1.4` with a digest
+
+The file names `svc:1.4@sha256:4c02…`, the digest of `1.4.0`, while `1.4` is at `1.4.2`. `up -d --pull always`:
+
+```
+ Image localhost:5998/o/svc:1.4@sha256:4c021eaae82a5d0efc4f0f24f04bcb12807c3837cf4cefc71888f4ae02dbe818 Pulled 
+ Container ft4-svc-1 Recreated 
+exit 0
+svc 06694afa9e36 localhost:5998/o/svc:1.4@sha256:4c021eaae82a5d0efc4f0f24f04bcb12807c3837cf4cefc71888f4ae02dbe818 holds a
+```
+
+**Shows:** the digest decides. The bugfixes since do not arrive, not even with `--pull always`.
+
+<a id="f12"></a>
+## F12: a second file that pins one image
+
+The file names `1.4` again; `pin.yml` has `svc:1.4.1@sha256:369a…`. `docker compose -f compose.yml -f pin.yml up -d --pull always`:
+
+```
+ Container ft4-drv-1 Running 
+ Container ft4-svc-1 Recreated 
+svc 007dfd5d9450 localhost:5998/o/svc:1.4.1@sha256:369ac9ab504f051b2a8b2d684922e2212efc5b54e44383f7dbfdedf16ac2e019 holds b
+drv 6dd3bffc6001 localhost:5998/o/drv:1.4 holds c
+```
+
+**Shows:** a second file holds an image at an exact version, for the commands that name it.

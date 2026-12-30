@@ -1,126 +1,137 @@
 **Feasibility:** open
 
-# Where the version lives on the host, and how an update goes
+# The version on the host, and how each kind of update goes
 
-Follows from the user's [decision](../decisions.md): a fixed tag for each release, "the images update with the compose file". How the host gets there is open; this page compares and recommends. What is tried is in [fixed-tags.md](../experiments/fixed-tags.md); the rest is **inference** from the code at `3fe72bbc` and the PoCs.
+[Decided](../decisions.md): the compose file that `install-host.sh` writes from a release's archive names the version; `install-host.sh` runs `docker compose up -d` itself at its end; versions are `<major>.<minor>.<bugfix>`, and a bugfix needs no new compose file. How that fits together is worked out here. What is tried is in [fixed-tags.md](../experiments/fixed-tags.md); the rest is **inference** from the code at `3fe72bbc` and the PoCs.
 
 ## In short
 
-- **Recommended: (i), the compose file names the tag.** `install-host.sh` writes it from the archive, whose version it is. File, images and broker then come from one release, so **images that do not fit the file cannot arrive**, and the host needs no check. **That rests on CI**: it must release no image of older inputs, which takes [one comparison in the weekly build](08-release-numbers.md#weekly) (ASM-98).
-- **The user need not know the version**: the address of the newest archive is always the same.
-- **Every update makes all 12 containers anew**, not only those whose image changed. Compose goes by the image's name too, and the tag is part of it ([F2](../experiments/fixed-tags.md#f2)). That each exchange leaves an open run alone is shown image by image, not for all at once (ASM-94).
-- **One thing to decide beside it:** [the digest behind the tag](#digest), about 15 lines, which gives the registry's writer nothing again.
+- **The file names `1.4`, with `pull_policy: always` (recommended).** Then the plain `docker compose up -d` is the bugfix update, and `install-host.sh` ends with the same command.
+- **"Automatically" goes as far as that command.** Nothing fetches in the background, and **restarting is not enough**: neither a boot, nor Docker's restart, nor `docker compose restart` fetches or exchanges anything.
+- **A bugfix makes anew only the containers whose image changed. A minor makes all 12 anew.**
+- **No digest beside `1.4`:** with one, no bugfix ever arrives.
+- **Somebody has to learn of a minor**, since `1.4` gets no more fixes from then on, and the command does not say so.
 
-## The forms
-
-| | **(i) The file names the tag** | (ii) `${VERSION}` in the file, its value in `.env` | (iii) As (i), and install-host.sh ends with the command | (iv) As (ii), the file's own number in the tag |
-|---|---|---|---|---|
-| **An update** | archive, `install-host.sh`, the command | one command with the version in it | archive, `install-host.sh` | as (ii); after a change of the file as (i) |
-| **To know beforehand** | nothing | the newest version, and whether it needs a newer file | nothing | the newest version for one's own file |
-| **Images that do not fit the file** | **cannot arrive**, by CI's comparison | **can**: exit 0, `Started`, services restart in a loop ([lab/050](../../../lab/050-main-tag/README.md), (f)) | cannot arrive | not fetched: exit 1, nothing touched ([F6](../experiments/fixed-tags.md#f6)), but the message says only `not found` |
-| **What tells of it** | not needed on the host | a check in the images (18 lines), in the journal alone | not needed | the failed fetch |
-| **A broker older than the images** | cannot be: install-host.sh installs it | can be, untested | cannot be | can be, unless each change of the broker counts the number up |
-| **Images update with the compose file** | **yes** | no | yes | no |
-| **Logic that comes** | the version into the file | `.env`'s line and who writes it, the check, a second form of the names for a clone | (i), and about 3 lines | (ii) without the check, 2 lines in CI |
-
-(v) **The version on the command line alone** is out: nothing on the host remembers it, and the next command brings the one of before back, or stops ([F5](../experiments/fixed-tags.md#f5)). (vi) A program that looks up the newest version and fetches it is more logic for what the fixed address gives already.
-
-**(ii) does not fit the decision's own words**: there the images update apart from the compose file. It is here since it was asked for.
-
+<a id="commands"></a>
 ## The commands
 
-**(i), recommended:**
+**A bugfix** (`1.4.2` to `1.4.3`):
 
 ```bash
-curl -fL https://github.com/ssvenb/claude-sandbox/releases/latest/download/claude-sandbox.tar.gz | tar -xz
-sudo ./claude-sandbox-v2774/install-host.sh --user "$USER"
 sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 ```
 
-- **No `--pull always`**: a tag that the machine does not have is fetched, one that it has is not asked for again ([F2, F3](../experiments/fixed-tags.md#f2)).
-- The folder's name has the version, which `tar` can show; the web UI's General has a line for that today (`NEWEST`).
-- `releases/latest/download/<file>` is GitHub's own fixed address ([gh-latest]).
-- **`run.sh` stays the old folder's** until `./install.sh` is run in the new one, as today (SVC-49).
-
-**(iii):** the first two lines. `install-host.sh` has the command in it already, for Docker's restart ([03](03-boot-and-restart.md)). It must leave it out where the stack has no options yet, at a first installation (STK-27).
-
-**(ii):**
+**A minor or a major** (to `1.5.0`, `2.0.0`):
 
 ```bash
-sudo sed -i 's/^VERSION=.*/VERSION=v2774/' /etc/claude-sandbox/.env && sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
+curl -fL https://github.com/ssvenb/claude-sandbox/releases/latest/download/claude-sandbox.tar.gz | tar -xz
+sudo ./claude-sandbox-1.5.0/install-host.sh --user "$USER"     # ends with the command above
+cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags as before: for run.sh alone
 ```
+
+- **A major** has its migration script before `install-host.sh`, where it has one; `install-host.sh` refuses without it ([major](08-release-numbers.md#major)).
+- **Why `./install.sh` too:** `claude-sandbox`, the command, is a link to the folder that `install.sh` last ran in. A minor may have changed what `run.sh` and the services say to each other; an older `run.sh` then stops with the op's name (SVC-49). Whoever uses the web UI alone can leave it out. It is so today. The web UI's General shows the flags.
+- **Nobody has to know a version**: the address is always the newest release's ([gh-latest]). The folder's name has it.
+- **To run the newest archive's `install-host.sh` always works**, for a bugfix too: the file stays as it is, and its last command fetches.
+- **At a first installation** `install-host.sh` leaves its last command out, since the stack has no options yet (STK-27); `./install.sh` brings it up, as today.
+- **Where the web UI's address is not there**, that command ends with 1, all else up. `install-host.sh` should then end with a warning, not as failed.
+
+<a id="automatic"></a>
+## "Fetched automatically": what that can mean
+
+| | Fetches the newest bugfix? | |
+|---|---|---|
+| `up -d --pull always` | yes | lab/050 (a). To be remembered |
+| **`up -d`, with `pull_policy: always` in the file** | **yes** ([F9](../experiments/fixed-tags.md#f9)) | **recommended**. No line more: the template has `pull_policy: never` today |
+| `up -d` without either | **no**: the machine has a `1.4` ([F8](../experiments/fixed-tags.md#f8)) | |
+| `install-host.sh` | yes, by its last command | |
+| `docker compose restart`, `docker restart`, `systemctl restart docker`, a boot | **no** ([F8](../experiments/fixed-tags.md#f8), lab/050 (c)) | they start the containers there are. **"Just by restarting the docker stack" does not do it** |
+| By itself, in the background | **not possible within what is decided** | a timer or a unit is ruled out; a container that does it needs Docker's socket, which no container may have (STK-14; SEC-111 for the broker's). **Not proposed** |
+
+**The price of `pull_policy: always`:** the command needs the registry each time. Without it a plain `up -d` ends with 1, also where nothing is new; what runs is not touched ([F10](../experiments/fixed-tags.md#f10)). For a repair without the registry, `--pull missing` goes before the file's word ([F10](../experiments/fixed-tags.md#f10)).
+
+- **`install.sh` with a changed option** should ask for `--pull missing`: a change of the port is no update, and needs no registry.
+- **The sign-in's image** has its digest and another registry (quay.io). It keeps `missing`, so that this one's absence does not stop an update.
+- **A clone** keeps `never`.
+- Compose leaves `pull_policy` out of what it compares ([compose-hash]), so the word itself makes no container anew.
 
 ## What else touches the images
 
-| | (i) | (ii) |
-|---|---|---|
-| **`install.sh` with a changed option** | hands over no images. The broker brings up the file on disk, so its tag. **An older archive's `install.sh` brings no older image back** (ASM-95) | the same, by the version in `.env` |
-| **The runs' image** | the broker takes the `jobs` container's image, 2 lines, as [lab/050](../../../lab/050-main-tag/README.md) (e) ran it | the same |
-| **A clone** | its archive has no version, so the file has the bare names of the images built there, fetched from nowhere. The update stays `git pull` and `./install.sh`, with `install-host.sh` where the file changed (STK-09) (ASM-97) | the names need a second form without registry and version |
-| **A boot, Docker's restart** | the containers that are there come back; nothing is fetched | the same |
-| **The registry away, or a release not there** | exit 1, naming the image, no container touched ([F6](../experiments/fixed-tags.md#f6), and lab/050 (d)) | the same |
-| **Cut short after `install-host.sh`** | new broker and file, old containers, until the command is run. So it is today between the two installers | – |
-| **Old images** | **keep their names**, so `docker image prune` leaves them, unlike with a moving tag. `sudo docker image prune -a --filter label=claude-sandbox.host-image` removes those that no container uses ([F4](../experiments/fixed-tags.md#f4)) | the same |
+| | |
+|---|---|
+| **`install.sh`** | hands over no images. The broker brings up the file on disk. **An older archive's `install.sh` brings no older image back** (ASM-95) |
+| **The runs' image** | the broker takes the `jobs` container's, 2 lines (lab/050 (e)). A new run then has the bugfix that the stack has, not one that is only in the registry |
+| **A clone** | has no version, so its file has the bare names of the images built there. Its update stays `git pull` and `./install.sh`, with `install-host.sh` where the file changed (STK-09) (ASM-97) |
+| **The registry away, or a tag not there** | exit 1, naming the image, no container touched ([F6](../experiments/fixed-tags.md#f6), lab/050 (d)) |
+| **Old images** | a bugfix takes the name `1.4` from the older image, and `docker image prune` removes it. A minor leaves the images of `1.4` with their name: `sudo docker image prune -a --filter label=claude-sandbox.host-image` ([F4](../experiments/fixed-tags.md#f4)) |
 
 <a id="back"></a>
-**Going back** becomes possible: an older release's archive, its `install-host.sh`, the command. File, images and broker go back together. Untested, and nothing says that older services can read what newer ones have stored.
+**Going back.** To an older minor: its archive and `install-host.sh`, which brings that minor's newest bugfix. To an older bugfix: [pin it](#pin). Untested, and nothing says that older services can read what newer ones have stored.
+
+<a id="mismatch"></a>
+## Can images meet a file that does not fit?
+
+**Not by a minor:** its images have another tag, which only a new file names. **By a bugfix only if CI took a change for one that was none.** What keeps that away is [the list of paths](10-interfaces.md#risk), and that CI releases no image of older inputs ([ASM-98](08-release-numbers.md#weekly)).
 
 <a id="digest"></a>
-## What the registry's writer gets
+## The digest: a conflict to decide
 
-| | At an update | Between updates |
-|---|---|---|
-| **Today**, digests | nothing | nothing |
-| The tag `main` (decided before, now replaced) | the sandbox and its secrets | nothing: Docker fetches at no restart |
-| **A fixed tag** | **the same**: whoever may write the registry can overwrite `v2774` before a host has fetched it ([no lock](08-release-numbers.md)) | nothing, also where the command is run again ([F3](../experiments/fixed-tags.md#f3)) |
-| **A fixed tag and its digest**, `…:v2774@sha256:…` | **nothing**: Docker goes by the digest, the tag is for the reader ([F7](../experiments/fixed-tags.md#f7)) | nothing |
+The user said yes to "tag and digest", **before** giving the scheme with bugfix releases. The two do not go together: beside a digest Docker does not look at the tag, so `1.4@sha256:…` stays what it was when the file was written ([F11](../experiments/fixed-tags.md#f11)).
 
-The user has accepted that price (decision 2), when it bought the one command with the newest images. **With (i) it buys nothing any more**: the archive comes along at every update and can carry the digests, as today. It costs about 15 lines: CI's list of digests stays, and the file gets each behind its tag.
-**We recommend it**, for the user to decide: it makes "never moved" true for the host, which ghcr.io cannot. The form with the least logic is without it.
+| | A bugfix arrives by the command | Who may write the registry, and nothing else, gets | Lines |
+|---|---|---|---|
+| **A. `1.4`, no digest (recommended)** | yes | at the next `up -d` **the sandbox and its secrets, not the host** | 0 |
+| **B. `1.4.2` with digests** | **no**: every bugfix is a new archive and `install-host.sh` | nothing | about +15 |
+| **C. A, and whoever wants to pins by hand** | yes, until pinned | as A; once pinned, nothing | 0, and a paragraph in the README |
 
-**Who writes GitHub releases** becomes root on the host when `install-host.sh` runs, as today. With immutable releases, no longer by changing one that is out.
+**We recommend A, with C as a way that is there anyway.** The bugfix that arrives by one command is what the scheme is for, above all for security updates, and the user has accepted this price before, for a moving tag (decision 2). It is dearer than today, where the registry's writer gets nothing. Who that is: CI on `main`, and the repository's owner.
 
-## All containers made anew: how bad?
+<a id="pin"></a>
+**To pin** ([F12](../experiments/fixed-tags.md#f12)): a file of root's beside the first, with each image's exact version and digest, named at each command:
 
-- **Fact:** Compose compares a hash of the service's definition, and the image's name is in it ([compose-hash]). Tried: the same image under a new tag was made anew ([F2](../experiments/fixed-tags.md#f2)). With `main`, and with digests, only a changed image's containers were.
-- **What it costs:** the seven services, `jobs`, the drivers and the web server end and start at each update, 3 to 14 s for each image in lab/050. Open runs' containers are not Compose's and go on.
-- **It makes the fault of [`docker-init`](../decisions.md#docker-init) likelier to be met**, if it comes with each start.
-- **To avoid it** the file would name each image by the release in which *it* last changed, or by digest alone. Either needs a list for each image again, and "one tag for each release" would no longer be what the file says. **Not recommended.**
+```bash
+sudo docker compose -f /etc/claude-sandbox/compose.yml -f /etc/claude-sandbox/pin.yml up -d
+```
+
+It holds only for commands that name it. `install-host.sh` and `install.sh` do not, and would bring `1.4` back. Good for holding a host for some days, not for good.
+
+**Who writes the repository's contents** becomes root on the host at the next minor, as today when `install-host.sh` runs. A bugfix does not run it.
 
 <a id="learning"></a>
 ## How somebody learns of a new version
 
-Not designed yet. Least first:
+A bugfix needs no news: the command brings it. **A minor does**: until somebody installs it, the host gets no security updates, and `up -d` ends as if all were well.
 
 | | Lines | |
 |---|---|---|
-| **Nothing.** GitHub's page of releases; "Watch, Releases only" sends a mail | 0 | **recommended to begin with** |
-| General in the web UI shows the version that runs, beside the commands it shows today | about 3 | useful with a report of a fault |
-| The web UI asks GitHub for the newest and says so | more: a request to the internet, its failure, a wait | later, if missed |
+| **GitHub's mail**: "Watch", releases only | 0 | **recommended to begin with.** It tells of bugfixes too, so the version's middle part has to be looked at |
+| General in the web UI shows the version that runs, beside both ways to update | about 3 | recommended with it |
+| The web UI asks GitHub for the newest release and says when its minor is higher | more: a request to the internet, its failure | the only one that reaches who does not look. Later, if missed |
+| `install-host.sh` or the command says it | – | neither runs by itself |
+| CI moves `1.4` on for security updates after `1.5` is out | much: two lines of code kept alive | not proposed |
 
 <a id="balance"></a>
 ## The balance
 
 Lines at `3fe72bbc`; what goes is counted, what comes estimated. It starts from [lab/050's](../../../lab/050-main-tag/README.md#what-it-needs-in-the-product).
 
-| | `main` (lab/050) | **(i), fixed tags** |
+| | `main` (lab/050) | **The user's scheme, as recommended** |
 |---|---|---|
 | Mounts from disk, the unit gone, the file by `install-host.sh` | −150 | −150 |
 | `install.sh` and the broker hand on no digests | −23 | −23 |
-| CI's list of digests | −20 | in the next line |
-| CI: a release of its own each time ([counted](08-release-numbers.md#what-goes-of-todays-ci)) | – | −67 |
+| CI ([counted](08-release-numbers.md#what-goes-of-todays-ci)) | −20 | −45 |
 | The loop for a late address, the sysctl | −15 | −15 |
 | The names with registry and tag; a clone told apart, here by the missing version | +8 | +8 |
 | The web server last | +4 | +4 |
-| The commands in the web UI's General | −2 | +1 |
-| **Together** | **about −200** | **about −240** |
-| With a check for images that do not fit | about −180 | not needed on the host; CI's comparison is counted above |
-| With the digest behind each tag | – | about −225 |
+| `install-host.sh` runs the command, but not at a first installation | – | +3 |
+| The commands in the web UI's General: one for a bugfix, three for a minor | −2 | +3 |
+| **Together** | **about −200** | **about −215** |
+| With a check in the image | about −180 | about −197, not proposed |
+| With digests, and no bugfix by command | – | about −200 |
 
-- **Most of the 40 lines more come from CI**, from no longer replacing one archive in place. A part of that could be had with `main` too.
-- **What goes:** the staging, the unit, the list of digests, the swap of the archive, `unpushed` but for its comparison, the loop. **What comes:** a version in the archive, a tag for each image, the comparison in the weekly build, the web server's dependency.
-- **Not counted:** CI's tests, and `install.sh`'s removal of old images (10 lines), which can go in either form if the command above is enough (STK-13).
-- (iii) is 3 lines more. (ii) with its check is about 25 lines more than (i), by our estimate. (iv) about 10 more.
+- **What goes:** the staging, the unit, the digests' list, the swap of the archive, `unpushed` but for its comparison, the loop. **What comes:** the version worked out by CI, two tags for each image, a list of paths, `VERSION`, the last command of `install-host.sh`.
+- **The scheme costs about 25 lines more than one counter for all releases** (about −240, our recommendation before). For that a bugfix is one command and touches only what changed.
+- **Not counted:** CI's tests; moving the jobs' kinds, which adds nothing; `install.sh`'s removal of old images (10 lines), which can go (STK-13).
 - Once, then deleted: the migration script, about 100.
 
 <a id="carries-over"></a>
@@ -128,23 +139,24 @@ Lines at `3fe72bbc`; what goes is counted, what comes estimated. It starts from 
 
 | | Carries over | Does not |
 |---|---|---|
-| [040 to 049](../decisions.md#carries-over) | mounts, boot, units, Docker's restart, as before | that only a changed image's containers are made anew (044) |
-| [050](../../../lab/050-main-tag/README.md) (a) | an open run goes on through the exchange of each image | **"only the changed image's containers"**; all four at once was not run |
-| 050 (b) | nothing new, nothing changes ([F2](../experiments/fixed-tags.md#f2) too) | |
-| 050 (c), (d) | all: Docker's part, not the tag's | |
-| 050 (e) | the three lines in `install.sh`, the broker's two; that it works without the stack's unit | the sign by which a clone is known: here the missing version |
-| 050 (f) | **why (ii) needs a check**, and what an unfit image does | for (i) the case is gone |
-| 050, ghcr.io | fetching without a login | making the tags there (ASM-96) |
-| [051](../../../lab/051-web-server-last/README.md) | all. Every update now makes the web server anew, so **an update without its address leaves the web UI down each time**, not only where its image changed | |
+| [050](../../../lab/050-main-tag/README.md) (a), (b) | **for a bugfix all of it**: `1.4` is a moving tag as `main` was. Only the changed image's containers are made anew, an open run goes on, nothing new changes nothing | for a minor: all containers at once (ASM-94). And `pull_policy` in the file, where (a) had the flag (ASM-100) |
+| 050 (c), (d) | a boot and Docker's restart ask no registry; without it nothing is touched | |
+| 050 (e) | three lines in `install.sh`, two in the broker, also without the stack's unit | `--pull missing` there was tried with `main`; the sign by which a clone is known is new |
+| 050 (f) | what happens if the rule for minors misses something | **the case itself is gone for a minor** |
+| 050, ghcr.io | fetching without a login | a tag moved there, and CI making them (ASM-96) |
+| [051](../../../lab/051-web-server-last/README.md) | all. A bugfix makes the web server anew only where its image changed, **a minor always**: one that is installed without the address leaves the web UI down until the command is run again | |
+| [040 to 049](../decisions.md#carries-over) | mounts, boot, units, Docker's restart | |
+| [`docker-init`](../decisions.md#docker-init) | unexplained as before | |
 
 ## Assumptions for a small PoC
 
 | ID | In short |
 |---|---|
-| ASM-94 | the update of (i) with an open run: all anew at once, the run goes on, a boot in between does no harm |
-| ASM-95 | after it, `install.sh`, an older archive's too, and a new run bring no older image back |
+| ASM-94 | a minor: `install-host.sh` ends with the command, all containers anew at once, an open run goes on |
+| ASM-95 | `install.sh`, an older archive's too, and a new run bring no older image, and an option's change fetches none |
 | ASM-97 | a clone's file fetches nothing and its update works |
+| ASM-100 | a bugfix by the plain `up -d`, on the real stack |
 
-One stand-in host of `lab/level2` does for ASM-94 and 95. [ASM-96](08-release-numbers.md) needs a repository at GitHub that may be written to; ASM-98 does with the registry and the stand-in for `gh` that CI's own tests have. No unit, timer or drop-in is needed for any of it.
+One stand-in host of `lab/level2` does for 94, 95 and 100, and for [ASM-102](10-interfaces.md). [ASM-98 and 101](08-release-numbers.md) do with the stand-ins of CI's own tests, ASM-96 needs a repository at GitHub that may be written to. No unit, timer or drop-in is needed for any of it.
 
-**Confidence:** high for what Compose does (tried); medium to high that (i) lets no unfit image in, which rests on CI's comparison (ASM-98); medium for the lines.
+**Confidence:** high for what Compose does (tried) and for the bugfix path (lab/050); medium for a minor, whose whole path nobody has run, and for the lines.

@@ -2,7 +2,7 @@
 
 # Mechanisms that could replace the unit and `stack.py up`
 
-**Decided since** ([decisions](../decisions.md)): mounts from disk, and images by a fixed tag for each release ([09](09-version-on-host.md)). The compose file is not published; what this page says of that stays as the record.
+**Decided since** ([decisions](../decisions.md)): mounts from disk, and versions, whose minor the compose file names ([09](09-version-on-host.md)). The compose file is not published; what this page says of that stays as the record.
 
 ## In short
 
@@ -59,7 +59,7 @@ The one command must say when it is not enough. **A variable that the release re
 `${HOST_PART_2:?run install-host.sh of the new archive}`. The update stops with that sentence and nothing is touched ([E8](../experiments/compose.md#e8)). A container cannot do this:
 when a preparing container fails, the others are already replaced and **the stack is down** ([E7](../experiments/compose.md#e7)). The real stack's guard did the same as E8 ([lab/045](../../../lab/045-publish-and-fetch/README.md)).
 
-**On the decided path no guard is needed** if the compose file names the release's tag ([09](09-version-on-host.md)): images and file then come together. With the moving tag `main` there was no place for one, and [lab/050](../../../lab/050-main-tag/README.md) (f) showed what follows: new images on an older file end with exit 0 and `Started` while services restart in a loop.
+**On the decided path a minor needs no guard**: its images have a tag that only a new file names ([09](09-version-on-host.md)). For a bugfix it is CI's rule for what is a minor that keeps unfit images away ([10](10-interfaces.md#risk)). With the moving tag `main` there was no place for one, and [lab/050](../../../lab/050-main-tag/README.md) (f) showed what follows: new images on an older file end with exit 0 and `Started` while services restart in a loop.
 
 ## A preparing container
 

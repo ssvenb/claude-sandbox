@@ -45,23 +45,25 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-144, INST-145 | where the address range is kept | | | x |
 | SVC-38, RTM-16 | what the broker's own replacement may interrupt | | | x |
 
-**The path [decided](decisions.md)** (mounts from disk, a fixed tag for each release, nothing published) is nearest to column 1. It differs from it, in the form that we recommend ([08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md)):
+**The path [decided](decisions.md)** (mounts from disk, versions `<major>.<minor>.<bugfix>`, nothing published) is nearest to column 1. It differs from it, in the form that we recommend ([08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md), [10](findings/10-interfaces.md)):
 
 | ID | What changes |
 |---|---|
 | STK-05 | the file names each image's tag; install.sh hands over none |
-| STK-06 | an update makes every container anew, since each image has another name |
-| STK-09 | stays: install.sh still needs a file that it can go by |
-| STK-13 | an old image keeps its name; who removes it |
+| STK-06 | a minor makes every container anew, a bugfix those whose image changed |
+| STK-07, STK-27 | `install-host.sh` brings the stack up at its end, but not before there are options |
+| STK-09 | stays; the number raised by hand matters for a clone alone |
+| STK-13 | a minor's old images keep their names; who removes them |
 | STK-31 | the web server started last, no loop, no sysctl |
 | STK-33, STK-39 | "the archive's list"; a clone is told by the missing version |
-| WEB-335 | the three commands |
-| CI-32, CI-46 | each image tagged with the release's number, unchanged ones too |
+| WEB-335 | the command for a bugfix, those for a minor, the version that runs |
+| CI-32, CI-46 | two tags more for each image, made by the release's job |
 | CI-33, CI-35, CI-41, CI-42 | stay: `main` is CI's own memory |
-| CI-47, CI-48 | the weekly build pushes also where the inputs differ from `main`'s; a weekly rebuild is a release; if one image fails there is none |
-| CI-49, CI-50, CI-56 | a GitHub release for each number, in place of one whose archive is replaced; no `images.json` |
-| CI-51 | "change nothing but that release and its tag" → make one, change none |
-| CI-38 | stays: the same jobs write the registry |
+| CI-47, CI-48 | the weekly build pushes also where the inputs differ from `main`'s; it makes a bugfix; if one image fails there is none |
+| CI-49, CI-50, CI-56 | a GitHub release for each version, in place of one whose archive is replaced; no `images.json` |
+| CI-38, CI-51 | one job that writes both the registry's tags and the releases, and builds nothing |
+
+**New:** what each part of a version means and what sets it, the list of paths, `VERSION`.
 
 **Behaviour given up by decision, not only reworded:** STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead](findings/07-late-address.md)).
 

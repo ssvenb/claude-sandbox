@@ -194,3 +194,9 @@ Added ASM-94..ASM-97 (ASM-82 to 93 are on other branches).
 
 One finding, right. That all four images' jobs succeeded does not say that each image is of the commit: the weekly job succeeds and leaves `main` on an older image where no package is newer. A release could then have an older image beside a newer compose file. Page 08 now has the weekly job compare the inputs too, which also repairs that image.
 Of `unpushed` the comparison stays, so the balance is about -240 lines, not -250. "Cannot arrive" is said to rest on that. Added ASM-98.
+
+## [2026-12-30] query | compose-update: the user's versions, and review round 2 of pull request #595
+
+The user decided further: the compose file names the version, `install-host.sh` ends with `docker compose up -d`, versions are `<major>.<minor>.<bugfix>` with a rule for each part. The review withdrew its approval since the pages recommended otherwise. Rewrote findings/08 and 09, wrote findings/10 on what counts as an interface, added F8 to F12 to experiments/fixed-tags.md.
+Recommended, not decided: the file names `X.Y`, which CI moves, with `pull_policy: always` and no digest; the user's yes to a digest came before the scheme and conflicts with it. No restart fetches anything. The rule was run over the last 8 pushes: two minors, one for a comment alone. Balance about -215 lines.
+Corrected: a release is made with `--target`, else a push in between would be missed in the next difference. `install-host.sh` bringing the stack up changes the order of the migration. ASM-94 to 96 reworded for the scheme (none has reached the default branch); added ASM-100 to ASM-102 (ASM-99 is another branch's).

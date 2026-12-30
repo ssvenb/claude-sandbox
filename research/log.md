@@ -205,3 +205,13 @@ Corrected: a release is made with `--target`, else a push in between would be mi
 
 The user answered all questions: no digest, the file names `X.Y` with `pull_policy: always`; `docker compose up -d` is automatic enough; the minor by the list and by hand, without a guard; first release `0.1.0`; no trial on a real machine, so the `docker-init` fault stays open. By default: GitHub's mails, and old images until `docker image prune`. Recorded in decisions.md, the pages follow.
 The review of pull request #595 found two gaps in the list of page 10, both right. The build cache's values are in `image.py`, which `configure-build-cache.sh` runs: now listed whole, since it hardly ever changes. And a contract gives 26 arguments as `object` alone, whose fields can change past it: now named as a hole, for the author to raise the minor by hand. All that `install-host.sh` runs or copies was followed this time.
+
+## [2026-12-30] ingest | compose-update: the third PoC's verdicts, and the user's decisions after it
+
+Read lab/065 to 072 and lab/level2 (pull request #600). ASM-94, 95, 97, 98, 100, 101 and 102 are `doable`; ASM-96 stays `untested`. Pages 09 and 10 are `doable` now, 08 stays `open`.
+Corrected: the migration's order (the stack's unit goes before `install-host.sh`, which refuses while its file is there; lingering; a wait for systemd before the last look); the balance, about -130 to -145 lines and not -215, CI's part -10 to -15 and not -45; `install-host.sh` writes the kept options anew before it brings the stack up; `--no-renames` and the archive's comparison in CI's program; what helps against the `docker-init` fault.
+Recorded as decided: it is built; one merged compose file (not run in a PoC); a sentence for the `docker-init` fault, no retry; the template's version checked in a clone only; STK-13 dropped. Open: ASM-96, the fault's cause, `make-way` and `back` in the lab's form.
+
+## [2026-12-30] lint | compose-update: the migration before this one is gone
+
+After the review of pull request #601, which found nothing blocking. `migrate-to-stack.py` and MIG-01 to MIG-20 went with pull request #594: corrected in migration.md, and on page 08, which still had `install-host.sh` refuse by MIG-02. The migration's last step now says that the real script needs its own check of the units, the wait for systemd included.

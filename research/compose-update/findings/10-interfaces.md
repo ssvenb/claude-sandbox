@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # What makes a release a minor: the interfaces between host and containers
 
@@ -82,7 +82,7 @@
 | A test that all that `install-host.sh` copies or runs is in the list | about 8, more to follow what those files run | closes the hole of a new place, if it follows them; one that looks at what is copied alone would have missed the build cache. Not taken |
 | A check in the image (lab/050) | about 18 | one right sentence in the journal, while the command still ends with 0. Also makes a small failure a whole one. Not taken |
 
-`x-claude-sandbox-version`, which people raise by hand (STK-09), is then needed for a clone alone.
+`x-claude-sandbox-version`, which people raise by hand (STK-09), is then needed for a clone alone. **Decided so:** `install.sh` checks it in a clone only.
 
 <a id="between"></a>
 ## Four tags that move one by one
@@ -98,8 +98,8 @@
 
 | ID | In short |
 |---|---|
-| ASM-102 | real images of a later push that the rule calls a bugfix run on the older host's part, an open run beside them: `untested` |
+| ASM-102 | real images of a later push that the rule calls a bugfix run on the older host's part, an open run beside them: `doable` ([lab/070](../../../lab/070-bugfix-on-older-host/README.md)), for this one pair of commits |
 
-It can be tried with what the registry has: `3fe72bbc` on the host's part of `0935e14b`.
+It was `3fe72bbc` on the host's part of `0935e14b`: all 12 healthy, the open run and the older `run.sh` went on, no unknown op in the journal. **One pair is one sample**: it shows that the rule let a right one through, not that it catches every wrong one. The holes above stay.
 
 **Confidence:** high for where things lie (read, and the rule run over the history); high that the list has what `install-host.sh` puts on the host (each of its uses followed); medium that the holes above are all.

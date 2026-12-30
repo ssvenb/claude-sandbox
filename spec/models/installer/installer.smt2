@@ -12,9 +12,6 @@
 ; the first error that stops it" and the requirements give no order, its clause excludes every stop
 ; (the model cannot tell which come first); "and go on" says the requirement's own trigger stops
 ; nothing, so it demands no outcome of the run's end.
-;
-; The host of the model is one without an installation of the default branch's version of before the
-; restructuring: on such a one both scripts stop before they change anything (MIG-02, MIG-03, exempt).
 
 (sections
   "REQUIREMENTS.md: Installation and running › install-host.sh"

@@ -83,7 +83,7 @@ It describes the sandbox as it is. How it came to be so, stages 4 and 5 of the r
 
 45. **No host path, unix socket, published port or process ID crosses a container's boundary.** A container gets files as a volume or a secret of the runtime port, reaches a service over a network with its own key, and is known by its name (SVC-88, RTM-19). The exceptions are the stack's alone, and root's compose file and program make them: the broker's socket in the sandbox service's container and no other (SEC-111), what root's program mounts of the stack's volume and of its own directory (SEC-109, SEC-124), and the few ports of STK-10. Nothing of the user's home is in any container (USR-01).
 46. **One network, one kind of client.** Who may reach a service is decided by the networks its container is on: a run's own, its agent's, one for each container beside it ([networks](#the-runs-networks)). No container of a run shares a network with another run's (NET-05).
-47. **Nobody opens the user's own files** but install.sh, `run.sh`'s export and import and the migration script, each those that USR-01 names. What the user has entered the services keep: a run gets what it needs of it in its plan, a service by a job of the stack's executor, a driver from the sandbox and the credentials service (USR-02..USR-05, USR-19); the stack's executor alone is handed it as it is kept (SEC-147).
+47. **Nobody opens the user's own files** but install.sh and `run.sh`'s export and import, each those that USR-01 names. What the user has entered the services keep: a run gets what it needs of it in its plan, a service by a job of the stack's executor, a driver from the sandbox and the credentials service (USR-02..USR-05, USR-19); the stack's executor alone is handed it as it is kept (SEC-147).
 48. **A token proves, it never travels.** Client and service each prove that they hold it in a TLS 1.3 handshake, and everything after it is encrypted (SEC-97, SEC-104), on every network, loopback included.
 49. **What the sandbox keeps is in the stack's volume, its keys in root's directory, and nothing of either in the user's home** (STK-21, STK-29).
 
@@ -521,7 +521,7 @@ By which rule a requirement has its place, for what comes later too:
 <a id="the-move-table"></a>
 | Section of REQUIREMENTS.md | To | But |
 |---|---|---|
-| the document's beginning; Installation and running, its Host prerequisites, install-host.sh, install.sh, The migration script, Drivers, Systemd units, The host services' environment, Docker's build cache | root: installers and stack serve all | INST-76: `drivers/cli`; INST-29, INST-30, INST-102, INST-109, INST-157, INST-164: `drivers/web` |
+| the document's beginning; Installation and running, its Host prerequisites, install-host.sh, install.sh, Drivers, Systemd units, The host services' environment, Docker's build cache | root: installers and stack serve all | INST-76: `drivers/cli`; INST-29, INST-30, INST-102, INST-109, INST-157, INST-164: `drivers/web` |
 | › Sessions | `drivers/cli` | INST-02, INST-05, INST-141, INST-142, INST-147, INST-148: sandbox service; INST-04: `web` |
 | › Image build | sandbox service | INST-38, INST-47, INST-131: `project-setup` |
 | Configuration › Project file | `src/interfaces/driver` | CFG-16: `git-workspace`; CFG-29: sandbox service; CFG-30..CFG-33: root (run.sh, the broker and two services) |
@@ -549,7 +549,7 @@ By which rule a requirement has its place, for what comes later too:
 
 | Section of SECURITY.md | To | But |
 |---|---|---|
-| Security model; the installers' four; The authentication file (the export, what is documented); Logging | root | SEC-140, SEC-141 (the signing key): credentials service; in the security model what is one plugin's (SEC-04; SEC-18..SEC-20): `git-workspace`, `data-mounts` |
+| Security model; the installers' three; The authentication file (the export, what is documented); Logging | root | SEC-140, SEC-141 (the signing key): credentials service; in the security model what is one plugin's (SEC-04; SEC-18..SEC-20): `git-workspace`, `data-mounts` |
 | Authentication types | credentials service | AUTH-13: `web` |
 | Settings › Sandbox and agent settings; Agents; Plugins | the agent or plugin named | orchestrator: ORC-111, ORC-283: `drivers/orchestrator`; ORC-190..ORC-192, ORC-302, SEC-59: delegation service |
 | Web UI › Installation and launch, › Development server; › Network exposure, › Google sign-in, › Roles, › Demo servers; › VS Code | `web`; `drivers/web`; `vs-code` | |
@@ -668,7 +668,7 @@ flowchart LR
 - **One subject for each entry**, bound at Google to that entry's service account. With one for all, a run set up for one account could act as every one that is registered. The name is the subject because the user reads it at Google; so an entry that is renamed, or whose name is used again for something else, wants a look at what is granted there (AUTH-42).
 - **What changes for who mints is the loading alone**: token-auth's `mint.py`, gcp-vm's `google_token` and the proxy's `_gcp_token` each load the file that `credentialFile` names with `google.auth.load_credentials_from_file`, whatever its type, and have it act as the entry's service account, unless it is that account (`service_account_email`): Google lets none act as itself. `google.auth.default` goes from all three,
   and with it the search in gcloud's directory, in the environment and at the metadata address (USR-14). A mint without a run (a project's view) has the same from the stack's executor, and says why it failed as any provider does (PLG-36).
-- **An entry names its service account** (AUTH-16). A route could name an entry without one and act as whoever had signed in on the host. There is nobody signed in any more, and the pool's own identity some of Google's services do not take. So `serviceAccount` is required by the type: such a route's run stops at its start, naming the entry and the field (UPX-08), the view of a project says so, and the migration names each (MIG-19).
+- **An entry names its service account** (AUTH-16). A route could name an entry without one and act as whoever had signed in on the host. There is nobody signed in any more, and the pool's own identity some of Google's services do not take. So `serviceAccount` is required by the type: such a route's run stops at its start, naming the entry and the field (UPX-08), and the view of a project says so.
 - **An uploaded file** works in any case, also where an organisation takes no provider: a service account's key, best one for each account. A login file (`authorized_user`) is taken too, since it needs no host; it can do all that its user may in Google Cloud, and may end when its organisation ends such sign-ins, after 16 h by default. What rests on the host is refused as it is uploaded, not when a run starts (AUTH-43).
 - **The check** (AUTH-44) is a job `google-check ENTRY` of the stack's executor, core code of the driver interface, which the credentials service has run for a driver. It does the two requests one after the other and passes on what Google says:
 
@@ -723,8 +723,6 @@ flowchart LR
 If 1 or 2 fails for a reason that no command puts right, or the organisation refuses the provider, the upload of 7 is the way that stays, and the sandbox needs no change for it.
 
 **Export and import** (CFG-30 to CFG-33, SEC-136 to SEC-138). Two operations on the stack's own socket, which NAME alone opens and no container has. `run.sh` asks for both by the program that it starts for its token (rule 10). For `stack.export` root's program runs, in the sandbox service's container and in the credentials service's, a command of that service's that reads its own collections, and hands what both print to run.sh; neither service has an op for it, so whoever holds the driver's token, or the executor's, cannot ask. `stack.import` goes the other way by a program that runs in the sweep's container, which is a driver: it saves as the web UI does, checks included, once all of it has been checked. Which program runs in which container the compose file's template says, `x-claude-sandbox-exports` and `x-claude-sandbox-imports` of `compose.yml`, and no caller. So a secret crosses no network on the way out, and root's program reads none of it as a path or a command.
-
-**The migration's part** (MIG-17 to MIG-19): the script writes the collections above into the volume itself, as it does the sessions. It reads the settings directory as NAME and follows no symbolic link, and stops before anything ends at what it cannot take over, a project's name that this version does not take among it. An authentication whose credential file is not JSON it leaves out, says so, and goes on.
 
 #### Step 6.3: images and logs
 
@@ -781,44 +779,6 @@ files are in [What stays out of the port](../src/orchestration/spec/ARCHITECTURE
 - One script at the repository's root does all of it, and nothing else does any. Its head names the version it migrates from and the one it migrates to. The user runs it by hand, once; running it twice does no harm; it says what it did and what it left, and until it is through the version before still works.
 - The product's part is a refusal that names the script, before anything changes, where an installation was not migrated. It tells by one thing, which the script removes last.
 - The script has a section of requirements of its own (area `MIG`), and tests in files of their own. Once the user says that the migration is done, one change deletes all of it, the refusals too. An ID of it is never used again.
-
-### The migration to the stack
-
-`migrate-to-stack.py`, from the default branch's version of before this restructuring to the stack of stage 6 (MIG-01 to MIG-20, SEC-134, SEC-135). This part goes with it.
-
-```mermaid
-flowchart TD
-  check["checks: root, whose broker, the volume, free space, Docker Engine 28.0 or later, what the user had entered (MIG-05 to MIG-07, MIG-18, MIG-20)"] --> say["one line says what ends (MIG-08)"]
-  say --> drv["the drivers' and the sweep's units stopped"]
-  drv --> ses["the old sandbox service stops each session, exit hooks run, 120 s at most (MIG-09)"]
-  ses --> left["what is left of the runs' containers removed, the services' units stopped, the processes they had started beside them ended: the sessions' holders, the jobs' (MIG-10)"]
-  left --> copy["the volume made, the copy (MIG-11, MIG-17)"]
-  copy -->|"fails, or a signal"| back["the units started again, everything of before as it was (MIG-12)"]
-  copy --> gone["units, old broker, launcher, environment file, service key and the two tokens removed; the sandbox service's unit last (MIG-13)"]
-  gone --> rest["what it did, what it left, what comes next (MIG-15, MIG-19)"]
-  rest --> next["install-host.sh, then install.sh: a fresh installation that finds the volume filled"]
-```
-
-| In NAME's home | In [the stack's volume](#the-stacks-volume) |
-|---|---|
-| of `~/.local/state/claude-sandbox`: `sessions/` but for `runs/` and the socket in it, `runs/`, `agent/homes/` and `agent/runs/`, `plugin-data/` | the same places below `state/` |
-| `~/.local/share/claude-sandbox/data/` | `data/data/` |
-| the settings directory: `settings.json`, `roles.json`, `groups/`, `projects/`; `auth.json`, `auth-files/` | the collections of [step 6.2](#step-62-what-the-user-has-entered-is-the-sandboxs): the sandbox service's below `state/sessions/`; the credentials service's below `state/credentials/` |
-| **not**: the open runs' working files, sockets, credentials and keys, `credentials/`, `credproxy/`, `delegation/`, `poll/` | the sessions have ended, and the stack makes its own |
-| **not**: `~/.agent-workspaces` | what lies there is of runs whose end was missed; the next run would remove it (MIR-11). In the home it stays for whoever wants something out of it |
-| **not**: `~/.local/share/claude-sandbox/vscode/` | VS Code's extensions and settings of the runs that are kept, which lie otherwise in the stack: such a run starts VS Code afresh |
-
-- **How the old service is asked.** It listens on `sessions/daemon.sock` and speaks version 1 of the wire: one line of JSON for each request, the driver's without a token: `{"v":1,"op":"hello","args":{}}`, then `list` or `stop` with `{"id"}`. That no run is open or ending any more is seen by its records, `sessions/runs/<run>/run.json`: the last one goes once the run's job has ended.
-- **Before install-host.sh, not after**: the old broker's restart alone ends every session within some 8 s, whoever does it. So install-host.sh refuses while that broker is there (MIG-02).
-- **How each tells.** install-host.sh by root's copy of the broker: a `broker.py` with neither a `stack.py` nor `.unfinished` beside it, the mark of a run of this version's install-host.sh that was cut short; it opens nothing of the home (INST-16). install.sh by the user unit `claude-sandbox-sandbox.service`, which no version of the stack has.
-- **A copy cut short.** The script makes a mark in the volume before it copies (`.migrating`, which nothing of the product reads), and removes it last. With the mark and the unit there, the next run empties the volume and copies anew, since the old version may have run in between. Without the mark, what is in the volume is somebody's, and the script stops (MIG-06).
-- **The copy as root** (SEC-134) opens every directory by its descriptor and follows no link (`os.fwalk` with `dir_fd` does). It needs no container and no image. A directory to copy that is itself a link, and a project's data directory that is one, stop the script before anything ends, since the copy would leave out what they lead to; the link is named.
-- **What the user had entered** (MIG-17, MIG-18) is read as NAME, not as root, each directory on the way opened by its descriptor. A symbolic link, the settings directory itself or anything in it, stops the script, naming it, before anything ends: the file itself is to be put there. So does a project's name that this version does not take (CFG-21). An authentication whose credential file is not JSON stops nothing: it is left out, and named at the end (MIG-19). It is read twice, first for the checks and anew for the copy, since the old web UI runs until then.
-- **Another form.** What a session's or a run's record of the version before says otherwise than the stack writes it (that prompts wait, say, in a session that has ended), the script puts right in the copy, so that no service has to know of it (MIG-01).
-- **How long nothing runs**: from the end of the sessions until install.sh is through, the copy and the images' first build among it, so some minutes. The old version cannot serve on beside it: it has the ports and the broker.
-- **A session the script could not end** is copied as one that runs. It has no container in the stack, so the new sandbox service takes it as stopped at its start (SBX-49), and it can be resumed like the others.
-- **The old directories** stay as they are, for whoever wants something out of them, and are never read again. To go back to the version before is to check it out and run its two installers: what lies there, the settings among it, is what it goes by.
-- **A project's data** could be put into `~/.local/share/claude-sandbox/data/<project>` by hand. What is there is copied; what is put there later reaches no sandbox. The user decided so. The version before kept it below `$XDG_DATA_HOME` where that was set: whoever has it there moves it to `~/.local/share` first, as the script's head and the README say.
 
 ## How a run boots
 

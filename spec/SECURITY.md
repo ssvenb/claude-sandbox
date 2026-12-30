@@ -46,11 +46,6 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-17** install-host.sh shall need nothing from the checkout's environment (only the system's `python3 -I`), so that root can run it from a copy it owns, a release or a pinned ref rather than from a checkout NAME can write.
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
 
-## Installation and running › The migration script
-
-- **SEC-134** The migration script shall do as NAME all that it does in NAME's home and NAME's systemd session, but for reading what it copies (MIG-11), which takes root, and shall open that without following a symbolic link, neither on the way to it nor in it, so that nothing that a process of NAME's puts there meanwhile has it read or write another file of the host; if a directory that it is to copy, one on the way to it or a single project's data directory is itself a symbolic link, then it shall stop with an error message naming that link, and exit status 1, before it ends a session or stops a unit.
-- **SEC-135** The migration script shall copy into the stack's volume none of the version before's own keys and tokens (`service.key`, `driver.token`, `executor.token`), no credential of a run (`/run/credentials`), no agent's login and not the environment file; the authentications with their files (MIG-17) it shall copy to the credentials service's place alone, readable by the user alone (SEC-93), and it shall print nothing of any of these but an authentication's name.
-
 ## Authentications › The authentication file
 
 An export (CFG-31) is the one way in which the authentications' secrets leave the sandbox as they are.

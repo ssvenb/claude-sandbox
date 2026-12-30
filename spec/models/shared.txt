@@ -7,8 +7,6 @@
   "root's part of the host, which every component of the stack stands on")
 (shared "REQUIREMENTS.md: Installation and running › install.sh"
   "it brings up the services and the drivers together")
-(shared "REQUIREMENTS.md: Installation and running › The migration script"
-  "what it moves over is every service's; the section goes with the script (MIG-16)")
 (shared "REQUIREMENTS.md: Installation and running › Drivers"
   "what the installers do for any driver, by its manifest")
 (shared "REQUIREMENTS.md: Installation and running › Drivers › Systemd units"
@@ -61,8 +59,6 @@
   "the environment file is the drivers', the sweep's and the executor's alike")
 (shared "SECURITY.md: Installation and running › install-host.sh"
   "root's part of the host")
-(shared "SECURITY.md: Installation and running › The migration script"
-  "it handles what every service keeps; the section goes with the script (MIG-16)")
 (shared "SECURITY.md: Authentications › The authentication file"
   "an export goes through run.sh, the broker and two services; what is documented is of all that hold a token")
 (shared "SECURITY.md: Services › Service daemons"

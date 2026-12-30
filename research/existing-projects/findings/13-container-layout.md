@@ -115,10 +115,12 @@ The diagram is as it was handed over: the parser that CI pins takes it unchanged
 
 | In the diagram | Found |
 |---|---|
-| Supervisors reach GitHub directly (G5); only session 1 has a line to the VPN proxy | **Fact** ([lab/054](../../../lab/054-vpn-by-policy/README.md)): the VPN proxy is set for the whole gateway. **All** that a supervisor sends out goes through it, GitHub and the demo's traffic too, but for the hosts in `no_proxy` (here our proxies and services). The policy decides who reaches the VPN's hosts, not who uses the proxy. So that proxy is in the way of every session |
+| Supervisors reach GitHub directly (G5); only session 1 has a line to the VPN proxy | **Fact** ([lab/054](../../../lab/054-vpn-by-policy/README.md)): the VPN proxy is set for the whole gateway. **All** that a supervisor sends out goes through it, GitHub and the demo's traffic too, but for the hosts in `no_proxy` (here our proxies and services). The policy decides who reaches the VPN's hosts, not who uses the proxy. So that proxy is in the way of every session, and **a single point of failure for all of them**. Naming the public hosts (GitHub, the model hosts) in `no_proxy` should avoid it: untested (**inference**, medium) |
 | G1 has repository IDs and permissions | The provider also needs the App's **client ID, installation ID and private key**, or the name of a secret that the gateway keeps ([os-app]) |
 | `sweep` among the drivers | It uses the driver interface but is no driver of `drivers/`; it has a container of its own already (STK-30) |
 | VS Code, and how a browser reaches the demo | Not drawn |
+
+What the layout means for plugins and agents: [14](14-plugin-agent-interfaces.md).
 
 ## GitHub tokens (G1 to G5)
 

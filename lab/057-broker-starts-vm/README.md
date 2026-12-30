@@ -46,6 +46,7 @@ The call was answered in **5 of 5** rounds; the caller was `plugin:virtualizatio
 
 - Of these, 3.0 s are `close_run` itself, which waits that long at most for the containers to go (SBX-14).
 - After the process alone was killed, the VM's container was still there 5 s later: the run was open.
+- On an emulated host made anew by `emulated.sh up`, round 5 took 3.4 s after the session's end ([log](results/emulated-rebuilt-round-5.log)).
 - **Round 5 failed as first measured**: 11.8 s after the connection went, against a bar of 10 s. The bar was put at the wrong moment. The service gives a run up 8 to 10 s after its connection went (SVC-34), and that is the session's end;
   by its log the container was gone 2.7 s after that. The probe now measures both, and the round was run again.
 

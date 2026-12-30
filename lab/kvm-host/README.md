@@ -16,7 +16,7 @@ under names that start with `lab-`, and removes them; the images `kvmlab-base`, 
 
 ## The emulated host
 
-`./emulated.sh up`, `./emulated.sh run 056-device-by-group`, `./emulated.sh down`. Debian 13 (kernel 6.12.122) in QEMU 10.0 **without** KVM. QEMU's emulated CPU has AMD's SVM with nested paging, so that kernel's own `kvm_amd` offers a real
+`./emulated.sh up`, `./emulated.sh run 056-device-by-group`, `./emulated.sh down`; made from nothing and tried so once, on 2026-12-30. It keeps one log, `results/emulated.log`, which each run writes anew. Debian 13 (kernel 6.12.122) in QEMU 10.0 **without** KVM. QEMU's emulated CPU has AMD's SVM with nested paging, so that kernel's own `kvm_amd` offers a real
 `/dev/kvm`, `0660 root:kvm`. In it, installed as on any host: Docker 29.10.2, Sysbox 0.7.2 and the product by its own two installers, unchanged, with its published images of commit `3fe72bbc` (the web UI left out).
 
 | It shows | It does not show |

@@ -1,0 +1,80 @@
+=== a first installation of 0.1.0. sudo ./install-host.sh --user nina: exit 0, 2 s; containers of the stack: 0; it says: ✓ not brought up yet: ./install.sh does it
+=== units of ours: after the first install-host.sh
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (436 files looked at in 6 directories)
+  loaded  system: claude-sandbox-broker.service: loaded inactive/dead static; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: claude-sandbox-broker.socket: loaded active/listening enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 257 units looked at)
+  not ours: 0 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+    ./install.sh: exit 0, 23 s; all 12 healthy 0.3 s later; images: ['0.1.0']
+total 24
+-rw-r--r-- 1 root root    69 Dec 30 17:09 compose.yml
+-rw------- 1 root root   887 Dec 30 17:10 options.yml
+-rw-r--r-- 1 root root 14065 Dec 30 17:09 stack.yml
+name: claude-sandbox
+include:
+  - path: [./stack.yml, ./options.yml]
+12:  pull_policy: always
+28:  image: registry.lab/t067/claude-sandbox-services:0.1
+152:    image: registry.lab/t067/claude-sandbox-runs:0.1
+168:    image: registry.lab/t067/claude-sandbox-drivers:0.1
+178:    image: registry.lab/t067/claude-sandbox-drivers:0.1
+189:    image: registry.lab/t067/claude-sandbox-drivers:0.1
+201:    image: registry.lab/t067/claude-sandbox-web-server:0.1
+210:    image: "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048"
+211:    pull_policy: "missing"
+
+=== after a bugfix: 0.1.1 by the command: exit 0, healthy 1.5 s later, images {'0.1.1'}; then 0.1.2 is out and not fetched
+PASS  install.sh --port 8788 of the folder 0.1.1: exit 0, 6 s; the web UI there: 200; images: ['0.1.1']; requests to the registry: 0; root's file: as before
+PASS  install.sh --port 8789 of the folder 0.1.0: exit 0, 7 s; the web UI there: 200; images: ['0.1.1']; requests to the registry: 0; root's file: as before
+PASS  a new run: its containers' images: {'claude-sandbox-run-8b51fbc7': '0.1.1', 'claude-sandbox-executor-8b51fbc7': '0.1.1'}
+=== units of ours: after a bugfix
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 293 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== after a minor: install-host.sh of 0.2.0: exit 0, healthy 1.3 s later, images {'0.2.0'}; then 0.2.1 is out and not fetched
+PASS  install.sh --port 8790 of the folder 0.2.0: exit 0, 6 s; the web UI there: 200; images: ['0.2.0']; requests to the registry: 0; root's file: as before
+PASS  install.sh --port 8791 of the folder 0.1.1: exit 0, 7 s; the web UI there: 200; images: ['0.2.0']; requests to the registry: 0; root's file: as before
+PASS  a new run: its containers' images: {'claude-sandbox-run-0428e9f7': '0.2.0', 'claude-sandbox-executor-0428e9f7': '0.2.0'}
+=== units of ours: after a minor
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 293 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== a driver left out, which the web server's container waits for otherwise (lab/051)
+PASS  install.sh --skip orchestrator: exit 0; 11 containers
+PASS  the command then: exit 0, nothing touched, none brought back
+PASS  and without the flag it is there again
+
+=== a minor that counts the template's version up (STK-09), and install.sh of the older folder
+    exit 1
+      Checked 11 packages in 0.19ms
+      ❌ install.sh: the sandbox's containers are set up from another version of src/broker/compose.yml (version 13) than this checkout's (12): have the host set up as root, then run ./install.sh again:
+         run: sudo /home/nina/claude-sandbox-0.1.1/install-host.sh --user nina
+PASS  it refuses and touches nothing; what it advises is the OLDER folder's install-host.sh
+
+VERDICTS (after a bugfix) confirmed; (units) confirmed; (after a minor) confirmed; (--skip) confirmed; (the version counted up) confirmed

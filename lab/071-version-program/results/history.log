@@ -1,0 +1,44 @@
+=== history: a made-up history, a push each, with the job that makes the release after it
+PASS  no release but `archive` of before: 0.1.0
+PASS  nothing since: none
+PASS  a page about it and a test: none
+PASS  CI's own code: none
+PASS  a bugfix: src/services/sandbox/host/daemon.py: 0.1.1
+PASS  a bugfix: src/interfaces/driver/host/executor.py: 0.1.2
+PASS  a bugfix: drivers/web/main.py: 0.1.3
+PASS  a bugfix: web/src/App.tsx: 0.1.4
+PASS  a bugfix: install.sh: 0.1.5
+PASS  a bugfix: drivers/cli/main.py: 0.1.6
+PASS  a bugfix: src/orchestration/host/stack.py: 0.1.7
+PASS  a bugfix: uv.lock: 0.1.8
+PASS  the list: install-host.sh: 0.2.0
+PASS  the list: src/broker/compose.yml: 0.3.0
+PASS  the list: src/broker/broker.py: 0.4.0
+PASS  the list: src/broker/network_range.py: 0.5.0
+PASS  the list: src/common/__init__.py: 0.6.0
+PASS  the list: src/common/host/__init__.py: 0.7.0
+PASS  the list: src/orchestration/host/configure-build-cache.sh: 0.8.0
+PASS  the list: src/orchestration/host/image.py: 0.9.0
+PASS  the list: drivers/web/driver.json: 0.10.0
+PASS  the list: src/services/poll/service.json: 0.11.0
+PASS  the list: src/services/agent/host/contract.py: 0.12.0
+PASS  the list: src/services/interface/wire.py: 0.13.0
+PASS  the list: src/services/interface/server/ready.py: 0.14.0
+PASS  the list: src/interfaces/driver/host/kinds.py: 0.15.0
+PASS  the weekly build: newer packages, nothing pushed since: 0.15.1
+PASS  a file that the archive has is deleted, a plugin's manifest: 0.15.2
+PASS  a contract moved to a place that is not in the list, unchanged: 0.16.0
+PASS  and back: 0.17.0
+PASS  VERSION raises the minor by hand, beside a bugfix's change: 0.21.0
+PASS  a bugfix after it: 0.21.1
+PASS  VERSION raises the major: 1.0.0
+PASS  a minor after it: 1.1.0
+PASS  a release that fails (its first write), of a change of the list: subprocess.CalledProcessError: Command '('docker', 'buildx', 'imagetools', 'create', '--prefer-index=false', '-t', 'localhost:5992/history/claude-sandbox-services:1.2.0', 'localhost:5992/history/claude-sandbox-services@sha256:87062db75cbf35ecfa6cf8cc405e4033dbaf360c57d6a037b78ef6778d48cc38')' returned non-zero exit status 1.
+PASS  the next push has a bugfix's change alone: the failed one's is still counted: 1.2.0
+PASS  a run of an older commit, the branch being on: none: the branch has moved on
+PASS  and that of the newest: 1.2.1
+    the releases: archive 0.1.0 0.1.1 0.1.2 0.1.3 0.1.4 0.1.5 0.1.6 0.1.7 0.1.8 0.2.0 0.3.0 0.4.0 0.5.0 0.6.0 0.7.0 0.8.0 0.9.0 0.10.0 0.11.0 0.12.0 0.13.0 0.14.0 0.15.0 0.15.1 0.15.2 0.16.0 0.17.0 0.21.0 0.21.1 1.0.0 1.1.0 1.2.0 1.2.1 ; the last one's folder: claude-sandbox-1.2.1
+    the tags of claude-sandbox-drivers: 55
+    (271 s)
+
+VERDICTS (a history) confirmed

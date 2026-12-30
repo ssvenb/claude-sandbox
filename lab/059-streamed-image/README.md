@@ -27,6 +27,46 @@ Part (a) had run before this head was written; its bar is the assumption's own.
 
 2 hours.
 
-## Results
+## Setup and versions
 
-Not written yet: the runs are under way.
+Two parts, each where it can be measured, on 2026-12-30.
+
+- **(a) Speed**: [throughput.sh](throughput.sh), in this sandbox's own Docker 29.10.2 (kernel 6.8.0-163, 8 CPUs, no emulation, but nested under Sysbox), without the product. Four containers on networks of the product's kinds: a web server; the agent's
+  ([vm-client.py](vm-client.py) downloads and sends at once); the plugin's process ([relay.py](relay.py), which copies and reads nothing); the VM's ([vm.py](../kvm-host/vm.py) writes to a volume and works out the sum).
+- **(b) Boot**: [probe.py](probe.py), on the [emulated host](../kvm-host/README.md#the-emulated-host) through the real sandbox service, as [061](../061-default-image-overlay/README.md#setup-and-versions), started without GRUB as there.
+
+## Run it
+
+`./throughput.sh` with Docker and the image `kvmlab-base` ([image.sh](../kvm-host/image.sh)), a minute; `./run.sh` on a host with KVM and the sandbox, or `../kvm-host/emulated.sh run 059-streamed-image`.
+
+## Results (observed)
+
+(a) [results/throughput.log](results/throughput.log): 2 GiB three times, each unchanged by its SHA-256: **260.0, 253.7 and 261.1 MB/s**, download, relay, sum and disk together. The bar is 100.
+
+(b) [results/emulated.log](results/emulated.log):
+
+| | |
+|---|---|
+| 342 MB sent, sum compared | unchanged (45 MB/s, emulated) |
+| [060](../060-hostile-images/README.md)'s check in the VM's container | `OK qcow2 3.0 GiB` |
+| SSH login, strict host key checking | **133.3 s after the last byte**, on a machine about 15 times slower |
+| the host key in the guest | the one the broker made |
+| the agent's `write_files` and `runcmd` beside the broker's vendor-data | both applied; the user `agent` is there too |
+| Control: another host key expected | `Host key verification failed` |
+| Control: a wrong SHA-256 asked for | `REFUSED sha256`, before anything looked into the file |
+
+A first run failed by a fault of the relay's, which chose its address by its first three numbers and so listened on another of the sandbox's networks.
+
+## Verdict
+
+**Inconclusive for the 120 s alone.** The speed is far over the bar and the path works from end to end; how long the boot takes waits for `./run.sh` on a host with KVM.
+
+## Limits
+
+- (a) ran in a Docker nested in a sandbox, not on the host's own networks; the page cache takes part, as the 2 GiB fit into memory. The web server was on the same machine.
+- (b) had the image from a file of the agent's stand-in, not from the internet; one CPU and 1 GiB; no GRUB.
+
+## Implications (inference)
+
+- Streaming through the broker is fast enough; the page's fallback a3 is not needed. A home connection is slower than the relay.
+- An image that is streamed keeps its own virtual size: Debian's is 3 GiB, where the default image's overlay has 20. The program in the VM's container should make it `diskGb` large (`qemu-img resize`, after the check) or put an overlay on it.

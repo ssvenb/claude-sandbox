@@ -75,7 +75,7 @@ apart, and knows GraphQL and MCP. If B's proxy keeps growing toward that, the ba
 | | Now |
 |---|---|
 | **Trusted code for each run** | **Still missing.** An executor could be a sandbox, gcp-vm's broker could not ([06](findings/06-broker.md#could-the-trusted-containers-be-sandboxes-too)). One executor for all runs, started by Compose, would do without starting containers, at the price of the wall between runs |
-| **Subscription sign-in as a placeholder** | **Solvable without OpenShell's help.** The agent has only `proxied-on-the-host` today, and talks to our credential proxy (AGT-14). That proxy could be an allowed host of the sandbox: **ASM-74**. Pushing the token into a provider is the other way: ASM-47. A login inside OpenShell was declined (#3331) |
+| **Subscription sign-in as a placeholder** | **Solvable without OpenShell's help.** The agent has only `proxied-on-the-host` today, and talks to our credential proxy (AGT-14). That proxy could be an allowed host of the sandbox: **ASM-75**. Pushing the token into a provider is the other way: ASM-47. A login inside OpenShell was declined (#3331) |
 | **Federated Google credentials** | **Solvable today** by our service minting and pushing the token, or by the credential proxy as now. OpenShell's own way (#5937, close to review) signs with SPIFFE identities, not with our key, so it would replace our identity provider rather than use it. That a renewal cut every open connection (#5796) is reported fixed since v0.1.11 |
 
 ## Trade-offs, said plainly
@@ -90,7 +90,7 @@ apart, and knows GraphQL and MCP. If B's proxy keeps growing toward that, the ba
 ## When to look again at OpenShell
 
 The earlier conditions on root, VPN and surviving processes fall away. Now: when **#4910 is fixed**, **and** either a driver setting gives a sandbox a network or an upstream proxy of its own or no project of ours
-needs a VPN, **and** steps 1 to 4 are done, so that what is left to compare is their proxy against ours. ASM-70 to ASM-74 would then be the PoC.
+needs a VPN, **and** steps 1 to 4 are done, so that what is left to compare is their proxy against ours. ASM-71 to ASM-75 would then be the PoC.
 
 **Confidence:** high that A does not pay now; high that items 2 and 3 are worth doing; medium that B works with every tool our projects use (ASM-49 decides).
 
@@ -103,17 +103,17 @@ In this order. The first group decides B with items 2 and 3, the second only whe
 |---|---|---|---|
 | 1 | ASM-48 | on its isolated network, even as root, the agent gets out through the proxy alone | this page |
 | 2 | ASM-49 | git, gh, npm, pip and Claude Code work through it | this page |
-| 3 | ASM-65 | the agent's container in the sidecar's network: Docker's client, `localhost` ports, mounts, Testcontainers | [07](findings/07-docker-sidecar.md) |
-| 4 | ASM-66 | a set-uid file from a test container gives the agent no root | [07](findings/07-docker-sidecar.md#a-trap) |
-| 5 | ASM-67 | the daemon and its containers get out through the proxy alone, and pulls work | [07](findings/07-docker-sidecar.md) |
-| 6 | ASM-68 | HTTP, a database and ssh inside a VPN, from an agent without any capability | [08](findings/08-vpn-upstream.md) |
+| 3 | ASM-66 | the agent's container in the sidecar's network: Docker's client, `localhost` ports, mounts, Testcontainers | [07](findings/07-docker-sidecar.md) |
+| 4 | ASM-67 | a set-uid file from a test container gives the agent no root | [07](findings/07-docker-sidecar.md#a-trap) |
+| 5 | ASM-68 | the daemon and its containers get out through the proxy alone, and pulls work | [07](findings/07-docker-sidecar.md) |
+| 6 | ASM-69 | HTTP, a database and ssh inside a VPN, from an agent without any capability | [08](findings/08-vpn-upstream.md) |
 | 7 | ASM-50 | git and gh work with a placeholder, across a renewal of the token | this page |
 | 8 | ASM-51, ASM-52 | VS Code's address: the gap, and its repair | [05](findings/05-simpler-target.md#assumptions) |
 | 9 | ASM-53 | only if the trusted containers are to be merged | [05](findings/05-simpler-target.md#assumptions) |
-| A1 | ASM-70 | the gateway works without Docker's socket, the stock driver apart | [06](findings/06-broker.md) |
-| A2 | ASM-71 | stop, new gateway, start: every sandbox back with its files; the same after a crash | [09](findings/09-restarts.md) |
-| A3 | ASM-69 | an agent cut off in a turn carries on from the note; of use without OpenShell too | [09](findings/09-restarts.md) |
-| A4 | ASM-74, ASM-47 | the subscription, by our credential proxy or by a provider | this page, [04](findings/04-adopting.md#assumptions) |
-| A5 | ASM-72 | Docker's client through the supervisor | [07](findings/07-docker-sidecar.md#through-openshell) |
-| A6 | ASM-73 | a changed driver puts the supervisor behind a run's VPN | [08](findings/08-vpn-upstream.md) |
+| A1 | ASM-71 | the gateway works without Docker's socket, the stock driver apart | [06](findings/06-broker.md) |
+| A2 | ASM-72 | stop, new gateway, start: every sandbox back with its files; the same after a crash | [09](findings/09-restarts.md) |
+| A3 | ASM-70 | an agent cut off in a turn carries on from the note; of use without OpenShell too | [09](findings/09-restarts.md) |
+| A4 | ASM-75, ASM-47 | the subscription, by our credential proxy or by a provider | this page, [04](findings/04-adopting.md#assumptions) |
+| A5 | ASM-73 | Docker's client through the supervisor | [07](findings/07-docker-sidecar.md#through-openshell) |
+| A6 | ASM-74 | a changed driver puts the supervisor behind a run's VPN | [08](findings/08-vpn-upstream.md) |
 | — | ASM-45, ASM-46 | decide nothing since restarts may end processes | [04](findings/04-adopting.md#assumptions) |

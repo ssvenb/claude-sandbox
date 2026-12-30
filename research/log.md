@@ -161,7 +161,7 @@ proxy for each run, and an address of its own for VS Code. Added ASM-45..ASM-53.
 
 Read OpenShell v0.1.14 (authorization, interceptors, drivers, upstream proxy, native TCP), its Docker driver at 94d6a576, ten of its issues, and the sources of Docker's
 client, Sysbox, GitLab, Testcontainers, Docker Sandboxes, NetBird and ocproxy. Nothing was run. Wrote findings/06..09, rewrote options.md. Recommendation: still B, now with the
-Docker sidecar and the VPN at the proxy, both worth doing without OpenShell. Added ASM-65..ASM-74 (ASM-54..ASM-64 are taken on the branch of compose-update).
+Docker sidecar and the VPN at the proxy, both worth doing without OpenShell. Added ASM-66..ASM-75 (ASM-54..ASM-65 are taken on other branches).
 
 ## [2026-12-30] lint | existing-projects
 

@@ -38,7 +38,7 @@ The [recommendation](options.md) has the steps and trade-offs.
 
 ## What we could not find out
 
-- Whether any of it works as documented: nothing was run. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-65 to ASM-74.
-- Whether an ordinary container can join the network of a Sysbox one (ASM-65). If not, test containers are at `docker:<port>`, not at `localhost`.
+- Whether any of it works as documented: nothing was run. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-75.
+- Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
 - When #4910 will be fixed; it has no date.
 - Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.

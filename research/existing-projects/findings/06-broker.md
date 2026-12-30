@@ -36,7 +36,7 @@ The earlier page took the gateway to hold the socket and the keys together. That
 - **Fact.** That socket accepts only a peer with the driver's own user ID ([os-driver-main]).
 - **Fact.** The driver itself refuses root, gives no capability, fixes the supervisor's image, and by default takes no host path and only volumes with
   an approving label ([os-docker]).
-- **Inference** (medium): the two can be two containers with one user ID, of which the driver's alone has Docker's socket. No code of ours is needed. **ASM-70** tests it.
+- **Inference** (medium): the two can be two containers with one user ID, of which the driver's alone has Docker's socket. No code of ours is needed. **ASM-71** tests it.
 
 | Taken over, it is worth | Today: sandbox service | Gateway as shipped | Gateway, driver apart |
 |---|---|---|---|
@@ -88,4 +88,4 @@ agent's part.
 A gateway client, an interceptor if create is to be narrowed, certificates in root's program, the driver as one more container, and following a release a week. What goes is
 part of `sandbox_api.py` (1,462 lines). **Inference:** as a way to get rid of the broker it does not pay. It is acceptable as a part of adopting OpenShell for other reasons.
 
-**Confidence:** high on who may call what, medium on the separate driver (ASM-70).
+**Confidence:** high on who may call what, medium on the separate driver (ASM-71).

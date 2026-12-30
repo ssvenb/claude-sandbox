@@ -48,7 +48,7 @@ flowchart LR
 | Needs | NET-02 and NET-03 to allow this one container on the agent's network | the same, and a new typed option of the broker: "the network of that container of the same run" |
 | Tried by others | GitLab's `docker:dind` service: `tcp://docker:2376`, or 2375 without TLS ([gitlab-dind]) | the containers of a Kubernetes pod share a network this way |
 
-**Recommendation: B, if ASM-65 holds** (an ordinary container in a Sysbox container's network namespace), else A.
+**Recommendation: B, if ASM-66 holds** (an ordinary container in a Sysbox container's network namespace), else A.
 
 ### The daemon's way out
 
@@ -68,7 +68,7 @@ container is under Sysbox, so root in it is nobody on the host. With the sidecar
 container could put a set-uid root program into `/workspace`, and the agent could start it there.
 
 `no-new-privileges` stops this. The runtime port has it already as `unprivileged` (`drop_capabilities`). It also rules out `sudo`, so **the sidecar and `sudo` exclude each
-other**. **ASM-66** tests it. The same holds for each other container that mounts `/workspace` (the demo, the editor).
+other**. **ASM-67** tests it. The same holds for each other container that mounts `/workspace` (the demo, the editor).
 
 ## Without `sudo`
 
@@ -99,7 +99,7 @@ The workload has no network; each TCP connection goes through the supervisor.
 | **The daemon's way out** | **Not OpenShell's** | A supervisor serves its own workload alone. So our egress proxy is needed as well, and one run has **two** sets of rules |
 | **Who starts it** | Our broker | [06](06-broker.md#what-cannot-go) |
 
-**ASM-72** tests it. A driver of our own that puts the supervisor on the run's network would remove the detour over the host.
+**ASM-73** tests it. A driver of our own that puts the supervisor on the run's network would remove the detour over the host.
 
 ## Other solutions
 

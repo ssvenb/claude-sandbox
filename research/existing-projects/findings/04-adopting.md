@@ -75,7 +75,7 @@ what OpenShell has no place for, and all four conflicts remain.
 
 ## Assumptions
 
-Only if somebody still wants option A. Since restarts may now end processes, ASM-45 and ASM-46 decide nothing any more; ASM-70 to ASM-74 do ([order](../options.md#assumptions-for-a-poc)).
+Only if somebody still wants option A. Since restarts may now end processes, ASM-45 and ASM-46 decide nothing any more; ASM-71 to ASM-75 do ([order](../options.md#assumptions-for-a-poc)).
 
 | ID | In short |
 |---|---|

@@ -42,7 +42,7 @@ sequenceDiagram
 ```
 
 - **Why stop them ourselves.** An explicit stop is kept as `Stopped`, and the restarted gateway leaves such a sandbox alone ([os-shutdown], [os-docker]). So its own
-  recovery, where both issues lie, is never used. **Inference**, high confidence; **ASM-71** tests it.
+  recovery, where both issues lie, is never used. **Inference**, high confidence; **ASM-72** tests it.
 - **The prompt to go on** exists in kind: after a failed API call the claude agent's bridge prompts it to carry on (AGT-67). This would be one more cause, for all three agents.
 - **Danger of repeating.** A command may have run though its answer was lost (a push, a deployment). The note must say "check first".
 
@@ -80,4 +80,4 @@ Sources: [os-4910], [os-6945]. **This sharpens [01](01-openshell.md#restarts)**,
 **In part.** Our services' restarts end no agent, so there is less need. But a reboot of the machine and a crashed container do end them, and then unpushed work is lost and the turn stands still.
 Keeping the mirror and continuing the turn would help there too. **It is not needed for options B or C.**
 
-**Confidence:** high on the table, medium on the order (ASM-71) and on how well an agent carries on (ASM-69).
+**Confidence:** high on the table, medium on the order (ASM-72) and on how well an agent carries on (ASM-70).

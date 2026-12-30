@@ -42,7 +42,7 @@ So there are three ways:
 |---|---|---|
 | The VPN on the host, supervisors on the host's network | no: every sandbox has it | Not acceptable: every project's agent could be allowed in |
 | A gateway for each VPN project, its `https_proxy` our VPN container | yes, by many gateways | Works on paper; plain HTTP and inside names do not |
-| **A driver of ours starts the supervisor in the VPN container's network namespace** | **yes** | The clean one: DNS, HTTP and TCP all go by the VPN's routes. The upstream proxy is not needed. A change to the Docker driver, to be carried along with each release. **ASM-73** |
+| **A driver of ours starts the supervisor in the VPN container's network namespace** | **yes** | The clean one: DNS, HTTP and TCP all go by the VPN's routes. The upstream proxy is not needed. A change to the Docker driver, to be carried along with each release. **ASM-74** |
 
 ## In our own architecture (option B)
 
@@ -84,4 +84,4 @@ client. Forwarding is off in the sandbox's own containers (SEC-107), and stays s
 | NET-02, NET-04 | The agent's way out is the proxy alone |
 | New | the setting for declared forwards; what happens when the tunnel drops: connections fail, and nothing falls back to the open way |
 
-**Confidence:** high on what OpenShell does, high on HTTP(S) in our own, medium on the forwards (ASM-68).
+**Confidence:** high on what OpenShell does, high on HTTP(S) in our own, medium on the forwards (ASM-69).

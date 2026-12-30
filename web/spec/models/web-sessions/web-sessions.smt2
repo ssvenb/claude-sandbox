@@ -20,6 +20,8 @@
 ;   - an issue's Resolve: the role that its plugin names, how many roles there are, the user's answer to the role prompt;
 ;   - the changed-files list and a file's diff (in a tab of its own): the run's container, the file, the window's width;
 ;   - a model or effort picked in the composer;
+;   - the WebSocket of a session's events closed under its tab: whether with the code that says there is no
+;     such session, whether the tab is going on to the session it has just resumed;
 ;   - a session opened, stopped, deleted, its tab closed, resumed, or found at the server's start.
 
 (sections
@@ -39,7 +41,8 @@
 
 (declare-datatype Event ((e-start-box) (e-panel) (e-board) (e-window) (e-pull) (e-ended-row) (e-resolve)
                          (e-changes) (e-diff) (e-pick) (e-open) (e-stop) (e-delete) (e-close-tab)
-                         (e-resume) (e-server-start) (e-early) (e-layout) (e-run-sh-chat) (e-pull-resume)))
+                         (e-resume) (e-server-start) (e-early) (e-layout) (e-run-sh-chat) (e-pull-resume)
+                         (e-events-closed)))
 (declare-const event Event)
 
 ; The start box.
@@ -142,6 +145,11 @@
 ; A session.
 (declare-const chat Bool)            ; a chat, else a session started in a terminal (run.sh without --chat)
 (declare-const running Bool)         ; it runs
+(declare-const code-4404 Bool)       ; its events' WebSocket was closed with 4404: the server does not have it (WEB-349)
+(declare-const tab-resumes Bool)     ; its tab is going on to the session it has just resumed
+(define-fun events-closed () Bool (= event e-events-closed))
+(assert (=> (not events-closed) (not (or code-4404 tab-resumes))))
+(assert (=> code-4404 (not running)))
 (declare-const transcript Bool)      ; the run's home copy holds the agent's conversation
 (declare-const offered Bool)         ; its agent still offers the model it last ran with
 (declare-const role-model Bool)      ; its role sets a model for the group
@@ -196,6 +204,8 @@
 (outcome pick-answer (applied refused-400) pick)
 (outcome roles-json (unchanged) false)
 (outcome dropdown (shown left-out) (= event e-layout))
+(outcome events-socket (opened-anew none) events-closed)
+(outcome tab-says (no-such-session) (and events-closed code-4404 (not tab-resumes)))
 (outcome tab-shows (conversation attach-notice) (and (= event e-open) (or running (not chat))))
 (outcome session (keeps-running stopped-listed removed resumed ended-minus-1)
   (or (= event e-stop) (= event e-delete) (= event e-close-tab)
@@ -257,6 +267,7 @@
 (clause WEB-34@c481720a80ce (and (= event e-panel) group-defined) (plus opens-start-box))
 (clause WEB-167@c23afbdc49ef (and (= event e-board) runs-listed) (band shown))
 (clause WEB-308@917c3698c26a (and (= event e-board) run-on-project) (band-repo shown))
+(not-modelled WEB-345@2772b8f28aa5 "what the chat's header names of a group's run: a standalone fact, cannot conflict")
 (not-modelled WEB-168@df4a58e97c26 "how an ended run's window looks, its Resume by its record: a standalone fact, cannot conflict")
 (not-modelled WEB-169@bd28be440f73 "an order: a standalone fact, cannot conflict")
 (not-modelled WEB-170@a40d2b15e86a "the band's layout: a standalone fact, cannot conflict")
@@ -351,6 +362,15 @@
 (not-modelled WEB-283@60c2d7019caa "where a plugin's page is shown: a standalone fact, cannot conflict")
 (not-modelled WEB-284@6e0a67397a93 "how a plugin page's tab is reused: a standalone fact, cannot conflict")
 (not-modelled WEB-285@48bea66711eb "what a tab of an unknown session says: a standalone fact, cannot conflict")
+(not-modelled WEB-346@67f8e93a249e "what the events' WebSocket carries: a standalone fact, cannot conflict")
+(not-modelled WEB-347@b0833f78d17a "the events' WebSocket is kept from looking idle: a standalone fact, cannot conflict")
+(not-modelled WEB-348@32941d174b63 "when the server lets go of a closed tab's events: a standalone fact; that the session runs on is WEB-101's clause")
+(not-modelled WEB-349@0513d2dcafe7 "with which code the server says that it has no such session: the situation's code-4404")
+(not-modelled WEB-350@73b79da1bffd "how many tabs work at once: a standalone fact, cannot conflict")
+(clause WEB-351@c48ccb430c83 (and events-closed (not code-4404) running) (events-socket opened-anew))
+(clause WEB-351@c48ccb430c83 (and events-closed (not code-4404) (not running)) (events-socket none))
+(clause WEB-352@b368589d4297 (and events-closed code-4404) (events-socket none))
+(clause WEB-352@b368589d4297 (and events-closed code-4404 (not tab-resumes)) (tab-says no-such-session))
 (not-modelled WEB-84@92bb4a751046 "what kind of session the web UI starts: no outcome of the model (a session it starts is a chat)")
 (clause WEB-272@2b6f0ce88d77 (and (= event e-open) (not chat)) (tab-shows attach-notice))
 (clause WEB-133@d165c4ce77a2 (and (= event e-run-sh-chat) (not has-chat-mjs)) (run-sh refused))

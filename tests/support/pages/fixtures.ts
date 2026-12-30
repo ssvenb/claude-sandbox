@@ -15,28 +15,24 @@ export const state = (sessions: Session[], projects = ['demo'], groups: string[]
   ({ projects, groups, project_groups, roles: [], sessions });
 
 
-/** An EventSource (jsdom has none) the test speaks for: `sources` are those open, the latest last. */
-export class FakeEventSource {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSED = 2;
-  static sources: FakeEventSource[] = [];
-  readyState = FakeEventSource.CONNECTING;
+/** A WebSocket (jsdom's would connect) the test speaks for: `sockets` are those open or being opened, the latest last. */
+export class FakeWebSocket {
+  static sockets: FakeWebSocket[] = [];
   onmessage: ((e: MessageEvent<string>) => void) | null = null;
-  onerror: (() => void) | null = null;
+  onclose: ((e: CloseEvent) => void) | null = null;
   constructor(readonly url: string) {
-    FakeEventSource.sources.push(this);
+    FakeWebSocket.sockets.push(this);
   }
   close() {
-    this.readyState = FakeEventSource.CLOSED;
-    FakeEventSource.sources = FakeEventSource.sources.filter(s => s !== this);
+    FakeWebSocket.sockets = FakeWebSocket.sockets.filter(s => s !== this);
   }
   send(data: unknown) {
     this.onmessage?.(new MessageEvent('message', { data: typeof data === 'string' ? data : JSON.stringify(data) }));
   }
-  fail(closed: boolean) {
-    this.readyState = closed ? FakeEventSource.CLOSED : FakeEventSource.CONNECTING;
-    this.onerror?.();
+  /** It is lost, could not be opened (1006), or the server closed it with `code`. */
+  end(code = 1006) {
+    this.close();
+    this.onclose?.(new CloseEvent('close', { code }));
   }
 }
 

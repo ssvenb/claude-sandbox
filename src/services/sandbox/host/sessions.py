@@ -59,7 +59,7 @@ STATES = {"working", "idle", "question"}  # what a chat's agent says it is doing
 RS = b"\x1e"  # leads each chat event on a chat session's stdout; any other line is boot output
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x00-\x08\x0b-\x1f]")
 BOOT_LINES = 400  # of boot output kept for a client
-EVENTS = 20000  # chat events kept per session, the oldest dropped first
+EVENTS = 20000  # chat events kept per session, the oldest dropped first, but for a question that is open (SBX-61)
 BRIEF = 400  # characters of a value kept in a tool call's brief
 
 
@@ -396,6 +396,7 @@ class Session:
         self.plan = None  # what is kept of its run's plan (planned.py): no file's content
         self.tasks = []  # what its agent runs in the background right now
         self.ready, self.state = False, "idle"
+        self.asking = []  # the ids of the questions that are open: not answered, not dismissed, its agent waiting on them (SBX-61)
         self.waiting = []  # (event, command) of prompts typed before `ready`; once it has ended, of all that did not reach its agent
         # The lines its bridge has not confirmed, {n, command, event? (a prompt's id)}, the numbers counted from 1 (SBX-44); what was
         # sent of them on the holder's connection (gone_out), and what the last save holds (kept_to): no line goes before it is kept.
@@ -434,6 +435,7 @@ class Session:
         self.blocks = {e.get("id"): e for e in self.events if e["type"] == "text"}
         self.tools = {e.get("id"): e for e in self.events if e["type"] == "tool"}
         self.boot = self.events[-1] if self.events and self.events[-1]["type"] == "boot" else None
+        self.asking = [e.get("id") for e in self.events if e["type"] == "ask" and not e.get("done") and "answers" not in e]
         users = {e.get("id"): e for e in self.events if e["type"] == "user"}
         self.waiting = [(users.get(e.get("id"), e), command) for e, command in self.waiting]
         self.kept_to = self.numbered
@@ -486,10 +488,16 @@ class Session:
         """To every open page, and into the log when a page opened later needs it too."""
         if keep:
             self.events.append(event)
-            del self.events[:-EVENTS]
+            self._drop_oldest()
         for q in self.listeners:
             q.put(event)
         self.all.changed(self)
+
+    def _drop_oldest(self):
+        """Of the events the latest EVENTS kept, and before them each question that is open: the next daemon knows it by its event, and a
+        page opened later can answer it (SBX-61). Caller holds `lock`."""
+        if (over := len(self.events) - EVENTS) > 0:
+            self.events[:over] = [e for e in self.events[:over] if e["type"] == "ask" and e.get("id") in self.asking]
 
     def _take(self, e):
         """One event from the bridge (or a line of boot output). Caller holds `lock`."""
@@ -556,7 +564,8 @@ class Session:
             for ask in self.events:
                 if ask.get("type") == "ask" and ask.get("id") == e.get("id"):
                     ask["done"] = True
-            return self._tell(e)
+            self._tell(e)
+            return self._asks(e.get("id"), False)
         if kind == "turn":
             if isinstance(e.get("cost"), (int, float)):
                 self.cost = e["cost"]
@@ -567,6 +576,15 @@ class Session:
         if kind in ("hello", "progress"):
             return self._tell(e)
         self._tell(e, keep=True)  # user, ask, turn, notice, and whatever a bridge adds
+        if kind == "ask":
+            self._asks(e.get("id"), True)
+
+    def _asks(self, question, is_open):
+        """The question is open from now on, or no more; the status told where that changes it (SBX-61). Caller holds `lock`."""
+        before = self.status()
+        self.asking = [q for q in self.asking if q != question] + ([question] if is_open else [])
+        if self.status() != before:
+            self._tell({"type": "status", "state": self.status()})
 
     def _side(self, e):
         """One event of a side chat: kept with that chat, apart from the run's conversation, which
@@ -777,7 +795,7 @@ class Session:
                     self.lines.pop()
                     self.numbered -= 1
                 raise Failed(f"the message cannot be kept, and is not sent: {e.message}") from None
-            del self.events[:-EVENTS]
+            self._drop_oldest()
             self._tell(event)
             self._tell({"type": "status", "state": self.status()})
             self._go()
@@ -811,6 +829,7 @@ class Session:
                 for ask in self.events:
                     if ask.get("type") == "ask" and ask.get("id") == command.get("id"):
                         ask["answers"] = None if command.get("cancel") else command.get("answers")
+                self._asks(command.get("id"), False)
             if picked:  # what its next turn runs on, as its agent takes commands in order (the efforts are the model's)
                 self.info[command["type"]] = command.get("id", command.get("level"))
                 self.all.changed(self)
@@ -822,8 +841,9 @@ class Session:
         if self.ui == "terminal":
             return {"type": "terminal", "printed": base64.b64encode(self.printed(most, since)).decode(), "offset": self.offset,
                     "session": self.summary()}
-        return {"type": "snapshot", "events": self.events, "info": self.info, "todos": self.todos, "tasks": self.tasks,
-                "sides": list(self.sides.values()), "ready": self.ready, "status": self.status(), "session": self.summary()}
+        # Copies, as each event is added to in place: it is sent off once `lock` is let go, and what came by then follows it.
+        return {"type": "snapshot", "events": [dict(e) for e in self.events], "info": dict(self.info), "todos": self.todos, "tasks": self.tasks,
+                "sides": [{**side, "events": [dict(e) for e in side["events"]]} for side in self.sides.values()], "ready": self.ready, "status": self.status(), "session": self.summary()}
 
     def stop(self):
         if self.exit is not None:
@@ -868,13 +888,15 @@ class Session:
                 self.events.append({**event, "id": f"u{self.sent}", "undelivered": True})
 
     def status(self):
-        """starting until the agent is ready, then what its bridge says: working, idle, question.
+        """starting until the agent is ready, then question while one is open (SBX-61), else what its bridge says: working, idle, question.
         A terminal's says nothing of itself: it works for as long as it runs."""
         if self.exit is not None:
             return None
         if self.ui == "terminal":
             return "working"
-        return self.state if self.ready else "starting"
+        if not self.ready:
+            return "starting"
+        return "question" if self.asking else self.state
 
     def shown(self):
         """Its status as the page shows it, and the plugins' status commands are told it (on_status)."""
@@ -887,7 +909,7 @@ class Session:
         return {"id": self.id, "ui": self.ui, "run_id": self.run_id, "key": self.key, "meta": self.meta,
                 "started": self.started, "exit": self.exit, "status": self.shown(), "ready": self.ready,
                 "title": self.title, "tool": self.tool, "said": self.said, "cost": self.cost,
-                "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": self.info,
+                "context": self.context, "waiting": len(self.waiting), "todos": self.todos, "info": dict(self.info),
                 "lost": self.revive, "events": len(self.events),
                 "mirror": self.all.mirrored(self.id) if self.exit is None else None}
 

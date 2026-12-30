@@ -131,7 +131,7 @@ class Containers:
     (`log-<id>`), where its logs does."""
 
     def __init__(self, directory, events):
-        self.dir, self.lock, self.ran, self.events = directory, threading.Lock(), {}, events
+        self.dir, self.lock, self.ran, self.events, self.ending = directory, threading.Lock(), {}, events, []
 
     def of(self, cid, tty=False):
         with self.lock:
@@ -179,7 +179,9 @@ class Containers:
             for r in readers:
                 r.join(5)
             self.ended(cid, code if code >= 0 else 128 - code)
-        threading.Thread(target=over, daemon=True).start()
+        ending = threading.Thread(target=over, daemon=True, name=f"container {cid}")
+        ending.start()
+        self.ending.append(ending)
 
     def ended(self, cid, code):
         ran = self.of(cid)
@@ -203,6 +205,8 @@ class Containers:
     def stop(self):
         for cid in list(self.ran):
             self.signal(cid, signal.SIGKILL)
+        for ending in list(self.ending):
+            ending.join(20)  # how it ended is written: the directory may go
 
 
 def serve(on_create, directory=None):

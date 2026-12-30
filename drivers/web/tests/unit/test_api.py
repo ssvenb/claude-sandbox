@@ -2,7 +2,7 @@
 import ast
 import asyncio
 import json
-import time
+import threading
 import warnings
 from pathlib import Path
 
@@ -11,6 +11,7 @@ import pytest
 with warnings.catch_warnings():  # its httpx, which it would have be httpx2
     warnings.simplefilter("ignore")
     from starlette.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
 
 from api import app as api_app
 from api import chat as chat_api
@@ -30,7 +31,9 @@ from domain import (
     system,
 )
 from infra import paths
-from interfaces.driver.host import agents
+from interfaces.driver.host import Die, agents
+from interfaces.driver.host.sessions import Failed
+from acceptance.services import until
 
 
 class Chat:
@@ -131,7 +134,6 @@ def test_each_of_a_chats_commands_is_a_resource_of_its_own(api, method, path, bo
     ("POST", "/api/sessions/c1/messages", [1], 400, "body: Input should be a valid dictionary or object to extract fields from"),
     ("POST", "/api/sessions/c1/messages", {}, 400, "text: Field required"),
     ("POST", "/api/sessions/c2/messages", {"text": "x"}, 404, "no such session"),
-    ("GET", "/api/sessions/c2/events", None, 404, "no such session"),
     ("GET", "/api/nothing", None, 404, "Not Found"),
     ("POST", "/api/sessions/c1/interrupt/x", None, 404, "Not Found"),
     ("PUT", "/api/sessions/c1/model", {"id": "unlisted"}, 400, "the agent offers no model 'unlisted'"),  # WEB-218
@@ -160,25 +162,93 @@ def test_a_key_that_is_missing_is_a_bad_request(api, monkeypatch):
     assert got.status_code == 400 and "x" in got.json()["error"]
 
 
-def test_a_chats_events_are_its_snapshot_then_each_event_as_it_comes(api, monkeypatch):
-    def following():
-        yield {"event": {"type": "text", "text": "hello"}}
-        time.sleep(0.3)  # its end, after a keepalive or two
-        yield {"end": True}
-    monkeypatch.setattr(chat_api, "KEEPALIVE", 0.1)
-    api.chat.following = following()
-    got = api.get("/api/sessions/c1/events")
-    assert got.headers["Content-Type"].startswith("text/event-stream") and got.headers["Cache-Control"] == "no-cache"
-    blocks = got.text.split("\n\n")
-    assert blocks[:2] == ['data: {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}',
-                          'data: {"type": "text", "text": "hello"}']
-    assert ": keepalive" in blocks and api.chat.closed == 1  # let go of once it ended
+SNAPSHOT = {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}
 
 
-def test_an_ended_chats_events_are_its_snapshot_alone(api):
-    api.chat.exit = 0  # nothing follows: the daemon says it has ended at once
-    assert api.get("/api/sessions/c1/events").text == 'data: {"type": "snapshot", "events": [{"type": "user", "text": "hi"}]}\n\n'
+def closed_with(ws):
+    """The code the server closes it with, no message before."""
+    with pytest.raises(WebSocketDisconnect) as e:
+        ws.receive_json()
+    return e.value.code
+
+
+def test_WEB_346_a_chats_events_are_its_snapshot_then_each_event_as_it_comes(api):
+    api.chat.following = [{"event": {"type": "text", "text": "hello"}}, {"event": {"type": "turn"}}, {"end": True}]
+    with api.websocket_connect("/api/sessions/c1/events") as ws:
+        assert [ws.receive_json() for _ in range(3)] == [SNAPSHOT, {"type": "text", "text": "hello"}, {"type": "turn"}]
+        assert closed_with(ws) == 1000  # the page asks again and is told whether it ended or the daemon went
     assert api.chat.closed == 1
+
+
+def test_WEB_346_an_ended_chats_events_are_its_snapshot_alone(api):
+    api.chat.exit = 0  # nothing follows: the daemon says it has ended at once
+    with api.websocket_connect("/api/sessions/c1/events") as ws:
+        assert ws.receive_json() == SNAPSHOT and closed_with(ws) == 1000
+    assert api.chat.closed == 1
+
+
+def test_WEB_348_a_closed_tabs_events_are_let_go_though_nothing_happens(api):
+    over = threading.Event()
+
+    def following():
+        over.wait(20)
+        yield {"end": True}
+    api.chat.following = following()
+    try:
+        with api.websocket_connect("/api/sessions/c1/events") as ws:
+            assert ws.receive_json() == SNAPSHOT
+            ws.send_text("whatever a page says is passed over")
+            assert api.chat.closed == 0
+            ws.close()
+            assert until(lambda: api.chat.closed == 1, 5)
+    finally:
+        over.set()
+
+
+def test_WEB_349_of_no_such_session_the_handshake_is_accepted_and_closed_with_4404(api, monkeypatch):
+    with api.websocket_connect("/api/sessions/c2/events") as ws:
+        assert closed_with(ws) == 4404
+
+    def forgotten():
+        raise errors.NotFound("no such session")
+    monkeypatch.setattr(api.chat, "events", forgotten, raising=False)  # by the daemon, which this server has not heard yet
+    with api.websocket_connect("/api/sessions/c1/events") as ws:
+        assert closed_with(ws) == 4404
+
+
+@pytest.mark.parametrize("error", [Failed("the sandbox service does not answer"), Die("no record"), OSError("disk full")])
+def test_events_that_cannot_be_had_now_are_not_told_of_as_no_session(api, monkeypatch, error):
+    def fails():
+        raise error
+    monkeypatch.setattr(api.chat, "events", fails, raising=False)
+    with api.websocket_connect("/api/sessions/c1/events") as ws:
+        assert closed_with(ws) == 1011  # the page tries again (WEB-351)
+
+
+@pytest.mark.parametrize("said, code", [
+    (Failed("the sandbox service does not answer"), 1011),  # it may well have the session: the page tries again (WEB-351)
+    ({"id": "c2", "meta": {"project": "proj"}}, 1011),  # it has: this server hears of it in a moment
+    ({"id": "c2", "meta": {}}, 4404),  # no run of a project's or a group's: never one of this server's
+    (errors.NotFound("no such session"), 4404),
+])
+def test_WEB_349_a_session_this_server_has_not_heard_of_is_none_only_where_the_sandbox_service_says_so(api, monkeypatch, said, code):
+    """A server that starts before the sandbox service answers knows of no session yet, though they run."""
+    def ask(op, sid):
+        assert (op, sid) == ("get", "c2")
+        if isinstance(said, Exception):
+            raise said
+        return said
+    monkeypatch.setattr(sessions.daemon, "ask", ask)
+    state.sessions.clear()
+    with api.websocket_connect("/api/sessions/c2/events") as ws:
+        assert closed_with(ws) == code
+
+
+def test_WEB_349_a_session_deleted_here_is_none_though_the_sandbox_service_still_has_it(api, monkeypatch):
+    monkeypatch.setattr(sessions, "dropped", {"c2"})
+    monkeypatch.setattr(sessions.daemon, "ask", lambda op, sid: {"id": sid, "meta": {"project": "proj"}})
+    with api.websocket_connect("/api/sessions/c2/events") as ws:
+        assert closed_with(ws) == 4404
 
 
 def test_an_event_for_a_server_that_has_gone_is_dropped():

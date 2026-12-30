@@ -43,6 +43,7 @@ package = false  # an application run from its checkout (run.sh, the drivers' pr
 norecursedirs = [".git", ".[!g]*", "build", "dist", "node_modules", "lab", "research", "spec"]  # everything else: each component's tests/, .github's among them (so no plain ".*"), and the shared ones; spec/ by its own job
 pythonpath = ["tests"]  # its support package
 addopts = ["--import-mode=importlib"]  # the same file name may be a unit and an integration test
+tmp_path_retention_policy = "failed"  # a passing test's directory goes when the test ends, not with a later run's cleanup (#537)
 
 [tool.ruff.lint]
 # ruff's own default rule set, spelled out so a user or global ruff config cannot change what is checked.

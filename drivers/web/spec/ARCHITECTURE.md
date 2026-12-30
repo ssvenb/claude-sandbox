@@ -88,13 +88,13 @@ Its networks:
 
 ```
  request, from the web server → front.py (guard · plugin servers · demo subdomains)
-         → api/     HTTP only; shapes in api/models.py → web/src/api/schema.ts (generated)
+         → api/     HTTP only, but for the events' WebSocket; shapes in api/models.py → web/src/api/schema.ts (generated)
          → domain/  plain Python, no HTTP; shared state in domain/state.py; the settings asked for here
          → infra/   where the checkout and the built pages are
          → driver interface
 ```
 
-The API lives under `/api` (`/api/openapi.json`, `/api/docs`), as JSON in and out; an error is `{"error": …}` with status 400, 404, 405, 409 or 500.
+The API lives under `/api` (`/api/openapi.json`, `/api/docs`), as JSON in and out; an error is `{"error": …}` with status 400, 404, 405, 409 or 500. The exception is a session's `events`, a WebSocket (WEB-346), which says with the close code 4404 that there is no such session (WEB-349).
 Resources are `state`, `projects`, `sessions` (with `events`, `messages`, `model`, `effort`, `questions`, `tasks`, `sides` and plugin `commands`), `roles`, `groups`, `settings`, `auth`, `agents/<name>/sign-in` and `server` (the commit it runs and the commands that update it, WEB-335).
 
 It runs in [its container](#the-web-uis-container) behind the web server, which has the pages, and has no file of the user's: its `domain/` asks the sandbox service for the settings, through the driver interface's `settings` (USR-19).

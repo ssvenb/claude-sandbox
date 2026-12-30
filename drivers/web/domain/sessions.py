@@ -206,12 +206,29 @@ TERMINAL = ("This session runs in a terminal, started there with run.sh: attach 
 dropped = set()  # the ids of the sessions this server deleted (drop()), until the daemon says they are gone
 
 
+def ours(summary):
+    """Whether it is one of this server's: a run of a project or of a project group (else another kind of driver's), and none
+    that this server deleted, which the daemon may still speak of on its way out."""
+    meta = summary.get("meta") or {}
+    return bool(meta.get("project") or meta.get("group")) and summary["id"] not in dropped
+
+
+def find(sid):
+    """The session of that id. NotFound only where the daemon has none either: a server that has just started may not have
+    heard of its sessions yet, which run on (Failed, until it has)."""
+    with state.lock:
+        s = state.sessions.get(sid)
+    if s is None:
+        if ours(daemon.ask("get", sid)):
+            raise held.Failed(f"session {sid} is not heard of yet")
+        raise errors.NotFound("no such session")
+    return s
+
+
 def take(summary):
     """The mirror of a session the daemon says there is, new or known. Caller holds `lock`.
-    None for one that is no run of a project or of a project group (another kind of driver's), and
-    for one this server deleted, which the daemon may still speak of on its way out."""
-    meta = summary.get("meta") or {}
-    if not (meta.get("project") or meta.get("group")) or summary["id"] in dropped:
+    None for one that is not ours()."""
+    if not ours(summary):
         return None
     s = state.sessions.get(summary["id"])
     if s is None:
@@ -375,6 +392,13 @@ def start(project, kind, run_id, task=None, images=None, role=None, branch=None,
         run_id = secrets.token_hex(3)
     elif kind != "resume" or not RUN_ID.fullmatch(run_id or ""):
         raise ValueError("kind must be run, or resume with a 6-hex-char run_id")
+    with state.lock:
+        live = [s for s in state.sessions.values() if (s.project, s.group, s.run_id) == (project, group, run_id) and s.exit is None]
+    for s in live:  # as the daemon has it now: a page may have heard of its end before this server did
+        try:
+            s.taken(daemon.ask("get", s.id))
+        except errors.NotFound:  # forgotten by another driver meanwhile
+            pass
     with state.lock:
         ended = None
         for s in list(state.sessions.values()):

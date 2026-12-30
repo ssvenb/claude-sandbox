@@ -23,6 +23,14 @@
       {
         "event": "github.pr.commented",
         "message": "{reviewer} commented on pull request #{number} (branch {branch}) at head commit {head}."
+      },
+      {
+        "event": "github.branch.ci-passed",
+        "message": "CI passed on branch {branch}, head commit {head}: {url}"
+      },
+      {
+        "event": "github.branch.ci-failed",
+        "message": "CI failed on branch {branch}, head commit {head}: {url}"
       }
     ],
     "groupSettings": {

@@ -3,8 +3,8 @@ import asyncio
 import json
 import threading
 
-from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
+from domain import errors, sessions
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from api import models as m
 from api.common import Route, dumps, session, tell
@@ -12,11 +12,11 @@ from api.common import Route, dumps, session, tell
 router = APIRouter(route_class=Route)
 
 
-KEEPALIVE = 15  # seconds between keepalives on a chat's events: how soon a closed tab is let go
+NO_SUCH_SESSION = 4404  # what the events' WebSocket is closed with where there is none (WEB-349)
 
 
 class Listener:
-    """A page's event stream: fed by the session's threads, read in the server's event loop."""
+    """A page's WebSocket: fed by the session's threads, read in the server's event loop."""
 
     def __init__(self):
         self.loop, self.q = asyncio.get_running_loop(), asyncio.Queue()
@@ -28,39 +28,47 @@ class Listener:
             pass
 
 
-@router.get("/api/sessions/{sid}/events", response_class=StreamingResponse)
-async def get_events(sid: str):
-    """A chat's events, as server-sent events: the conversation so far in one snapshot, then each
-    event as it comes."""
-    s = session(sid)
+@router.websocket("/api/sessions/{sid}/events")
+async def events(ws: WebSocket, sid: str):
+    """A chat's events, a message each: the conversation so far in one snapshot, then each event as it
+    comes. What keeps a proxy from timing it out are the server's pings (main.py)."""
+    await ws.accept()  # whatever is said of the session: a page is not told why a handshake was refused
     listener = Listener()
-    # The snapshot and what follows it come from the session daemon in one step, so no event is
-    # lost or doubled; a thread hands them on, as reading them blocks.
-    snapshot, following, attached = await asyncio.to_thread(s.events)
-    first = json.dumps(snapshot)
+    try:
+        # The snapshot and what follows it come from the session daemon in one step, so no event is
+        # lost or doubled; a thread hands them on, as reading them blocks.
+        snapshot, following, attached = await asyncio.to_thread(lambda: sessions.find(sid).events())
+    except errors.NotFound:
+        return await ws.close(NO_SUCH_SESSION)
+    except errors.UNANSWERED:  # the page tries again
+        return await ws.close(1011)
 
     def relay():
         for message in following:
             if "event" in message:
                 listener.put(message["event"])
         listener.put(None)  # it ended, or the daemon went: the page asks again and is told which
-    threading.Thread(target=relay, daemon=True).start()
 
-    async def stream():
+    async def send():
         try:
-            yield f"data: {first}\n\n"
-            while True:
-                try:
-                    event = await asyncio.wait_for(listener.q.get(), KEEPALIVE)
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"  # what keeps a proxy from timing it out
-                    continue
-                if event is None:
-                    break
-                yield f"data: {json.dumps(event)}\n\n"
-        finally:  # the stream ended, or its tab was closed
-            attached.close()
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+            await ws.send_text(json.dumps(snapshot))
+            while (event := await listener.q.get()) is not None:
+                await ws.send_text(json.dumps(event))
+            await ws.close()
+        except WebSocketDisconnect:  # the page went meanwhile
+            pass
+
+    async def gone():
+        while (await ws.receive())["type"] != "websocket.disconnect":  # a page says nothing on it
+            pass
+    tasks = [asyncio.create_task(send()), asyncio.create_task(gone())]
+    try:
+        threading.Thread(target=relay, daemon=True).start()
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:  # it ended, or its tab was closed
+        for task in tasks:
+            task.cancel()
+        attached.close()
 
 
 @router.post("/api/sessions/{sid}/messages", response_model=m.Ok)

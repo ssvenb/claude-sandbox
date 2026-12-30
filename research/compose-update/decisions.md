@@ -7,15 +7,20 @@ Decided on 2026-12-30, after the PoCs, and relayed to the researcher by the orch
 | # | Decided | Instead of |
 |---|---|---|
 | 1 | **Mounts from disk, nothing published.** `install-host.sh` still writes the compose file | publishing the file (level 2) |
-| 1a | **A fixed version tag for each release, never moved; the images update with the compose file.** Made more exact by 1b to 1e, in which a bugfix comes without a new compose file | the one moving tag `main`, given up after [lab/050](../../lab/050-main-tag/README.md) (f) |
+| 1a | **A fixed version tag for each release, never moved; the images update with the compose file.** Made more exact by 1b to 1i, in which a bugfix comes without a new compose file | the one moving tag `main`, given up after [lab/050](../../lab/050-main-tag/README.md) (f) |
 | 1b | **The compose file that `install-host.sh` writes from a release's archive names the version** | a variable or `.env` |
 | 1c | **`install-host.sh` runs `docker compose up -d` itself at its end** | a command of its own after it (our recommendation until then) |
 | 1d | **Versions are `<major>.<minor>.<bugfix>`**, [in the user's words](#the-versions) | the workflow's run number (our recommendation until then) |
 | 1e | **CI sets them:** the major by hand, the minor for changes to interface directories, the bugfix otherwise | |
-| 2 | **The registry's price is accepted**: whoever can write to it gets the sandbox and its secrets at the next update, but not the host. Said when the images were to come by a moving tag | nothing for the registry's writer, as today |
+| 1f | **Two tags for each image:** `X.Y.Z`, fixed, and `X.Y`, moved to the newest bugfix. **The file names `X.Y`, without a digest**, with `pull_policy: always`. A host can be pinned by hand | "tag and digest", said before the scheme: [no bugfix could arrive](findings/09-version-on-host.md#digest) |
+| 1g | **`docker compose up -d` is automatic enough** for a bugfix | fetching in the background |
+| 1h | **What makes a minor: [the list](findings/10-interfaces.md#list), and the minor raised by hand** for what it cannot see. Every fix of the broker is a minor. No guard test, no check in the image | |
+| 1i | **The first release is `0.1.0`** | `1.0.0`, our proposal |
+| 2 | **The registry's price is accepted**: whoever can write to it gets the sandbox and its secrets at the next update, but not the host. Said for the tag `main`, and again for a bugfix by the tag `X.Y` (1f) | nothing for the registry's writer, as today |
 | 3 | **The stack's systemd unit goes. No systemd unit of ours remains except the Docker broker's two** | |
 | 4 | **Dropped:** the message naming who holds a taken port (STK-17), and the removal of foreign containers with our project's label (SEC-121) | keeping them, about 35 lines |
 | 5 | **Late published address: neither the sysctl line nor the broker's loop. The web server's container starts last** | |
+| 6 | **No trial on a real machine beforehand.** The [`docker-init` fault](#docker-init) stays open | our advice to try it first |
 
 **The user's words on 1a:** "I changed my mind, introduce version tags, the images update with the compose file. Can we automate versions in CI/CD?" Offered a moving tag for each compose-file version, a fixed tag for each release, or both, the user chose "Fixed tag per release", knowing that an update is then two steps or one command with the version in it,
 and that how the host learns the new version still has to be designed and tried.
@@ -29,15 +34,12 @@ and that how the host learns the new version still has to be designed and tried.
 
 **On 1e:** "major: has to be set manually; minor: changes to interface directories (we might have to extract them for some components); bugfix: if none of the above apply".
 
-**Not decided: the digest.** Asked whether the file should name each image's digest beside its tag, the user answered "yes, tag and digest", **before** giving this scheme. With a digest in the file no bugfix can arrive without a new file. [The conflict and the ways through it](findings/09-version-on-host.md#digest).
+**Taken as defaults**, to which the user did not object:
 
-**Still open**, each with our recommendation:
+- People learn of a new version by GitHub's mails for releases: no code, and no line in the web UI.
+- Old images stay until somebody runs `docker image prune`. The plain command leaves a minor's, which keep their names; [what removes them](findings/09-version-on-host.md#what-else-touches-the-images).
 
-- **Which tags CI publishes, and which the file names**: [compared](findings/08-release-numbers.md#tags).
-- **How a bugfix is fetched**, and what "automatically" can mean: [ways](findings/09-version-on-host.md#automatic).
-- **What counts as an interface**, and what has to be extracted: [the list](findings/10-interfaces.md#list).
-- **The digest**, above.
-- **How somebody learns of a new minor**: [ways](findings/09-version-on-host.md#learning).
+**Nothing else is decided.** How CI's program works the versions out, the one small extraction, `--pull missing` for `install.sh` and the order of the migration are our proposals.
 
 <a id="carries-over"></a>
 ## What the PoCs show of the decided path, and what not
@@ -64,7 +66,7 @@ Two PoCs ran before decisions 1a to 1e: 040 to 049 with a published file and dig
 
 - **Cause unknown.** It came at a first start too, so it needs no moved tag. Whether the nested sandbox makes it is not known.
 - **Untested whether running the command again helps.**
-- It matters more now, since a minor makes all containers anew. **A run on a real machine would settle it.**
+- It matters more now, since a minor makes all containers anew. A run on a real machine would settle it; **the user goes on without one**, so it stays open.
 
 ## What the decided path asks for besides
 

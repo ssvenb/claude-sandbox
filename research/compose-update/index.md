@@ -9,9 +9,9 @@ advice for root's unit ([05, R1](../compose-stack/findings/05-who-runs-compose.m
 
 **The user has decided** ([decisions](decisions.md)): the stack's mounts come from disk, no compose file is published, and **versions are `<major>.<minor>.<bugfix>`**. The major is set by hand; a minor changes an interface and needs a new compose file; a bugfix needs none. The file that `install-host.sh` writes names the version, and `install-host.sh` ends with `docker compose up -d`.
 
-**We recommend** ([options](options.md#recommendation)), for the user to decide:
+**Decided since, in the form that we had recommended** ([options](options.md#recommendation)):
 
-- **Two tags for each image**: `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. The file names `1.4` ([08](findings/08-release-numbers.md#tags)).
+- **Two tags for each image**: `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. The file names `1.4` ([08](findings/08-release-numbers.md#tags)). The first release is `0.1.0`.
 - **A bugfix is this one command**, which fetches by itself since the file says `pull_policy: always` ([09](findings/09-version-on-host.md#automatic)). A restart or a boot fetches nothing, and nothing can in the background.
 
 ```bash
@@ -20,10 +20,10 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 
 - **A minor or major** is the newest archive and `install-host.sh`; `./install.sh` too for whoever uses `run.sh`.
 - **A minor is a change in a list of nine entries**: what `install-host.sh` puts on the host, and the services' contracts. **`src/interfaces/` is not that list.** Extracted has to be one table of about 25 lines ([10](findings/10-interfaces.md)).
-- **No digest in the file**: with one no bugfix arrives. [The conflict](findings/09-version-on-host.md#digest) is the user's to decide.
+- **No digest in the file**: with one [no bugfix arrives](findings/09-version-on-host.md#digest). A host can be pinned by hand.
 - **The balance:** about −215 lines against today; −200 with `main`, −240 with one counter for all releases.
 
-**The weak places:** a host on `1.4` gets no security updates once `1.5` is out, and is not told by the command. And a change in the form of an answer shows in no path; its author has to raise the minor by hand.
+**The weak places:** a host on `1.4` gets no security updates once `1.5` is out, and is not told by the command. And a change in the form of an answer, in a chat event or inside an argument that a contract gives as `object` shows in no path; its author has to raise the minor by hand. No test and no check watches over that, by decision.
 
 What else holds:
 
@@ -36,9 +36,9 @@ What else holds:
 
 ## Open
 
-- **For the user:** [eight questions](options.md#questions), the first of most weight: is the digest given up, so that a bugfix can arrive by one command?
+- **For the user:** nothing. [The questions and answers](options.md#questions).
 - **A web UI at an address that comes late**: its container starts last, decided and shown ([lab/051](../../lab/051-web-server-last/README.md)). After a boot at which the address comes late, the web UI stays down until the command is run again.
-- **[A fault that nobody has explained](decisions.md#docker-init)**: two or three times one container did not start. A run on a real machine would settle it.
+- **[A fault that nobody has explained](decisions.md#docker-init)**: two or three times one container did not start. A run on a real machine would settle it; the user goes on without one.
 - **Untested besides:** an installation from a clone, a migration while a run is open, a real machine; ASM-61 to ASM-64.
 
 ## Pages

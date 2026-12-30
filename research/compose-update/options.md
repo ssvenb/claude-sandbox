@@ -2,7 +2,7 @@
 
 # Options and recommendation
 
-**Decided** ([decisions](decisions.md)): mounts from disk, no published file, **versions `<major>.<minor>.<bugfix>`: the compose file names the version, `install-host.sh` brings the stack up at its end, and a bugfix needs no new file**. What is open of it is worked out in [08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md) and [10](findings/10-interfaces.md), and recommended [below](#recommendation).
+**Decided** ([decisions](decisions.md)): mounts from disk, no published file, **versions `<major>.<minor>.<bugfix>`: the compose file names the version, `install-host.sh` brings the stack up at its end, and a bugfix needs no new file**. The file names the moving tag `X.Y`, without a digest. It is worked out in [08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md) and [10](findings/10-interfaces.md), and summed up [below](#recommendation).
 
 The table compares the levels as they stood before that. The decided path is none of its columns: nearest is "Today", without the unit, with the images from the file.
 
@@ -46,7 +46,7 @@ The user's aim is that this change makes the project simpler, and that no system
 <a id="who-becomes-root"></a>
 ## The price: what the registry's writer gets
 
-**Decided: the price of level 1 is accepted**, when the images were to come by a moving tag. A bugfix that arrives by a command has the same price. A digest would take it away, and the bugfix with it ([09](findings/09-version-on-host.md#digest)). Level 2 was not chosen because the PoC showed that publishing the file [adds more logic than it removes](#balance); the user gave no word on its price. One command that fetches the newest takes what the registry says at that moment. **Both level 1 and level 2 cost security against today**; level 2 costs more.
+**Decided: the price of level 1 is accepted**, when the images were to come by a moving tag. A bugfix that arrives by a command has the same price. **Decided for that too.** A digest would take it away, and the bugfix with it ([09](findings/09-version-on-host.md#digest)). Level 2 was not chosen because the PoC showed that publishing the file [adds more logic than it removes](#balance); the user gave no word on its price. One command that fetches the newest takes what the registry says at that moment. **Both level 1 and level 2 cost security against today**; level 2 costs more.
 
 | | Whoever writes our registry, and nothing else, gets |
 |---|---|
@@ -62,12 +62,12 @@ The user's aim is that this change makes the project simpler, and that no system
 <a id="recommendation"></a>
 ## Recommendation, without OpenShell
 
-The scheme is the user's; this form of it is ours to propose:
+The scheme is the user's, and so is by now this form of it ([decisions](decisions.md)):
 
 - **Each image has two tags:** `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. **The file names `1.4`, without a digest**, and says `pull_policy: always`.
 - **CI works the version out** from the last GitHub release and the files changed since. `VERSION`, one line, raises the major by hand.
-- **A minor is a change below [a list of nine entries](findings/10-interfaces.md#list)**: what `install-host.sh` puts on the host, and the services' contracts. One small extraction, the jobs' kinds.
-- **No further guard.**
+- **A minor is a change below [a list of nine entries](findings/10-interfaces.md#list)**: what `install-host.sh` puts on the host, and the services' contracts. One small extraction, the jobs' kinds. What the list cannot see, the author raises by hand.
+- **No further guard.** The first release is `0.1.0`.
 
 **A bugfix:**
 
@@ -77,7 +77,7 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
 
 **A minor or a major:** the newest archive, `sudo ./install-host.sh --user NAME`, which ends with the command above; and `./install.sh` for whoever uses `run.sh` ([in full](findings/09-version-on-host.md#commands)).
 
-| | The tag `main` (withdrawn) | One counter for all releases (our advice before) | **The user's versions, as recommended** |
+| | The tag `main` (withdrawn) | One counter for all releases (our advice before) | **The user's versions (decided)** |
 |---|---|---|---|
 | A security update | one command | archive, `install-host.sh` | **one command** |
 | A release that changes the file | the same command, **and it breaks** | archive, `install-host.sh` | archive, `install-host.sh` |
@@ -116,7 +116,7 @@ flowchart LR
 
 - **Nothing updates by itself.** Without a unit, a timer or a container with Docker's socket somebody has to run the command. A restart or a boot is not enough.
 - **`1.4` gets no security updates once `1.5` is out**, and the command does not say so.
-- **The rule for minors goes by paths.** It calls some changes a minor that are none (a comment in a contract), and does not see a change in the form of an answer.
+- **The rule for minors goes by paths.** It calls some changes a minor that are none (a comment in a contract), and does not see a change in the form of an answer, a chat event or a field inside an argument.
 - **A minor restarts the whole stack.** Open runs go on, by what lab/050 showed for each image; all at once is untested (ASM-94).
 - The registry's writer gets the sandbox and its secrets at the next bugfix.
 - At a minor, and at a bugfix of the web server, without the web UI's address there (a VPN that is down) the web UI is down until the command is run again ([lab/051](../../lab/051-web-server-last/README.md)).
@@ -131,18 +131,20 @@ flowchart LR
 anew, or thrown away, by such a move. [Why](findings/06-openshell.md).
 
 <a id="questions"></a>
-## Questions only the user can answer
+## The questions, answered
 
-| # | Question | Our recommendation |
+| # | Question | The user's answer |
 |---|---|---|
-| 1 | **The digest: do you give it up, so that a bugfix can arrive by one command?** With it nobody who writes our registry gets anything, but every security update is a new archive and `install-host.sh`. [Compared](findings/09-version-on-host.md#digest) | give it up; whoever wants can pin a host by hand |
-| 2 | **Is `docker compose up -d` automatic enough?** With `pull_policy: always` in the file that command fetches the newest bugfix. A restart or a boot does not, and nothing within your decisions can fetch in the background. Its price: the command needs the registry each time | yes |
-| 3 | **Is [the list](findings/10-interfaces.md#list) what you mean by interface directories?** It is what `install-host.sh` installs (all of the broker, a fix inside it too) and the services' contracts, not `src/interfaces/`. Only the jobs' kinds need extracting | yes |
-| 4 | **Is it enough that an author raises the minor by hand where the form of an answer or a chat event changes?** No path shows that. The other way is to write those forms down, for more than 50 ops of one service alone | yes, by hand |
-| 5 | **How should somebody learn of a new minor?** Until it is installed the host gets no security updates. [Ways](findings/09-version-on-host.md#learning) | GitHub's mail for releases, and the version shown in General (about 3 lines) |
-| 6 | **Is the first release `1.0.0`**, with the change to this scheme and its migration? | yes |
-| 7 | **May old images stay until somebody removes them by one command?** | yes |
-| 8 | **Can somebody try it once on a real machine?** That alone settles [the unexplained fault](decisions.md#docker-init) | yes, before the migration |
+| 1 | Is the digest given up, so that a bugfix can arrive by one command? | **yes**; a host can be pinned by hand |
+| 2 | Is `docker compose up -d` automatic enough? | **yes** |
+| 3 | Is [the list](findings/10-interfaces.md#list) what is meant by interface directories? | **yes**, every fix of the broker being a minor |
+| 4 | Is it enough that an author raises the minor by hand for what the list cannot see: **the fields inside an argument**, the form of an answer, a chat event? | **yes**: no guard test, no check in the image |
+| 5 | How does somebody learn of a new minor? | GitHub's mails for releases (default) |
+| 6 | What is the first release? | **`0.1.0`** |
+| 7 | May old images stay? | until somebody runs `docker image prune` (default) |
+| 8 | Is it tried on a real machine first? | **no**; [the unexplained fault](decisions.md#docker-init) stays open |
+
+None is left open.
 
 For the owner to do, once: switch on "Enable release immutability" in the repository's settings when CI makes a release each time.
 

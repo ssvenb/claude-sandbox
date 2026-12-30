@@ -2,11 +2,11 @@
 
 # How CI sets the versions, and which tags it publishes
 
-The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, and on what sets each part. It takes the place of the workflow's run number, which this page recommended before. How CI does it is open; this page works it out. Code at `3fe72bbc`, sources accessed 2026-12-30.
+The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, and on what sets each part. It takes the place of the workflow's run number, which this page recommended before. **Decided since:** the two tags below, the file naming the moving one, the first release `0.1.0`. How CI's program does it is this page's proposal. Code at `3fe72bbc`, sources accessed 2026-12-30.
 
 ## In short
 
-- **Two tags for each image (recommended).** `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. The compose file names `1.4`.
+- **Two tags for each image (decided).** `1.4.2`, which stays, and `1.4`, which CI moves to the newest bugfix. The compose file names `1.4`.
 - **CI works the version out** from the last GitHub release and the files changed since. Nobody keeps a number but the major's, one line in a file.
 - **A minor is a change below one short list of paths** ([10](10-interfaces.md)). Everything else is a bugfix; where nothing that anybody installs has changed there is no release.
 - **CI gets about 45 lines shorter**, by a release of its own each time in place of one archive that is swapped.
@@ -16,7 +16,7 @@ The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, 
 
 | The file names | A bugfix reaches the host | A minor reaches it by accident | Verdict |
 |---|---|---|---|
-| **`1.4`, moved to each bugfix** | by a command, no new file | **no**: it is `1.5` | **recommended**; the plain reading of the user's words |
+| **`1.4`, moved to each bugfix** | by a command, no new file | **no**: it is `1.5` | **decided**; the plain reading of the user's words |
 | `1.4.2`, fixed | only with a new file, or by hand | no | goes against "needs no docker compose update" |
 | `1`, or `main` | by a command | **yes**: new images on an older file, [lab/050](../../../lab/050-main-tag/README.md) (f) | what the user has given up |
 | `1.4` and a digest | **not at all**: the digest wins ([F11](../experiments/fixed-tags.md#f11)) | no | [the conflict](09-version-on-host.md#digest) |
@@ -45,7 +45,7 @@ All of it in one job after the images, in place of today's `archive`:
 
 1. **The last version** is the latest GitHub release's name (`gh release view`). No file and no counter in the repository holds it.
 2. **What has changed** is `git diff --name-only 1.4.2 HEAD`, so a release that failed is made good by the next one: its changes are still in the difference.
-3. **`VERSION`**, a file of one line at the repository's root, says the least that the next release is to be: `1.0`. **Written to `2.0` by hand, in the pull request that is the refactoring, it makes the major.** The same file raises the minor by hand where the paths do not show it, and costs nothing more.
+3. **`VERSION`**, a file of one line at the repository's root, says the least that the next release is to be. **It begins with `0.1`. Written to `1.0` by hand, in the pull request that is the refactoring, it makes the major.** The same file raises the minor by hand where the paths do not show it, and costs nothing more.
 4. **The order:** the tags `1.4.3` on all four images, then the GitHub release with the archive, then the tag `1.4` on all four. Each tag is made in the registry alone, by `docker buildx imagetools create --prefer-index=false` ([F1](../experiments/fixed-tags.md#f1)).
    Cut short before the release, nothing counts and the number is used again. Cut short after it, the images differ from `1.4`, so the next run makes a bugfix that repairs it.
 5. **One at a time:** `concurrency` with a group of its own for this job, so that a push and a weekly build cannot take the same number ([gh-concurrency]).
@@ -79,12 +79,12 @@ Today `images.py unpushed` stops that (CI-56). **Recommended:** the weekly job l
 
 | Push | Listed paths changed | Would be |
 |---|---|---|
-| `e11ef753` | 38, the whole stack | 1.0.0 |
-| `6bd69b6b` | none; `src/orchestration/host/stack.py`, which `install.sh` runs | 1.0.1 |
+| `e11ef753` | 38, the whole stack | 0.1.0 |
+| `6bd69b6b` | none; `src/orchestration/host/stack.py`, which `install.sh` runs | 0.1.1 |
 | `d72fb39b` | none, `.github/` alone | no release |
-| `fc560300` | `src/broker/sandbox_api.py` | **1.1.0** |
-| `0935e14b` | the seven `contract.py`, **in a comment alone** | **1.2.0** |
-| `3fe72bbc` | none; services, web driver and pages | 1.2.1 |
+| `fc560300` | `src/broker/sandbox_api.py` | **0.2.0** |
+| `0935e14b` | the seven `contract.py`, **in a comment alone** | **0.3.0** |
+| `3fe72bbc` | none; services, web driver and pages | 0.3.1 |
 | `9a8da86f`, `5241e49c` | none | no release |
 
 Two minors and two bugfixes in two days. **One of the minors was needless**: paths cannot tell a comment from a change. That costs an `install-host.sh` too many and breaks nothing. A small sample, of busy days.
@@ -129,7 +129,7 @@ With the run number it was about −67: the scheme costs some 22 lines in CI. It
 - **`install-host.sh` refuses by what it finds on the machine**, as it does today for the broker of an earlier version (MIG-02), not by comparing numbers. No new logic.
 - Nothing else. In particular CI does not judge what "changes the architecture": a person writes `VERSION`.
 
-The change that this topic is about, with its migration, would be the first release, `1.0.0` (our proposal).
+The change that this topic is about, with its migration, is the first release, **`0.1.0`** (decided). The rules are the same below `1.0.0`. The first major, `1.0.0`, comes when a person writes it.
 
 ## Assumptions
 

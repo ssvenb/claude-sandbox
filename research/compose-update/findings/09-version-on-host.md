@@ -2,14 +2,14 @@
 
 # The version on the host, and how each kind of update goes
 
-[Decided](../decisions.md): the compose file that `install-host.sh` writes from a release's archive names the version; `install-host.sh` runs `docker compose up -d` itself at its end; versions are `<major>.<minor>.<bugfix>`, and a bugfix needs no new compose file. How that fits together is worked out here. What is tried is in [fixed-tags.md](../experiments/fixed-tags.md); the rest is **inference** from the code at `3fe72bbc` and the PoCs.
+[Decided](../decisions.md): the compose file that `install-host.sh` writes from a release's archive names the version; `install-host.sh` runs `docker compose up -d` itself at its end; versions are `<major>.<minor>.<bugfix>`, and a bugfix needs no new compose file. **Since then also decided:** the file names `X.Y` without a digest, `pull_policy: always`, and `docker compose up -d` is automatic enough. How that fits together is worked out here. What is tried is in [fixed-tags.md](../experiments/fixed-tags.md); the rest is **inference** from the code at `3fe72bbc` and the PoCs.
 
 ## In short
 
-- **The file names `1.4`, with `pull_policy: always` (recommended).** Then the plain `docker compose up -d` is the bugfix update, and `install-host.sh` ends with the same command.
+- **The file names `1.4`, with `pull_policy: always` (decided).** Then the plain `docker compose up -d` is the bugfix update, and `install-host.sh` ends with the same command.
 - **"Automatically" goes as far as that command.** Nothing fetches in the background, and **restarting is not enough**: neither a boot, nor Docker's restart, nor `docker compose restart` fetches or exchanges anything.
 - **A bugfix makes anew only the containers whose image changed. A minor makes all 12 anew.**
-- **No digest beside `1.4`:** with one, no bugfix ever arrives.
+- **No digest beside `1.4` (decided):** with one, no bugfix ever arrives.
 - **Somebody has to learn of a minor**, since `1.4` gets no more fixes from then on, and the command does not say so.
 
 <a id="commands"></a>
@@ -42,7 +42,7 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 | | Fetches the newest bugfix? | |
 |---|---|---|
 | `up -d --pull always` | yes | lab/050 (a). To be remembered |
-| **`up -d`, with `pull_policy: always` in the file** | **yes** ([F9](../experiments/fixed-tags.md#f9)) | **recommended**. No line more: the template has `pull_policy: never` today |
+| **`up -d`, with `pull_policy: always` in the file** | **yes** ([F9](../experiments/fixed-tags.md#f9)) | **decided**. No line more: the template has `pull_policy: never` today |
 | `up -d` without either | **no**: the machine has a `1.4` ([F8](../experiments/fixed-tags.md#f8)) | |
 | `install-host.sh` | yes, by its last command | |
 | `docker compose restart`, `docker restart`, `systemctl restart docker`, a boot | **no** ([F8](../experiments/fixed-tags.md#f8), lab/050 (c)) | they start the containers there are. **"Just by restarting the docker stack" does not do it** |
@@ -63,7 +63,7 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 | **The runs' image** | the broker takes the `jobs` container's, 2 lines (lab/050 (e)). A new run then has the bugfix that the stack has, not one that is only in the registry |
 | **A clone** | has no version, so its file has the bare names of the images built there. Its update stays `git pull` and `./install.sh`, with `install-host.sh` where the file changed (STK-09) (ASM-97) |
 | **The registry away, or a tag not there** | exit 1, naming the image, no container touched ([F6](../experiments/fixed-tags.md#f6), lab/050 (d)) |
-| **Old images** | a bugfix takes the name `1.4` from the older image, and `docker image prune` removes it. A minor leaves the images of `1.4` with their name: `sudo docker image prune -a --filter label=claude-sandbox.host-image` ([F4](../experiments/fixed-tags.md#f4)) |
+| **Old images** | they stay until somebody runs `docker image prune` (taken as a default). **The plain command removes a bugfix's**, which have lost the name `1.4` to the newer image. **It leaves a minor's**, which keep theirs: for these it takes `sudo docker image prune -a --filter label=claude-sandbox.host-image` ([F4](../experiments/fixed-tags.md#f4)) |
 
 <a id="back"></a>
 **Going back.** To an older minor: its archive and `install-host.sh`, which brings that minor's newest bugfix. To an older bugfix: [pin it](#pin). Untested, and nothing says that older services can read what newer ones have stored.
@@ -74,17 +74,19 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 **Not by a minor:** its images have another tag, which only a new file names. **By a bugfix only if CI took a change for one that was none.** What keeps that away is [the list of paths](10-interfaces.md#risk), and that CI releases no image of older inputs ([ASM-98](08-release-numbers.md#weekly)).
 
 <a id="digest"></a>
-## The digest: a conflict to decide
+## The digest: given up
 
-The user said yes to "tag and digest", **before** giving the scheme with bugfix releases. The two do not go together: beside a digest Docker does not look at the tag, so `1.4@sha256:…` stays what it was when the file was written ([F11](../experiments/fixed-tags.md#f11)).
+**Decided: A.** The user accepts that whoever can write to the registry gets the sandbox and its secrets at the next update, not the host. A host can still be pinned by hand.
+
+The user had said yes to "tag and digest" **before** giving the scheme with bugfix releases. The two do not go together: beside a digest Docker does not look at the tag, so `1.4@sha256:…` stays what it was when the file was written ([F11](../experiments/fixed-tags.md#f11)).
 
 | | A bugfix arrives by the command | Who may write the registry, and nothing else, gets | Lines |
 |---|---|---|---|
-| **A. `1.4`, no digest (recommended)** | yes | at the next `up -d` **the sandbox and its secrets, not the host** | 0 |
+| **A. `1.4`, no digest (decided)** | yes | at the next `up -d` **the sandbox and its secrets, not the host** | 0 |
 | **B. `1.4.2` with digests** | **no**: every bugfix is a new archive and `install-host.sh` | nothing | about +15 |
 | **C. A, and whoever wants to pins by hand** | yes, until pinned | as A; once pinned, nothing | 0, and a paragraph in the README |
 
-**We recommend A, with C as a way that is there anyway.** The bugfix that arrives by one command is what the scheme is for, above all for security updates, and the user has accepted this price before, for a moving tag (decision 2). It is dearer than today, where the registry's writer gets nothing. Who that is: CI on `main`, and the repository's owner.
+**C is there anyway.** The bugfix that arrives by one command is what the scheme is for, above all for security updates, and it has the price that the user had accepted before, for the tag `main`. It is dearer than today, where the registry's writer gets nothing. Who that is: CI on `main`, and the repository's owner.
 
 <a id="pin"></a>
 **To pin** ([F12](../experiments/fixed-tags.md#f12)): a file of root's beside the first, with each image's exact version and digest, named at each command:
@@ -104,8 +106,8 @@ A bugfix needs no news: the command brings it. **A minor does**: until somebody 
 
 | | Lines | |
 |---|---|---|
-| **GitHub's mail**: "Watch", releases only | 0 | **recommended to begin with.** It tells of bugfixes too, so the version's middle part has to be looked at |
-| General in the web UI shows the version that runs, beside both ways to update | about 3 | recommended with it |
+| **GitHub's mail**: "Watch", releases only | 0 | **taken**, as a default that the user did not object to. It tells of bugfixes too, so the version's middle part has to be looked at |
+| General in the web UI shows the version that runs, beside both ways to update | about 3 | not taken |
 | The web UI asks GitHub for the newest release and says when its minor is higher | more: a request to the internet, its failure | the only one that reaches who does not look. Later, if missed |
 | `install-host.sh` or the command says it | – | neither runs by itself |
 | CI moves `1.4` on for security updates after `1.5` is out | much: two lines of code kept alive | not proposed |
@@ -115,7 +117,7 @@ A bugfix needs no news: the command brings it. **A minor does**: until somebody 
 
 Lines at `3fe72bbc`; what goes is counted, what comes estimated. It starts from [lab/050's](../../../lab/050-main-tag/README.md#what-it-needs-in-the-product).
 
-| | `main` (lab/050) | **The user's scheme, as recommended** |
+| | `main` (lab/050) | **The user's scheme** |
 |---|---|---|
 | Mounts from disk, the unit gone, the file by `install-host.sh` | −150 | −150 |
 | `install.sh` and the broker hand on no digests | −23 | −23 |
@@ -126,8 +128,8 @@ Lines at `3fe72bbc`; what goes is counted, what comes estimated. It starts from 
 | `install-host.sh` runs the command, but not at a first installation | – | +3 |
 | The commands in the web UI's General: one for a bugfix, three for a minor | −2 | +3 |
 | **Together** | **about −200** | **about −215** |
-| With a check in the image | about −180 | about −197, not proposed |
-| With digests, and no bugfix by command | – | about −200 |
+| With a check in the image | about −180 | about −197, decided against |
+| With digests, and no bugfix by command | – | about −200, decided against |
 
 - **What goes:** the staging, the unit, the digests' list, the swap of the archive, `unpushed` but for its comparison, the loop. **What comes:** the version worked out by CI, two tags for each image, a list of paths, `VERSION`, the last command of `install-host.sh`.
 - **The scheme costs about 25 lines more than one counter for all releases** (about −240, our recommendation before). For that a bugfix is one command and touches only what changed.

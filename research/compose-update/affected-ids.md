@@ -45,7 +45,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-144, INST-145 | where the address range is kept | | | x |
 | SVC-38, RTM-16 | what the broker's own replacement may interrupt | | | x |
 
-**The path [decided](decisions.md)** (mounts from disk, versions `<major>.<minor>.<bugfix>`, nothing published) is nearest to column 1. It differs from it, in the form that we recommend ([08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md), [10](findings/10-interfaces.md)):
+**The path [decided](decisions.md)** (mounts from disk, versions `<major>.<minor>.<bugfix>`, nothing published) is nearest to column 1. It differs from it, as worked out ([08](findings/08-release-numbers.md), [09](findings/09-version-on-host.md), [10](findings/10-interfaces.md)):
 
 | ID | What changes |
 |---|---|
@@ -56,7 +56,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | STK-13 | a minor's old images keep their names; who removes them |
 | STK-31 | the web server started last, no loop, no sysctl |
 | STK-33, STK-39 | "the archive's list"; a clone is told by the missing version |
-| WEB-335 | the command for a bugfix, those for a minor, the version that runs |
+| WEB-335 | the command for a bugfix, those for a minor |
 | CI-32, CI-46 | two tags more for each image, made by the release's job |
 | CI-33, CI-35, CI-41, CI-42 | stay: `main` is CI's own memory |
 | CI-47, CI-48 | the weekly build pushes also where the inputs differ from `main`'s; it makes a bugfix; if one image fails there is none |

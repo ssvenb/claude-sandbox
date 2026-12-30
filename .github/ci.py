@@ -15,8 +15,10 @@ across components where it changes the core or the root (CI-54).
                                     tests= and pages= (the integration and acceptance tests, the second
                                     those that need the installed sandbox and its pages: each a JSON matrix
                                     of parts side by side), image= and agents= (the image's tests, the agents it is built
-                                    for), installers= (the installers for real), commands= (the check of SVC-52: CI-60)
+                                    for), installers= (the installers for real), commands= (the check of SVC-52: CI-60);
+                                    lint= and trace= (whether the lint and the trace check run: CI-13, CI-23)
     ci.py pull                      the same of a pull request that is not a draft
+    ci.py draft                     lint= and trace= alone, of a draft (CI-11)
     ci.py units                     unit= and vitest= of every component and across them (once a week: CI-47)
 
 It knows no component by its name but the pages' folder, CI's own and the examples' (CI-58): which there are it reads from the tree (CMP-01), what
@@ -54,6 +56,7 @@ CONTRACT = "host/contract.py"  # a service's ops, with their arguments and limit
 CHECK = ("spec/check.py", "spec/tests/", "pyproject.toml", "uv.lock")  # SPEC-10: the model check's own
 EVERYTHING = ("pyproject.toml", "uv.lock")  # CI-12, with the harness
 DOCUMENTS = ("REQUIREMENTS.md", "SECURITY.md")
+TRACED = ("research/assumptions.md", ".github/trace.py")  # CI-23, with lab/ and the documents of each spec/
 
 
 # --- the components ----------------------------------------------------------------------------------------
@@ -264,13 +267,14 @@ def model_check(paths, root: Path) -> dict:
 
 def push(paths, root: Path = Path(".")) -> dict:
     """What a push that changes `paths` runs: the unit tests of the components it changes (CI-03), those across
-    components for a file of no component's (CI-18), all of them for the harness (CI-17); nothing for an acceptance folder (CI-09, CI-10)."""
+    components for a file of no component's (CI-18), all of them for the harness (CI-17); nothing for an acceptance folder (CI-09, CI-10)
+    or a Markdown file of no component's (CI-09)."""
     paths, changed = [p.strip() for p in paths if p.strip()], []
     for path in paths:
         c = component(path)
         if harness(path):
             changed += [*every_component(root), ROOT]
-        elif not (folder(path) or c and path.startswith(f"{c}/spec/")):
+        elif not (folder(path) or (path.startswith(f"{c}/spec/") if c else path.endswith(".md"))):
             changed.append(c or ROOT)
     return outputs(changed, [], paths, root)
 
@@ -278,7 +282,7 @@ def push(paths, root: Path = Path(".")) -> dict:
 def pull(paths, root: Path = Path(".")) -> dict:
     """What a pull request that changes `paths` and is no draft runs: every test of the components it changes and of those built
     on them (CI-05, CI-55), but for CI's own and the examples', of all where it changes what they all share (CI-12), and those across components
-    for the core and the root (CI-54); and the check of SVC-52 for any file but CI's own and the examples' (CI-60)."""
+    for the core and the root (CI-54); and the check of SVC-52 for any file but CI's own, the examples' and Markdown files (CI-60)."""
     paths = [p.strip() for p in paths if p.strip()]
     chosen, across = [], any(harness(p) or p in EVERYTHING for p in paths)
     if across:
@@ -295,7 +299,14 @@ def pull(paths, root: Path = Path(".")) -> dict:
                 chosen += [c, *higher]
                 across = across or c.startswith("src/") and bool(higher)
     chosen += [ROOT] * across
-    return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across, "commands": ["true"] * any(component(p) not in (CI, EXAMPLES) for p in paths)}
+    return {**outputs(chosen, stage(chosen, root), paths, root), "installers": ["true"] * across, "commands": ["true"] * any(component(p) not in (CI, EXAMPLES) and not p.endswith(".md") for p in paths)}
+
+
+def draft(paths, root: Path = Path(".")) -> dict:
+    """What every event that changes `paths` runs, a draft's too: the lint (CI-13) and the trace check (CI-23), each where what it reads has changed."""
+    paths = [p.strip() for p in paths]
+    return {"lint": ["true"] * any(p in EVERYTHING or p.endswith(".py") and not p.startswith("lab/") for p in paths),
+            "trace": ["true"] * any(p in TRACED or p.startswith("lab/") or p.split("/")[-2:-1] == ["spec"] and p.split("/")[-1] in DOCUMENTS for p in paths)}
 
 
 def outputs(unit_of, found, paths, root: Path) -> dict:
@@ -305,7 +316,7 @@ def outputs(unit_of, found, paths, root: Path) -> dict:
         image += [d.relative_to(root).as_posix() for d in sorted(root.glob("*/*/tests/acceptance/image"))]
     made = parts([f for f in found if f not in image], root)
     return {**units(unit_of, root), **{name: json.dumps(its) for name, its in made.items()}, "image": image,
-            "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], "commands": [], **model_check(paths, root)}
+            "agents": json.dumps([m.partition("/")[2] for m in manifests(root, "agents")]) if image else "[]", "installers": [], "commands": [], **model_check(paths, root), **draft(paths)}
 
 
 def git(*args) -> str:
@@ -359,8 +370,8 @@ def changed(branch: str, chooses: str) -> list:
 
 def main(argv) -> int:
     root = Path(".")
-    if argv in (["push"], ["pull"]):
-        found = {"push": push, "pull": pull}[argv[0]](sys.stdin, root)
+    if argv in (["push"], ["pull"], ["draft"]):
+        found = {"push": push, "pull": pull, "draft": draft}[argv[0]](sys.stdin, root)
     elif argv == ["units"]:
         found = units([*every_component(root), ROOT], root)
     elif argv[:1] == ["changed"] and len(argv) == 3:

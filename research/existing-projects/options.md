@@ -78,7 +78,7 @@ What was recommended before the PoC:
 - **B no longer closes the agent's network.** It was "an egress proxy for each run with a list of hosts". It becomes: **our credential proxy, extended so that it adds the GitHub token**. The agent keeps its open
   way out. This is shared by all runs, needs no container for each, and decrypts only GitHub.
 - **Docker and the VPN still leave the agent's container.** Both are worth doing as before.
-- **New: the trusted containers of a run can be shared** ([11](findings/11-shared-trusted.md)), the largest simplification, and it has nothing to do with OpenShell.
+- **New: the trusted containers of a run can be shared** ([11](findings/11-shared-trusted.md)), which of these steps simplifies most (inference, not measured), and it has nothing to do with OpenShell.
 
 ```mermaid
 flowchart LR

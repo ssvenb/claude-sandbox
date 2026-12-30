@@ -29,7 +29,7 @@ After the user's answers: [the answers and what they change](findings/10-users-a
 - **Docker in a Sysbox container beside the agent: do it.** The agent needs no root then. One trap: its container must have `no-new-privileges`. Packages come from the image or on request.
 - **The VPN outside the agent's container: do it**, for a declared list of hosts and ports.
 - **Interrupted runs should go on by themselves.** Today a resumed run loses unpushed files, and nobody continues a turn that was cut off.
-- **Then the trusted containers of a run can go**: one executor and one gcp-vm broker for all runs. This is the largest simplification, and independent of OpenShell.
+- **Then the trusted containers of a run can go**: one executor and one gcp-vm broker for all runs. Of the steps here it simplifies most (inference, not measured), and it is independent of OpenShell.
 - **None of the other projects fits as a whole**, and **VS Code should have an address of its own**, as before.
 
 The [recommendation](options.md) has the steps, the comparison and the trade-offs.

@@ -129,7 +129,7 @@ With the run number the same estimate gave −67. Its tests change too (`.github
 **The same as a minor: a new archive and `install-host.sh`.** The number says to people that they have to read first. Besides:
 
 - **A migration script where one is needed**, at the repository's root, deleted once done (`CLAUDE.md`). New: it stays in the archives of the releases that had it, so a host that comes late takes that release first and then the newest.
-- **`install-host.sh` refuses by what it finds on the machine**, as it does today for the broker of an earlier version (MIG-02), not by comparing numbers. No new logic.
+- **`install-host.sh` refuses by what it finds on the machine**, not by comparing numbers. It did so for the broker of an earlier version until [pull request #594](https://github.com/ssvenb/claude-sandbox/pull/594) took that out with its migration (MIG-02). For this one it is [3 lines](../migration.md#what-lab068-showed), which go with the script.
 - Nothing else. In particular CI does not judge what "changes the architecture": a person writes `VERSION`.
 
 The change that this topic is about, with its migration, is the first release, **`0.1.0`** (decided). The rules are the same below `1.0.0`. The first major, `1.0.0`, comes when a person writes it.

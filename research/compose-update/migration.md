@@ -35,7 +35,7 @@ The broker's `.socket` and `.service` stay.
 | 7 | **Unmount all below `/run/claude-sandbox-stack`, then delete it** | after 6: a container of the old stack that starts again meanwhile would find an empty directory of root's. The other way round deletes the user's data through the mounts |
 | 8 | **Delete the timer's stamp** | anywhere |
 | 9 | **Switch off lingering**, `loginctl disable-linger NAME`, under the condition above | anywhere; nothing in the order depends on it. Run in lab/043; in lab/068 nobody lingered |
-| 10 | **Look** that each container of the file runs, and that of our units only the broker's two remain. **Wait first until systemd no longer lists the old mount units**, about a second | `install-host.sh` only warns. Right after step 7 systemd still listed 14 of 18, and none 0.6 s later. The lab's script looked at the containers alone; its harness looked at the units |
+| 10 | **Look** that each container of the file runs, and that of our units only the broker's two remain. **Wait first until systemd no longer lists the old mount units**, about a second | `install-host.sh` only warns. Right after step 7 systemd still listed 14 of 18, and none 0.6 s later. **The real script needs this check of the units, the wait included, as its own**: lab/068's `migrate.sh` checked only the containers, the units were checked by the lab's harness |
 
 Steps 2 to 5 run only where the unit's file is there. **No unit, timer or drop-in is made anywhere in this.**
 
@@ -63,6 +63,6 @@ While a run starts, systemd shows `run-claude\x2dsandbox\x2dbroker-<id>-1.mount`
 
 `claude-sandbox-broker.service` and `.socket`, and `/usr/local/lib/claude-sandbox`. The new broker takes the socket's place, so the old one must end first, and sessions lose their attachment for that moment.
 
-## Overlap with the migration that is under way
+## After the migration before this one
 
-`migrate-to-stack.py` is still in the repository (MIG-16). Its removal should come first, so that there is one migration at a time (inference). Since machines that it has moved keep the stamp and the lingering, the next script has to look for both.
+`migrate-to-stack.py` is gone from the repository, and MIG-01 to MIG-20 with it ([pull request #594](https://github.com/ssvenb/claude-sandbox/pull/594)), so there is one migration at a time. Since machines that it has moved keep the stamp and the lingering, the next script has to look for both.

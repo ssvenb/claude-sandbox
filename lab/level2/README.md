@@ -1,4 +1,4 @@
-# What 040 to 051 share: a stand-in host with the stack on it, the level-2 way
+# What 040 to 051 and 065 to 070 share: a stand-in host with the stack on it, the level-2 way
 
 No experiment of its own. It lies here once, since ten copies of it would be the larger part of those experiments. The standard library of Python 3.13 and Docker are all it
 needs; it imports nothing of the product, and runs what of it is to be tested (the two installers, the broker, the images) as it is.
@@ -13,6 +13,8 @@ needs; it imports nothing of the product, and runs what of it is to be tested (t
 | [units.py](units.py) | the listing of every unit and unit file of ours |
 | [lab.py](lab.py) | the harness: hosts, the command, a run whose agent answers and counts |
 | [tags.py](tags.py) | for 050 and 051, the path that was decided after 040 to 049: the file on disk, the images by the moving tag `main`, nothing published, no loop for a late address |
+| [decided.py](decided.py) | for 065 to 071, the product in the form decided last, made in a copy of a commit's tree: versions, mounts from disk, `install-host.sh` that brings the stack up, no unit. It says in its head what it changes |
+| [versions.py](versions.py) | for 065 to 070, releases `X.Y.Z` of that, hosts that install them by the product's own two installers, `run.sh` on a terminal as the open run, and what was down for how long |
 
 **The images are the real ones** of `ghcr.io/ssvenb` for commit `3fe72bbc`, by digest (`release.py`, `IMAGES`), with one thing put in: the recipe of the agent's image in `claude-sandbox-services` is a small one,
 whose program prints a numbered line each half second and answers what is typed. "Another image" in a release is the same with one file more.
@@ -46,3 +48,34 @@ Of moving parts, the unit, the staging under `/run` and the late address's loop 
 
 **Simpler than today on the host; over all, only a little.** All of the gain comes from **mounting from disk**, which lets the unit go. Publishing the file is not simpler: it costs more lines than it saves, leaves two ways to get the file,
 and makes the registry's writer root at each update. What it buys is one command also where the compose file has changed, for an install from an archive alone.
+
+<a id="balance-of-the-decided-form"></a>
+## Balance of the decided form
+
+Counted on 2026-12-30, by the patch that 065 to 070 ran with ([decided.py](decided.py) with `--count`, on `3fe72bbc`), where the earlier numbers were estimates.
+
+| | Lines |
+|---|---|
+| `src/broker/stack.py` | −186 +68 |
+| `install-host.sh` | −28 +17 |
+| `src/orchestration/host/stack.py`, `installer.py` | −13 +2 |
+| `broker.py`, `sandbox_api.py`, `archive.py` | −7 +6 |
+| `compose.yml` | −22 +25 |
+| **The host's part, as run** | **−256 +118: −138** |
+| Goes besides, not taken out by the patch (estimate): what nothing calls any more in `stack.py` (the ports' check, the strangers' removal, `stranded`), about 35; `tidy` of old images, 10 | about −45 |
+| CI: the prototype of [071](../071-version-program/README.md) in place of the swap of the archive | about −10 to −15 |
+| Tests of the units' listing (the estimate above) | about +50 |
+| **Together** | **about −145**, where [page 09](../../research/compose-update/findings/09-version-on-host.md) estimates −215 |
+
+**So it is simpler, by less than was estimated.** The unit, the staging under `/run`, the digests and the loop go. What comes: two files more in `/etc/claude-sandbox` (below), CI's program and its list of paths.
+
+**Four files in `/etc/claude-sandbox`, where one was.** `docker compose -f compose.yml` reads that file and `.env`, and no other. So what `install.sh` says (the port, `--skip`, the sign-in) needs a way in:
+
+| File | Whose | Has |
+|---|---|---|
+| `compose.yml` | `install-host.sh`'s, 3 lines | `include` of the next two |
+| `stack.yml` | `install-host.sh`'s, per minor | the stack, with `X.Y` at each image |
+| `options.yml` | root's `stack.py`, by `install.sh`'s options | published ports, the web driver's command line, what `--skip` leaves out |
+| `.env` | the same | the log level, the digests of root's files |
+
+A simpler way for the user to weigh (not run): root's program writes one merged `compose.yml` by `docker compose config`, and `.env` goes too. One file, about the same number of lines; what it holds is then no longer the template's text, and `install-host.sh` still has to keep the template beside it.

@@ -1,0 +1,43 @@
+=== today's installation: healthy 0.6 s later, images {'today'}, claude-sandbox-stack.service enabled and inactive
+=== units of ours: today's installation
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service -> /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (475 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: claude-sandbox-stack.service: loaded inactive/dead enabled; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 312 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /etc/systemd/system/claude-sandbox-stack.service, /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: claude-sandbox-stack.service, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-sessions.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount
+=== control 1: one directory unmounted under /run/claude-sandbox-stack while the old stack is there, and its container started again, as Docker does by itself after a fault: the sandbox service is `restarting unhealthy`; it says: 2026-12-30T17:18:08+00:00 ERROR sandbox service: cannot start: /home/sandbox/.local/state/claude-sandbox/sessions is not yours (owner uid 0)
+
+=== control 2: the new install-host.sh before the home copies have moved: exit 0, healthy 1.5 s later, images {'0.1.0'}
+    the home copies there were: ['claude', 'of-before']; the agent service sees: NONE; state/homes: []
+PASS  so in this order the home copies are lost to the services, and nothing says so
+=== units of ours: control 2
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service -> /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (484 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: claude-sandbox-stack.service: loaded inactive/dead enabled; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: 17 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 320 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /etc/systemd/system/claude-sandbox-stack.service, /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: claude-sandbox-stack.service, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount
+    migrate.sh after that: exit 0; state/homes: [], state/agent/homes: ['claude', 'of-before']
+
+VERDICTS (control) confirmed

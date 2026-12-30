@@ -6,9 +6,9 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
 "networks only" verdict rests on), 039 from the session-cards research
-([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–051 are from the compose-update research
-([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine; what they share is in
-[level2/](level2/README.md). 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–051 and 065–072 are from the compose-update research
+([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine, 071 and 072 on stand-ins of GitHub; what they share is in
+[level2/](level2/README.md). The numbers between are other branches'. Of that research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
 containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
 Playwright container with headless Chromium, Firefox and WebKit builds. Each
@@ -67,3 +67,11 @@ README says what that limits, and where a verdict needs a real host, the command
 | [049-wait-one-shot](049-wait-one-shot/README.md) | docker/compose#14523 | `up --wait` beside a one-shot container needs Compose 5.8.1, not 5.7.1 | refuted (5.7.1 is enough) | 2026-12-30 |
 | [050-main-tag](050-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
 | [051-web-server-last](051-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |
+| [065-bugfix-update](065-bugfix-update/README.md) | ASM-100 | a bugfix arrives by the plain `docker compose up -d` under the moved tag `X.Y`, a run going on | confirmed | 2026-12-30 |
+| [066-minor-update](066-minor-update/README.md) | ASM-94 | a minor arrives by the new archive's `install-host.sh` alone, all containers anew, a run going on | confirmed | 2026-12-30 |
+| [067-no-older-image](067-no-older-image/README.md) | ASM-95 | no older image comes back by `install.sh`, an older folder's too, or by a new run | confirmed (an older folder's `install.sh` gives wrong advice where the template's version differs) | 2026-12-30 |
+| [068-migration-order](068-migration-order/README.md) | the task's, on ASM-65 | the migration's order around an `install-host.sh` that starts the stack, a run open | confirmed | 2026-12-30 |
+| [069-install-from-clone](069-install-from-clone/README.md) | ASM-97 | a clone's file has the bare names, its update works, and no registry is asked | confirmed | 2026-12-30 |
+| [070-bugfix-on-older-host](070-bugfix-on-older-host/README.md) | ASM-102 | the real images of a later push run on the older host's part | confirmed (one pair of commits) | 2026-12-30 |
+| [071-version-program](071-version-program/README.md) | ASM-101 | CI's program gives the right versions, also after a cut at each step | confirmed (GitHub a stand-in) | 2026-12-30 |
+| [072-weekly-older-inputs](072-weekly-older-inputs/README.md) | ASM-98 | with one condition more the weekly build leaves no image of older inputs | confirmed (docker and gh stand-ins) | 2026-12-30 |

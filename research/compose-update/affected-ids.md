@@ -45,7 +45,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-144, INST-145 | where the address range is kept | | | x |
 | SVC-38, RTM-16 | what the broker's own replacement may interrupt | | | x |
 
-**The path [decided](decisions.md)** (mounts from disk, moving tags, nothing published) is the column 1. Two rows differ from it: STK-31, where neither the sysctl nor the broker's loop comes, and CI-33 with CI-46, since a tag for each template version is moved beside or in place of `main`.
+**The path [decided](decisions.md)** (mounts from disk, moving tags, nothing published) is the column 1. One row differs from it: STK-31, where neither the sysctl nor the broker's loop comes. CI-33 and CI-46 change only if the user picks [a tag for each template version](options.md#which-tag), which is open; STK-09's "tag (1)" stands for that too.
 
 **Behaviour given up by decision, not only reworded:** STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead is open](findings/07-late-address.md)).
 

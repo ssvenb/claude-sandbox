@@ -23,6 +23,8 @@ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always
 
 ## Open for the user
 
+**Which moving tag**: `main`, which CI moves today, or one for each template version, which we propose. With `main` a host whose compose file is older can get images that do not fit it; with the other it gets nothing new until `install-host.sh` has run. [Compared](options.md#which-tag).
+
 **A web UI at an address that comes late.** The user wants neither a sysctl nor the broker's loop, and asked for a retry loop in the web server's image. [That cannot help](findings/07-late-address.md): Docker binds the address before anything in the container runs. We recommend to start that container last, so that it alone stays down, and to run
 the command again; a small PoC first (ASM-80). Two smaller questions are in [options](options.md#questions).
 

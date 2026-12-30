@@ -59,7 +59,7 @@ The one command must say when it is not enough. **A variable that the release re
 `${HOST_PART_2:?run install-host.sh of the new archive}`. The update stops with that sentence and nothing is touched ([E8](../experiments/compose.md#e8)). A container cannot do this:
 when a preparing container fails, the others are already replaced and **the stack is down** ([E7](../experiments/compose.md#e7)). The real stack's guard did the same as E8 ([lab/045](../../../lab/045-publish-and-fetch/README.md)).
 
-**The path that the user has decided on has no such place**, since no new file arrives. There the images' tag has to carry it: CI moves `:v11` only while the template's version is 11. A host with an older file then gets nothing new, and is not told ([more](../decisions.md#what-the-decided-path-asks-for-besides)).
+**The path that the user has decided on has no such place**, since no new file arrives. What could stand in for it is **our proposal, open for the user**: a tag for each template version, `:v11` say, which CI moves only while the template's version is 11. A host with an older file then gets nothing new, and is not told. With the one tag `main` it gets images that may not fit ([compared](../options.md#which-tag)).
 
 ## A preparing container
 

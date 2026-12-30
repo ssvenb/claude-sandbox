@@ -150,3 +150,15 @@ Four findings, all taken. A service account key now comes before the sign-in whe
 key creation. Providers can be limited by custom constraints too. One subject for each authentication is recommended, with the trade-off
 (one subject would let any run mint for every registered service account), so token-auth's and gcp-vm's loading changes. Claims without a source
 were sourced, marked as inference or removed. ASM-40 also tests that another subject is refused.
+
+## [2026-12-30] ingest | kvm-broker
+
+Issue #588: read the code and `spec/` at 3fe72bbc and the sources of Docker, containerd, runc, Sysbox, QEMU, KVM, Nova and cloud-init. Wrote kvm-broker/. Found
+that `register_container` can already ask for `/dev/kvm`, so the VM goes into a container of its own and the Docker broker stays as it is. The user's added question, how the
+agent names an image, has its own page (findings/04-image-choice.md). Nothing about KVM was run: this sandbox is the one #588 describes. Added ASM-85..ASM-93; ASM-45..ASM-84
+are used on other branches of origin.
+
+## [2026-12-30] lint | kvm-broker: review round 1
+
+Two claims corrected against their sources. KubeVirt's pod runs as root with `NET_ADMIN`, so it is no precedent for opening `/dev/kvm` by group; QEMU's documentation, which names that way, is cited
+instead. gcp-vm's broker does handle bytes of the VM (it relays SSH and reads its probe's output); what sets it apart from P is that it runs no guest and opens no image. The recommendation stands.

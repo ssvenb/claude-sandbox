@@ -14,7 +14,7 @@ before anybody logged in. **No unit of ours is there but the broker's two**, on 
 |---|---|---|
 | Services, drivers, `jobs`, `sweep` | up by themselves | ready once they reach each other |
 | `sandbox` | needs `/run/claude-sandbox`, which the broker's socket unit makes | **Inference:** sockets come before `sockets.target`, that before `basic.target`, and `docker.service` after it ([systemd]), so the directory is there first. Seen so: the socket was up about 4 s before Docker, in the virtual machine 29 s ([lab/042](../../../lab/042-boot-without-unit/README.md)) |
-| web server at a VPN's address | **stays down**, also once the address is there | the broker's loop starts it, or a sysctl makes that needless: [below](#late) |
+| web server at a VPN's address | **stays down**, also once the address is there | the broker's loop starts it, or a sysctl makes that needless ([below](#late)); without both, [a command](07-late-address.md) |
 | order | all at once | harmless: no run is open after a boot |
 
 One change for the user: a container that somebody stopped by hand stays stopped after a boot. Today the unit would start it.
@@ -27,11 +27,11 @@ the sandbox service among them, also after the address has come. The first start
 
 | Way | A boot without the address | An update without it | Lines | Price |
 |---|---|---|---|---|
-| **`net.ipv4.ip_nonlocal_bind=1`** in `/etc/sysctl.d`, written only where an address is given (recommended) | all healthy; the web UI answered 1 s after the address came | all healthy | about 3; the loop goes too | any program of the machine may bind an address that the machine does not have |
+| **`net.ipv4.ip_nonlocal_bind=1`** in `/etc/sysctl.d`, written only where an address is given | all healthy; the web UI answered 1 s after the address came | all healthy | about 3; the loop goes too | any program of the machine may bind an address that the machine does not have |
 | The broker's loop | the web server comes by itself | **8 containers down**, unless more is written | 13 and more | |
 | Neither | the web server stays down until the command is run again | 8 containers down until it is run again with the address there | 0 | gives up STK-31 |
 
-**The user's to decide** ([questions](../options.md#questions)).
+**The user has decided for neither of the first two** ([decisions](../decisions.md)). What is left, and why a loop in the web server's image cannot help: [07](07-late-address.md).
 
 ## `make-way` and `back`
 

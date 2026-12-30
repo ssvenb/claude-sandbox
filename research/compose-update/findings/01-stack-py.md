@@ -60,10 +60,10 @@ What lies deeper is the broker's (a run's home copy, its volumes), which goes on
 
 | Check | Plain Compose |
 |---|---|
-| taken port (STK-17) | Docker's own message, and only at the start, after the containers were replaced. In an update the ports are the stack's already. Leaving the check out **gives up what STK-17 promises** ([open](../options.md#questions)) |
+| taken port (STK-17) | Docker's own message, and only at the start, after the containers were replaced. In an update the ports are the stack's already. Leaving the check out **gives up what STK-17 promises**, as [decided](../decisions.md) |
 | Docker's version (STK-15) | none; a release that needs more says so by [the guard](02-mechanisms.md#the-guard) |
-| strangers with the project's label (SEC-121) | none. The broker makes no such container (SEC-119), so what is left is one that somebody with root made. The effect was a service that is down with status 0. Leaving the removal out **gives up what SEC-121 promises** ([open](../options.md#questions)). Not to be confused with the check that no other container runs before Docker is restarted (INST-15, INST-41, INST-108), **which stays** ([lab/047](../../../lab/047-docker-restart-sysbox/README.md)) |
-| late address (STK-31) | **Docker does not try again** ([E4](../experiments/volumes-and-boot.md#e4)). The broker's loop can start the container that is there, but **an update without the address leaves most of the stack down**; a sysctl covers both ([03](03-boot-and-restart.md#late)) |
+| strangers with the project's label (SEC-121) | none. The broker makes no such container (SEC-119), so what is left is one that somebody with root made. The effect was a service that is down with status 0. Leaving the removal out **gives up what SEC-121 promises**, as [decided](../decisions.md). Not to be confused with the check that no other container runs before Docker is restarted (INST-15, INST-41, INST-108), **which stays** ([lab/047](../../../lab/047-docker-restart-sysbox/README.md)) |
+| late address (STK-31) | **Docker does not try again** ([E4](../experiments/volumes-and-boot.md#e4)). The broker's loop can start the container that is there, but **an update without the address leaves most of the stack down**; a sysctl covers both ([03](03-boot-and-restart.md#late)). The user wants neither: [07](07-late-address.md) |
 | missing sign-in image left out | none; the update fails and what ran goes on ([E7](../experiments/compose.md#e7)) |
 | ready (STK-06) | `up --wait`. The sign-in has no health check, so "running" has to do |
 | start order (NET-06) | kept in `up` by `depends_on`. After a boot or Docker's restart all start at once, but then no run is left to reconnect |

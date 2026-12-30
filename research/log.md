@@ -168,3 +168,9 @@ Pull request #583 (lab/040 to 049, lab/level2). `doable`: ASM-54, 55, 56, 58, 59
 Without an ID: no unit of ours but the broker's two (lab/043, confirmed); Compose 5.8.1 for `up --wait` (lab/049, refuted), so 5.7.1 stays the least.
 Corrected: the rendering stays on the host for a clone and does not move to CI; an update without the late address leaves 8 containers down; no snapshot and no preparing container needed; the migration page rewritten from lab/043.
 **The recommendation changed**, for the user to decide: mounts from disk with nothing published (about -150 lines) before level 2 (about -80), by the user's aim of a simpler project. Its price: no single command for an update. Open: publishing, the late address, STK-17 and SEC-121.
+
+## [2026-12-30] query | compose-update: the user's decisions, and a loop in the web server's image
+
+The user decided: mounts from disk, moving image tags, nothing published; STK-17's message and SEC-121's removal dropped; neither the sysctl nor the broker's loop for a late address. Recorded in decisions.md, with what of lab/040 to 049 carries over (tags were not run). Options, index and affected-ids follow it.
+Asked whether a loop in the web server's image would do: no, Docker binds the address before the container's program starts. lab/046's 8 containers were down since Compose cancels all pending starts at the first error, not by a dependency. Wrote findings/07: start that container last, run the command again.
+Added ASM-80 and ASM-81 (ASM-66 to 79 are pull request #573's).

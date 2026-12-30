@@ -26,7 +26,7 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-88, INST-161 | words around `stack.up` | x | x | x |
 | **The file** | | | | |
 | STK-01, STK-02 | what `/etc/claude-sandbox/compose.yml` is | x | x | x |
-| STK-31 | a sysctl in place of the broker's loop, or the broker starts a container that is there | x | x | x |
+| STK-31 | no loop and no sysctl; the web server started last, and by a command (open) | x | x | x |
 | SEC-108 | "on the compose file … alone", root's own | | x | x |
 | SEC-109 | opened and staged by root's program → a volume's subpath, and no container may write where another's mount lies | x | x | x |
 | STK-21, SEC-128 | the volume's table: the home copies beside `agent/` | x | x | x |
@@ -45,10 +45,9 @@ touched is **inference**; the list may miss an ID that says the same in other wo
 | INST-144, INST-145 | where the address range is kept | | | x |
 | SVC-38, RTM-16 | what the broker's own replacement may interrupt | | | x |
 
-**The step without a published file** (mounts from disk, digests from the archive as today): the rows of the unit, and of the file those with a cross at 1, but for CI-38. Of "Images and update" STK-06, STK-15, STK-17, STK-35, INST-88 and INST-161 are touched; STK-05 only in what holds
-at a boot; STK-07, STK-09, STK-13, STK-28, SEC-122, STK-39, WEB-335 and CI-38 can stay (inference).
+**The path [decided](decisions.md)** (mounts from disk, moving tags, nothing published) is the column 1. Two rows differ from it: STK-31, where neither the sysctl nor the broker's loop comes, and CI-33 with CI-46, since a tag for each template version is moved beside or in place of `main`.
 
-**Behaviour given up, not only reworded**: STK-17, SEC-121, and STK-31 where neither the sysctl nor the loop is taken. [The user's to decide](options.md#questions).
+**Behaviour given up by decision, not only reworded:** STK-17's message, SEC-121's removal of foreign containers, and of STK-31 that the web server comes by itself once its address is there ([what instead is open](findings/07-late-address.md)).
 
 **New requirements** (levels 1 to 3): the one command and what it leaves alone; the guard's message; that what ran goes on where an update is refused. At level 2 also: who may publish the file.
 

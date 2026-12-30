@@ -16,6 +16,10 @@ All accessed 2026-12-30. The repository is read at `3fe72bbc`.
 | subpath | https://docs.docker.com/engine/storage/volumes/#mount-a-volume-subdirectory; Engine 26.0 release notes, https://docs.docker.com/engine/release-notes/26.0/ |
 | compose-10596 | https://github.com/docker/compose/issues/10596, open: `up --wait` ends with 1 beside a one-shot container |
 | systemd | https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html (sockets before `sockets.target`); Docker's unit, https://github.com/moby/moby/blob/master/contrib/init/systemd/docker.service (default dependencies). That `basic.target` follows `sockets.target` is known, not looked up |
+| moby-start | https://github.com/moby/moby/blob/docker-v29.10.2/daemon/start.go (`containerStart`) |
+| moby-monitor | https://github.com/moby/moby/blob/docker-v29.10.2/daemon/monitor.go (`handleContainerExit`, `errSetupNetworking`) |
+| moby-daemon | https://github.com/moby/moby/blob/docker-v29.10.2/daemon/daemon.go (`HasBeenStartedBefore`) |
+| compose-exec | https://github.com/docker/compose at v5.8.1: `pkg/compose/executor.go` (`runPhase`, `phaseCancel`), `pkg/compose/reconcile.go` (`startPhaseDependencies`, `planStopDependents`) |
 | sudoers | https://www.sudo.ws/docs/man/sudoers.man/ (`always_set_home`) |
 | images | the manifests of `ghcr.io/ssvenb/claude-sandbox-{services,runs,drivers,web-server}:main` |
 | #573 | https://github.com/ssvenb/claude-sandbox/pull/573 at `240b21d4`, `research/existing-projects/` (a draft, not merged) |

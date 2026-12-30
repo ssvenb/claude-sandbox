@@ -26,7 +26,7 @@ As run in lab/043, with the level-2 files:
 
 1. **The new host part.** It writes no stack unit any more; the broker restarts on its new code.
 2. **Stop the `agent` and `sandbox` containers**; rename `state/agent/homes` to `state/homes`, as root and following no link; write root's files in `/etc/claude-sandbox`.
-   With a published file these are the small `compose.yml`, `host.yml` and `.env`; without one, the rendered `compose.yml` in its new form and `.env` (inference).
+   By [the decision](decisions.md) these are the rendered `compose.yml` in its new form, with the images' tags, and `.env` (inference). lab/043 had the published file's: a small `compose.yml`, `host.yml` and `.env`.
 3. **Bring the stack up** by the new file. The containers are made anew once, since their mounts differ.
 4. `systemctl disable --now claude-sandbox-stack.service`, delete `/etc/systemd/system/claude-sandbox-stack.service`, `systemctl daemon-reload`, `systemctl reset-failed` for it. Its stop touches no container.
    **Deleting the file alone is not enough**: the link stays, and systemd shows the unit as `not-found active/exited`.

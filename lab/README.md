@@ -6,7 +6,9 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
 "networks only" verdict rests on), 039 from the session-cards research
-([research/session-cards/](../research/session-cards/index.md)). All ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–049 are from the compose-update research
+([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine; what they share is in
+[level2/](level2/README.md). 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
 containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
 Playwright container with headless Chromium, Firefox and WebKit builds. Each
@@ -53,3 +55,13 @@ README says what that limits, and where a verdict needs a real host, the command
 | [037-ipv6-default-on](037-ipv6-default-on/README.md) | ASM-37 [NET] | with IPv6 on by daemon default, `EnableIPv6=false` or both modes isolated leave no way in (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [038-egress-host-rule](038-egress-host-rule/README.md) | ASM-38 [NET] | root's nftables output rule keeps host processes off egress containers, which keep their internet (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [039-popover-hint](039-popover-hint/README.md) | ASM-39 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |
+| [040-stack-from-compose](040-stack-from-compose/README.md) | ASM-54 | the real stack runs from a published compose file and files on disk, without `stack.py up` | confirmed | 2026-12-30 |
+| [041-mounts-led-elsewhere](041-mounts-led-elsewhere/README.md) | ASM-65 | no container can lead another's mount elsewhere once the home copies have moved | confirmed | 2026-12-30 |
+| [042-boot-without-unit](042-boot-without-unit/README.md) | ASM-55 | the stack comes up after a real boot and after Docker's restart without a unit of ours | confirmed | 2026-12-30 |
+| [043-no-other-unit](043-no-other-unit/README.md) | the user's requirement | no systemd unit of ours but the Docker broker's two, on a new machine and on a migrated one | confirmed | 2026-12-30 |
+| [044-update-keeps-session](044-update-keeps-session/README.md) | ASM-58 | an update leaves a running session alone and changes only what differs | confirmed | 2026-12-30 |
+| [045-publish-and-fetch](045-publish-and-fetch/README.md) | ASM-57 | CI publishes the compose file, root fetches it without a login | inconclusive (publishing to ghcr.io from CI is untested; the rest holds) | 2026-12-30 |
+| [046-late-address](046-late-address/README.md) | ASM-56 | the broker starts the web server once its address is there | confirmed (but an update without the address takes the stack down) | 2026-12-30 |
+| [047-docker-restart-sysbox](047-docker-restart-sysbox/README.md) | ASM-59 | Sysbox installs in between, and the stack comes back from a snapshot | confirmed | 2026-12-30 |
+| [048-network-gone](048-network-gone/README.md) | ASM-60 | a run that ends while a container is stopped leaves none that `up` cannot start | confirmed | 2026-12-30 |
+| [049-wait-one-shot](049-wait-one-shot/README.md) | docker/compose#14523 | `up --wait` beside a one-shot container needs Compose 5.8.1, not 5.7.1 | refuted (5.7.1 is enough) | 2026-12-30 |

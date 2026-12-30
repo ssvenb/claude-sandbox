@@ -1,0 +1,24 @@
+=== used: one container, another depends on it (as a preparing container would be)
+    v5.7.0: exit 0 after 5984 ms
+    v5.7.1: exit 0 after 5613 ms
+    v5.7.2: exit 0 after 5720 ms
+    v5.8.0: exit 0 after 5702 ms
+    v5.8.1: exit 0 after 5872 ms
+=== alone: one container that nobody depends on
+    v5.7.0: exit 0 after 3878 ms
+    v5.7.1: exit 0 after 3204 ms
+    v5.7.2: exit 0 after 2908 ms
+    v5.8.0: exit 0 after 3347 ms
+    v5.8.1: exit 0 after 2859 ms
+=== fails: one that fails
+    v5.7.0: exit 1 after 916 ms; service "prepare" didn't complete successfully: exit 1
+    v5.7.1: exit 1 after 1411 ms; service "prepare" didn't complete successfully: exit 1
+    v5.7.2: exit 1 after 1275 ms; service "prepare" didn't complete successfully: exit 1
+    v5.8.0: exit 1 after 1239 ms; service "prepare" didn't complete successfully: exit 1
+    v5.8.1: exit 1 after 1379 ms; service "prepare" didn't complete successfully: exit 1
+=== two: two replicas, the second slower (#14523)
+    v5.7.0: exit 0 after 2954 ms; a started before the second had ended
+    v5.7.1: exit 0 after 4433 ms; a started before the second had ended
+    v5.7.2: exit 0 after 2657 ms; a started before the second had ended
+    v5.8.0: exit 0 after 2846 ms; a started before the second had ended
+    v5.8.1: exit 0 after 9158 ms; a started after both had ended

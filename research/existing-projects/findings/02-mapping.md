@@ -46,7 +46,7 @@ below is the first reading; what changed is in [the section after it](#after-the
 | Root and Docker | conflicting | **partly** | No root; Docker in a sidecar that OpenShell neither starts nor guards ([07](07-docker-sidecar.md)) |
 | VPN | conflicting | **partly** | For one run only with a changed driver ([08](08-vpn-upstream.md)) |
 | Restarts | conflicting | **partly** | We stop, start and continue; the workspace must outlive the pause ([09](09-restarts.md)) |
-| Agent's way out | covered | **conflicting** | Agents need open internet; a policy cannot allow every public host ([10](10-users-answers.md#open-internet)) |
+| Agent's way out | covered | **conflicting**, a workaround to be tried | Agents need open internet; a policy cannot allow every public host ([10](10-users-answers.md#open-internet)). A proxy of ours beside its rules may do ([12](12-poc-openshell.md)) |
 | Job executors, gcp-vm broker | missing | missing, **but no objection** | They may be shared and stay outside OpenShell ([11](11-shared-trusted.md)) |
 | Three agents with their sign-in | missing | **partly** | Our credential proxy as an allowed host ([options](../options.md#what-was-called-missing)) |
 

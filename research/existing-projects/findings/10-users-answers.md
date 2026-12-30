@@ -50,7 +50,10 @@ sessions, our sandbox service, **not** the container an agent runs in. This page
 **Fact:** the sandbox removes proxy variables from the agent's processes ([os-process]). **Inference** (medium): a start script of ours could set them again and send everything to a
 proxy of ours, one allowed `tcp` host. Then OpenShell's own proxy, the part we would adopt it for, sees one connection to one host.
 
-So this is the one conflict that no relaxation covers. **ASM-79** tests it; expected to be refuted. Confidence: high.
+So this is the one conflict that no relaxation covers. Confidence: high.
+
+**Since the user's later decisions (2026-12-30)** the proxy of the last paragraph is what the PoC tries, but as a hybrid: GitHub and the model hosts stay with OpenShell's rules, so it keeps its worth where it matters. See
+[12](12-poc-openshell.md#open-internet-two-ways-out-of-one-sandbox), ASM-79.
 
 ### What a proxy of ours is still worth
 
@@ -97,6 +100,8 @@ dropped, as today's `unprivileged` does, since `apt` needs some; the agent as us
 **ASM-77** tests it. Not possible under OpenShell, whose container has no capability and no root at all.
 
 ## Rule 45 and the sidecar under OpenShell
+
+**Since the user's later decisions (2026-12-30)** rule 45 is a requirement that would change, not a blocker, so the stock driver does and the last sentence below no longer holds.
 
 Page 07 said that the agent reaches the sidecar over a port published on the host. **That contradicts architecture rule 45** ("no published port crosses a container's boundary", the few of the stack
 aside), and STK-10 for the stack itself. No answer lifts it. The same holds for our VPN relay, and for each service of ours that a sandbox is to reach. So with OpenShell either the rule gets an exception for each run, or the

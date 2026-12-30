@@ -6,6 +6,9 @@ Follow-up of 2026-12-30, item 3. OpenShell at v0.1.14. Names in brackets are row
 
 ## Verdict
 
+**Since the user's later decisions (2026-12-30)** no VPN for each run is needed: one upstream proxy that holds it, and policies that say who may use it. The stock driver then suffices, names inside the VPN aside, and plain HTTP
+probably goes through as well: [12](12-poc-openshell.md#vpn-by-policy), ASM-82.
+
 **Since the user's answers (2026-12-30):** a declared list of hosts is enough, and the agent keeps an open way out for everything else, so only the VPN's hosts go by this proxy.
 
 **The idea is right, and worth doing without OpenShell.** The agent loses `NET_ADMIN`, `/dev/net/tun` and the VPN's credentials, and the one exception to short-lived credentials

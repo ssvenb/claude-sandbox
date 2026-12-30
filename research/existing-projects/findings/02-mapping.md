@@ -9,6 +9,9 @@ brackets are in [sources.md](../sources.md).
 **Result: 2 covered, 7 partly, 6 missing, 4 conflicting.** What it covers is the agent's container and the way out of it. What it lacks is
 everything around a run; what conflicts is who holds Docker, root in the container, VPN, and restarts.
 
+**After the user relaxed our side (2026-12-30): 2 covered, 12 partly, 5 missing, none conflicting**, in part only with a compute driver of our own. The table
+below is the first reading; what changed is in [the section after it](#after-the-relaxations).
+
 ## Part by part
 
 | Our part | IDs | Verdict | Why |
@@ -33,7 +36,20 @@ everything around a run; what conflicts is who holds Docker, root in the contain
 | VPN | VPN-05 | **Conflicting** | Needs `NET_ADMIN` and `/dev/net/tun`; it grants neither [os-security], [os-docker-src] |
 | Restarts and updates | SVC-37, SVC-38, SBX-31 | **Conflicting** | See 3 |
 
+<a id="after-the-relaxations"></a>
+## After the relaxations
+
+| Part | Was | Now | What it takes |
+|---|---|---|---|
+| Docker broker | conflicting | **partly** | One caller by certificate; the driver apart from the gateway. The broker stays for the stack, images and side containers ([06](06-broker.md)) |
+| Root and Docker | conflicting | **partly** | No root; Docker in a sidecar that OpenShell neither starts nor guards ([07](07-docker-sidecar.md)) |
+| VPN | conflicting | **partly** | For one run only with a changed driver ([08](08-vpn-upstream.md)) |
+| Restarts | conflicting | **partly** | We stop, start and continue; the workspace must outlive the pause ([09](09-restarts.md)) |
+| Three agents with their sign-in | missing | **partly** | Our credential proxy as an allowed host ([options](../options.md#what-was-called-missing)) |
+
 ## The conflicts that decide it
+
+As first read. Conflict 1's comparison is corrected in [06](06-broker.md#the-gateway-without-dockers-socket): with the driver apart, the gateway is worth about what our sandbox service is.
 
 1. **Who holds Docker.** Its gateway has Docker's socket, which is root on the host, **and** all stored credentials. With us, the one container that may
    ask for containers can only ask the broker for typed operations, cannot become root on the host, and does not hold the signing key

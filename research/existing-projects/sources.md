@@ -2,7 +2,7 @@
 
 # Sources
 
-All accessed 2026-12-29. OpenShell's files are read at v0.1.14 (`7cccb5afd881b06427c0aa0f053f8e429befd348`), so `docs/…` below means
+All accessed 2026-12-29, those under [Follow-up](#follow-up) on 2026-12-30. OpenShell's files are read at v0.1.14 (`7cccb5afd881b06427c0aa0f053f8e429befd348`), so `docs/…` below means
 `https://github.com/ai-openshell/openshell/blob/v0.1.14/docs/…`. Stars, issues and commits are GitHub's API on that day; commits of the last month are since 2026-11-29.
 
 ## OpenShell
@@ -56,6 +56,36 @@ All accessed 2026-12-29. OpenShell's files are read at v0.1.14 (`7cccb5afd881b06
 | clawker | https://github.com/schmitthub/clawker at `4bab995`: README |
 | srt | https://github.com/anthropic-experimental/sandbox-runtime at `47408b1`: README |
 
+<a id="follow-up"></a>
+## Follow-up of 2026-12-30
+
+OpenShell's paths are at v0.1.14 as above, the driver's at `94d6a576` of os-desktop. v0.1.15 came out on 2026-12-30; its release notes name nothing that changes these findings.
+
+| Name | Source |
+|---|---|
+| os-ws | `docs/how-it-works/workspaces.mdx` |
+| os-proto | `proto/openshell.proto`, the `authorization` option of each call (`CreateSandbox`, `ExecSandbox`: scope `sandbox:write`, workspace role `user`) |
+| os-routes | `crates/openshell-gateway-interceptors/src/routes.rs`, `INTERCEPTABLE_METHODS`; `docs/extensibility/gateway-interceptors.mdx` |
+| os-sbx-methods | `crates/openshell-server/src/auth/sandbox_methods.rs` |
+| os-mcp | `docs/how-it-works/sandboxes/mcp-tools.mdx` |
+| os-driver-main | `crates/openshell-driver-docker/src/main.rs` of os-desktop; `crates/openshell-core/src/external_driver_socket.rs` (`SameUidUnixIncoming`) |
+| os-schema | `docs/how-it-works/policies/schema.mdx` |
+| os-upstream | `crates/openshell-supervisor-network/src/upstream_proxy.rs`, its head comment |
+| os-upstream-tcp | `crates/openshell-supervisor-network/src/proxy.rs`, `dial_transparent_upstream` |
+| os-vm | `crates/openshell-driver-vm/README.md` of os-desktop |
+| os-5197, os-5380, os-5796, os-6524 | https://github.com/ai-openshell/openshell/issues/5197, https://github.com/ai-openshell/openshell/issues/5380, https://github.com/ai-openshell/openshell/issues/5796, https://github.com/ai-openshell/openshell/issues/6524 |
+| os-5937 | https://github.com/ai-openshell/openshell/pull/5937 |
+| moby-hijack, moby-conn, moby-ports | https://github.com/moby/moby/blob/master/client/hijack.go, https://github.com/docker/go-connections/blob/main/sockets/sockets.go, https://github.com/moby/moby/blob/master/daemon/libnetwork/portallocator/portallocator_linux.go |
+| docker-dproxy, docker-cproxy | https://docs.docker.com/engine/daemon/proxy/, https://docs.docker.com/engine/cli/proxy/ |
+| sysbox-storage, sysbox-dind | https://github.com/nestybox/sysbox/blob/master/docs/user-guide/storage.md, https://github.com/nestybox/sysbox/blob/master/docs/user-guide/dind.md; last release v0.7.2 (2026-11-23), Apache-2.0, 228 open issues and pull requests |
+| gitlab-dind | https://docs.gitlab.com/ci/docker/docker_in_docker/ |
+| tc-config, tc-dind | https://java.testcontainers.org/features/configuration/, https://java.testcontainers.org/supported_docker_environment/continuous_integration/dind_patterns/ (read from the repository's `docs/`) |
+| tc-cloud | https://testcontainers.com/cloud/docs/ |
+| dsbx-arch, dsbx-iso | https://docs.docker.com/sandboxes/architecture/, https://docs.docker.com/sandboxes/security/isolation/ |
+| ocproxy | https://github.com/cernekee/ocproxy; last change 2021-11-05, no release, 26 open issues and pull requests |
+| netbird-faas, netbird-6812 | https://docs.netbird.io/use-cases/cloud/netbird-on-faas, https://github.com/netbirdio/netbird/pull/6812; last release v0.86.1 (2026-12-28), 817 open issues and pull requests |
+| iron, again | README of 2026-12-30, section "Tunnel listener"; last release v0.67.0 (2026-12-30) |
+
 ## Our side
 
-The repository at `e11ef753`: `spec/`, `src/broker`, `src/services/*/spec`, `src/interfaces/*/spec`, `plugins/*`, `drivers/web/proxy.py`, `drivers/web/front.py`.
+The repository at `e11ef753`: `spec/`, `src/broker`, `src/services/*/spec`, `src/interfaces/*/spec`, `plugins/*`, `drivers/web/proxy.py`, `drivers/web/front.py`. The follow-up read it at `240b21d4`.

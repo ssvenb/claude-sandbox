@@ -29,3 +29,17 @@ the glue; (5) maturity, maintenance, licence, dependence on one vendor; (6) what
 
 **Method.** OpenShell from its source at a named tag, its documentation and its issue tracker, each lead checked against the code. Then the
 others from their repositories and documentation, on the same points. Facts apart from inference; what could not be found is said.
+
+## Follow-up of 2026-12-30: the four conflicts, with our side relaxed
+
+Set down together with the results, not before them.
+
+**Question.** Can each conflict with OpenShell be resolved the way the user proposes, what does it cost, and which requirements change?
+
+**What the user relaxed.** (1) The broker may go, if we still decide which container may start others. (2) No root in the sandbox; Docker over TCP in a Sysbox
+container of its own. (3) The VPN on the proxy's side. (4) A gateway restart may stop agents, if their state is captured.
+
+**Decision it serves.** Whether option A comes back, and which of (2) and (3) to build regardless.
+
+**Criteria.** Those above, without "a run outlives a restart of every service" for the gateway. **Method.** OpenShell's source and documentation at v0.1.14, its driver at `94d6a576`,
+the issues as of 2026-12-30, the sources of Docker's client, Sysbox and NetBird, and our `spec/` at `240b21d4`. Nothing was run.

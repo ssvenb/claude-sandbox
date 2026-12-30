@@ -103,7 +103,8 @@ The workload has no network; each TCP connection goes through the supervisor.
 | **The daemon's way out** | **Not OpenShell's** | A supervisor serves its own workload alone. So our egress proxy is needed as well, and one run has **two** sets of rules |
 | **Who starts it** | Our broker | [06](06-broker.md#what-cannot-go) |
 
-**ASM-73** tests it. A driver of our own that puts the supervisor on the run's network would remove the detour over the host.
+**Confirmed** by the PoC (ASM-73, [lab/051](../../../lab/051-docker-beside-sandbox/README.md)), all five uses. It took more than expected: the policy must allow `/dev/ptmx` and `/dev/pts`, or no program can open a terminal; each run needs a port range of its own on the host;
+and `localhost` needs a forwarder of ten lines in the sandbox. A set-uid file of a test container gave the agent no root there, in one try. A driver of our own that puts the supervisor on the run's network would remove the detour over the host.
 
 ## Other solutions
 

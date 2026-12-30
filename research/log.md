@@ -191,3 +191,8 @@ proxy in a Docker sandbox. Reworded ASM-47, -71, -72, -73, -75 and -79 (none on 
 ## [2026-12-30] lint | existing-projects: towards a PoC, review round 1
 
 One finding, taken. That one upstream proxy of the gateway holds the VPN is the lead's idea, not the user's decision, which is only that no VPN for each run is needed (08, 12, index).
+
+## [2026-12-30] ingest | existing-projects: the PoC of OpenShell (lab/050 to lab/055)
+
+Set ASM-71, -72, -73 and -82 to `doable`, ASM-47, -75 and -79 to `inconclusive`; page 06 is `doable`. Results on page 12, option A re-evaluated in options.md: possible, not yet to be chosen. Page 08's "plain HTTP goes directly" is refuted for a Docker
+sandbox by lab/054. Added ASM-83 (both proxies in one gateway) and ASM-84 (a session's output and input).

@@ -54,6 +54,14 @@ flowchart LR
 | Linux 6.2 or later with Landlock; Docker Engine 28 or later | [os-matrix] |
 | The gateway needs to read and write Docker's socket; not where the driver runs apart ([06](06-broker.md#the-gateway-without-dockers-socket)) | [os-container] |
 
+<a id="found-by-the-poc"></a>
+## Found by the PoC (2026-12-30)
+
+**Facts**, from [lab/050](../../../lab/050-open-internet-proxy/README.md) at v0.1.15:
+
+- **No binary of the Docker driver is published since v0.1.13** ([os-6705], accepted). It has to be built from the second repository's source.
+- **It does not start inside a Sysbox container**: the kernel refuses a second seccomp listener (`EBUSY`). It needs a host or a virtual machine.
+
 <a id="restarts"></a>
 ## Restarts
 

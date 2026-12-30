@@ -2,27 +2,67 @@
 
 # Options and recommendation
 
-Of 2026-12-29; revised three times on 2026-12-30, last after [the user's decision for a PoC](findings/12-poc-openshell.md). The versions before are in this file's history.
+Of 2026-12-29; last revised 2026-12-30 after [the PoC of OpenShell](findings/12-poc-openshell.md#results). The versions before are in this file's history.
 
-## Where it stands: the decision rests on a PoC of option A
+## Where A stands: possible, not yet proven, and no clear saving
 
-**The user wants OpenShell tried**, to have less to maintain in the long run, accepts its youth as a risk, and lets go of requirements that stand in the way. With that **no known blocker of A is left that a
-workaround does not address**. Whether the workarounds work nobody knows: ASM-79 (open internet) and ASM-73 (Docker) decide first. The plan and what stays open are on [page 12](findings/12-poc-openshell.md).
+**Recommendation: do not decide for A yet, but keep going towards it.** Build first what both options need. Settle the three gaps below. Then, if they close, bring OpenShell in as **a second backend behind our runtime port, for the
+agents' containers of one project group**, with today's way beside it, and switch over only if that proves less work.
 
-| PoC | Then |
+**Why not now:** the PoC refuted nothing, but its first condition is not fully shown, the two proxies were never run together, and no driver is published. **Why not B outright:** the user's aim is to maintain less in the long run, and only A
+can serve it.
+
+### Settled
+
+| | |
 |---|---|
-| ASM-79, ASM-73 and ASM-72 hold | A is possible. Before deciding: a session's input and output through its API, and how much of ours really goes |
-| One of them fails | B, below |
+| Docker beside the sandbox, restarts, VPN by policy, the gateway without Docker's socket | **They work** with stock code, from the PoC. The VPN with a stand-in |
+| Open internet by a proxy of ours, GitHub's token by OpenShell | **The mechanism works.** Two operations not shown |
+| Claude's subscription | **Works up to the real login**, in both ways |
+| A changed driver, a patch to OpenShell | **Not needed**. A build of the driver and one line in the supervisor's image are |
 
-**What serves both, and can start now:** interrupted runs that go on (step 3) and shared trusted containers (step 4). **What to hold back until the PoC is through:** the GitHub token by our own proxy (step 2) and the
-VPN container for each run (step 5), which A would replace. The sidecar (step 1) serves both, with another way to reach it.
+### Still to be shown, smallest step first
 
-**Our own view** (inference, medium): A is worth trying now, not yet worth choosing. Its gain is that others maintain the wall around the agent and the adding of credentials. It costs two proxies of ours, the
-restart order and a client of its gateway.
+| | Experiment | Needs | If it fails |
+|---|---|---|---|
+| 1 | Run [050](../../lab/050-open-internet-proxy/README.md) again: `gh api user` and a private clone (ASM-79) | a GitHub token **of a user** that can read one private repository | GitHub stays with our credential proxy; A loses much of its worth |
+| 2 | Run [053b](../../lab/053b-claude-by-placeholder/README.md) again with `REAL=1` (ASM-47); 053a (ASM-75) only if that fails | a token of `claude setup-token` | our credential proxy stays for the sign-ins |
+| 3 | 050 and 054 in one gateway (**ASM-83**) | nothing of the user's | no VPN beside open internet: A is out for projects with a VPN |
+| 4 | A session's output and input without loss (**ASM-84**) | nothing of the user's | A is out: chats would lose text |
+
+1 and 2 are runs of what is there. 3 puts two finished stands together. 4 is new and small. **3 and 4 can start at once.**
+
+<a id="what-a-costs"></a>
+### What A costs
+
+| To build and keep | Size, by the PoC |
+|---|---|
+| **An adapter for the gateway** behind the runtime port: create, stop, start, exec, output and input, state | **the largest piece**; ASM-84 says what it looks like |
+| **Policies and providers** from our settings, for three agents and each project | medium: each program, host, port and device by name |
+| A forward proxy (public addresses only, not the host's own) | small: 50 lines in the PoC |
+| An upstream proxy with the VPN client, and its name server | small, but the VPN client in it is untried |
+| The restart order and the repair after a crash | small |
+| Images that start without root, a start script and the variables for each `exec` | small to medium |
+| Ports for each run's Docker, the forwarder for `localhost` | small |
+| **With each release of OpenShell, about one a week:** the driver built from source, the supervisor's image, the tests on a virtual machine | **standing work**, until drivers are published (#6705) |
+
+**What goes:** the credential proxy and the GitHub minter, about 1,450 lines, **only if ASM-47 holds**, and for the agents' logins and routes that OpenShell can take over; of the broker's container half (about 2,300 lines) a part, since the sidecar, image builds and
+the VPN container still need Docker. **Inference** (medium): **under a tenth** of about 42,700 lines, at the very most 3,750, against the list above.
+
+**So the honest gain of A is not less code.** It is that others keep up the hard part: the wall around the agent and the adding of credentials to its requests. That is worth something, and more each year if OpenShell matures.
+If less code is the aim, sharing the trusted containers (step 4 of B) does more, in either option.
+
+### What to do meanwhile
+
+| Now, serves both | Hold back until the gaps are closed |
+|---|---|
+| interrupted runs that go on (step 3), shared trusted containers (step 4), the Docker sidecar (step 1), VS Code's address (step 6) | the GitHub token by our own proxy (step 2) and the VPN container for each run (step 5): A replaces both |
+
+**When A is ready to be chosen:** 1 to 4 hold, **and** a driver binary is published (#6705) or we accept building it. **When to give it up:** 3 or 4 fail, or the drivers are still unpublished when the shared steps are done. Then step 2 and step 5 of B.
 
 ## Option B, the fallback
 
-What was recommended before that decision:
+What was recommended before the PoC:
 
 - **Most objections to OpenShell have fallen**: Docker's socket, trusted code, root, KVM. **One new one remains: agents need open internet, and OpenShell cannot allow it** by itself
   ([why](findings/10-users-answers.md#open-internet)).
@@ -58,34 +98,28 @@ flowchart LR
 
 | | A. OpenShell under our UI | B. Ours, as above |
 |---|---|---|
-| **Open internet** | Not by itself (#3856 open). **By a proxy of ours beside its rules: ASM-79** | Yes, as today |
-| Docker | Sidecar of ours, by a port published on the host (rule 45 would change); ports listed one by one | Sidecar of ours, ports at `localhost` (ASM-66) |
+| **Open internet** | Not by itself (#3856 open). **By a proxy of ours beside its rules**: works, ASM-79 not fully shown | Yes, as today |
+| Docker | Sidecar of ours, by a port published on the host (rule 45 would change); ports listed one by one. **Works** (ASM-73) | Sidecar of ours, ports at `localhost` (ASM-66) |
 | Packages without root | Image, or rebuild and restart | Also on request (ASM-77) |
-| VPN | One for the gateway, who may use it by policy (ASM-82); databases need no relay | A container and a small relay for declared hosts |
-| Restarts | We stop, start and continue; a crash needs our repair (#4910) | We continue. The services' restarts interrupt nobody until step 4 |
+| VPN | One for the gateway, who may use it by policy. **Works** with a stand-in (ASM-82); databases need no relay | A container and a small relay for declared hosts |
+| Restarts | We stop, start and continue; a crash needs our repair (#4910). **Works** (ASM-72) | We continue. The services' restarts interrupt nobody until step 4 |
 | Trusted code | Shared containers of ours | The same |
-| Subscription sign-in | Through our credential proxy as an allowed host (ASM-75), untested | Works |
+| Subscription sign-in | Through our credential proxy as an allowed host, or by a provider: works up to the real login (ASM-75, ASM-47) | Works |
 | Federated Google credentials | Through our services as now, or pushed in; its own way (#5937) is in review | Works |
 | GitHub token hidden | Yes, by its provider | Step 2 |
 | What limits an agent beyond that | Rules for each program; no network of its own; Landlock and seccomp | The container, as today |
 
-**What each still costs to build.** No estimate of time: nothing was built or tried.
-
-| | A | B |
-|---|---|---|
-| **Shared by both** | Docker sidecar, VPN container, going on after an interruption, shared trusted containers | the same |
-| **Only here** | a client of the gateway in place of the runtime port, for output, input, attaching and state · policies for three agents and each project · certificates, database and driver in the stack · a forward proxy and an upstream proxy with the VPN · images without root at start · the repair after a crash | `CONNECT`, a certificate authority and passing through in the credential proxy · a relay for the VPN's hosts · an op for packages |
-| **Goes** | the credential proxy's data plane and the GitHub minter at most (about 1,450 lines), less if the proxy stays for the sign-ins; the broker's container half ([11](findings/11-shared-trusted.md#does-the-docker-broker-go-too)) | a run's trusted containers and networks |
-
-A is B's shared part **plus** the longer list. So the shared part is right to build first in either case.
+**What B costs that A does not:** `CONNECT`, a certificate authority and passing through in the credential proxy; a relay for the VPN's hosts; an op for packages. What A costs is [above](#what-a-costs). Both need the sidecar, going on after an
+interruption and shared trusted containers.
 
 ## What still speaks against A
 
-1. **Two workarounds at its core**, untried: the proxy for open internet and the published port for Docker.
-2. **Little of our code goes** ([04](findings/04-adopting.md#what-goes-what-stays)), measured against the aim of maintaining less. To be estimated again after the PoC.
-3. **A crashed gateway** leaves every sandbox in `Error` until our repair.
+1. **It saves little code**, and adds standing work with each release.
+2. **More moving parts between agent and world**: its gateway, a supervisor for each sandbox, two proxies and a name server of ours.
+3. **The driver is unpublished**, and lives in a second repository without releases.
+4. **We could not develop it in our own sandboxes**, which are Sysbox containers.
 
-Accepted by the user: its youth, and requirements of ours that would change. No longer needed: a changed driver.
+Accepted by the user: its youth, and requirements of ours that would change.
 
 **What speaks for it:** a sandbox without any network of its own, hardened by Landlock and seccomp, whose keeper is developed by others. For agents that do **not** need open internet it would be the
 stronger wall.
@@ -114,16 +148,14 @@ stronger wall.
 - **Shared trusted containers** give up the wall between runs, and an update of them interrupts every run.
 - **`sudo` and KVM go**; Docker, packages and a GCP VM take their place. The VM costs money and needs Google.
 
-**Confidence:** medium that A works as sketched, by the source alone; high on steps 1 to 3 of B as aims; medium on the extended credential proxy (ASM-76) and on the effort of step 4.
+**Confidence:** high that the parts of A work alone, by the PoC; medium that they do together; medium on what it would save; high on steps 1 to 3 of B as aims; medium on the extended credential proxy (ASM-76) and on the effort of step 4.
 
 <a id="assumptions-for-a-poc"></a>
 ## Assumptions for a PoC
 
-**First, for A**, in deciding order, with what follows from each on [page 12](findings/12-poc-openshell.md#the-poc-in-deciding-order):
+**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
 
-ASM-79 · ASM-73 · ASM-72 · ASM-75, or else ASM-47 · ASM-82 · ASM-71
-
-**Then, for both options:**
+**For both options:**
 
 | ID | In short | On |
 |---|---|---|

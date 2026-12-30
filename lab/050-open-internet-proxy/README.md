@@ -1,6 +1,6 @@
 ---
 tests: [ASM-79]
-verdict: confirmed
+verdict: inconclusive
 ---
 
 # 050: open internet by a proxy of ours, GitHub and a model host by OpenShell
@@ -55,7 +55,7 @@ Raw: [results/run.log](results/run.log).
 | Part | Observed |
 |---|---|
 | **1. Open internet** | 20 of 20 public hosts answered `curl` over HTTPS (two of them with a 403 of their own). `python3` and `git ls-remote` from gitlab.com pass by the same rule: `path: "/**"` covers all programs |
-| **2. GitHub** | The sandbox holds `openshell:resolve:env:v…_GH_TOKEN`. `gh api installation/repositories`, which needs a token, answers. A `git clone` succeeds. `git-upload-pack` by basic auth: 200 with the placeholder, 401 with a wrong token. `/repos/cli/cli` and a `POST` to issues: `policy_denied` by OpenShell |
+| **2. GitHub** | The sandbox holds `openshell:resolve:env:v…_GH_TOKEN`. The credential is added to `GET` requests: `gh api installation/repositories`, which needs a token, answers; `info/refs` for `git-upload-pack` by basic auth gives 200 with the placeholder, 401 with a wrong token. A `git clone` of a **public** repository that sends its login unasked succeeds with the placeholder and fails with a wrong token. `/repos/cli/cli` and a `POST` to issues: `policy_denied` by OpenShell. **`gh api user`: GitHub's 403. No private repository was cloned** |
 | **3. Model's host** | 200 and "right key" with the placeholder; 401 without; another path `policy_denied` |
 | **4. Refused** | Without the proxy: `example.com` and `1.1.1.1` refused by OpenShell. Through it: a container's address, the gateway, loopback, `169.254.169.254` and a public name for `127.0.0.1` get our proxy's 403, by `CONNECT` and by `GET` |
 | GitHub through our proxy instead | 401 *Bad credentials*: only the placeholder goes there |
@@ -68,10 +68,15 @@ Raw: [results/run.log](results/run.log).
 
 ## Verdict
 
-**Confirmed**, with two parts that this token could not show literally:
+**Inconclusive.** Parts 1, 3 and 4 hold, and so does the refusal in part 2. Two operations that part 2 names were not shown, for want of a token:
 
-- `gh api user` got GitHub's 403 *Resource not accessible by integration*. That answer is to an app's valid token; it has no user.
-- **The cloned repository is public**: the token reaches no private one. That the credential is added to git's requests is shown by 200 against 401 instead.
+- **`gh api user`**: it got 403, *Resource not accessible by integration*. The token at hand is an app's, which has no user.
+- **A `git clone` of a private repository**: the token reaches one repository, and that is public.
+
+**Exactly what is missing:** a user's token that can read a private repository. Then `GH_TOKEN=… REPO=owner/private ./run.sh`; that repository's name and the user's login would be in the log.
+
+**What the log does show:** OpenShell adds the credential to `GET` requests, as a bearer and as basic auth (200 with the placeholder, 401 with a wrong token). **Inference:** the clone's `git-upload-pack` `POST`
+carried it too, as git sent the same header with each request; the log does not show that request, and GitHub would have served it without a login. Nothing pointed to a refutation.
 
 ## Limits
 
@@ -82,4 +87,4 @@ Raw: [results/run.log](results/run.log).
 
 ## Implications
 
-Condition 1 of option A holds. The workaround is small and needs no change to OpenShell. The runs' launcher must give the proxy variables to every command that it starts by exec.
+Condition 1 of option A is open only in the two operations above. The workaround is small and needs no change to OpenShell. The runs' launcher must give the proxy variables to every command that it starts by exec.

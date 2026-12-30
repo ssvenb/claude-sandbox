@@ -55,7 +55,11 @@ log ""; log "== (2) GitHub by OpenShell, with a placeholder"
 log "installation's repositories (needs a token): $(sb a sh -c "$P gh api installation/repositories -q .total_count" | tail -1)"
 log "gh api user: $(sb a sh -c "$P gh api user -q .login" | tail -2 | tr '\n' ' ')"
 log "gh api repos/$REPO: $(sb a sh -c "$P gh api repos/$REPO -q .full_name" | tail -1)"
-log "git clone with the placeholder as password: $(sb a sh -c "$P cd /tmp && rm -rf r && git -c credential.helper='!f() { echo username=x-access-token; echo password=\$GH_TOKEN; }; f' clone -q --depth 1 https://github.com/$REPO.git r && git -C r log -1 --format=%h" | tail -2)"
+# the login is sent unasked: git asks its credential helper only after a 401, which GitHub does not send for a public repository
+clone() { sb a sh -c "$P cd /tmp && rm -rf r && GIT_CURL_VERBOSE=1 git -c http.extraHeader=\"Authorization: Basic \$(printf 'x-access-token:%s' \"$1\" | base64 -w0)\" clone -q --depth 1 https://github.com/$REPO.git r 2>/tmp/v; grep -E '^(> |=> Send header: )?(GET|POST) /|^(< |<= Recv header: )?HTTP/|fatal' /tmp/v | tr -d '\r' | cut -c1-110 | tr '\n' ';'; git -C r log -1 --format='cloned %h' 2>/dev/null || echo 'not cloned'" | tail -1; }
+log "git clone that sends the placeholder: $(clone '$GH_TOKEN')"
+log "git clone that sends a wrong token: $(clone wrong)"
+log "the repository is $(curl -s -o /dev/null -w '%{http_code}' https://github.com/$REPO | sed 's/200/public: this is not the private clone that the assumption asks for/; s/404/private/')"
 log "same host, basic auth forced, right token by placeholder: $(sb a sh -c "$P curl -s -o /dev/null -w '%{http_code}' -u x-access-token:\$GH_TOKEN 'https://github.com/$REPO.git/info/refs?service=git-upload-pack'" | tail -1)   with a wrong token: $(sb a sh -c "$P curl -s -o /dev/null -w '%{http_code}' -u x-access-token:wrong 'https://github.com/$REPO.git/info/refs?service=git-upload-pack'" | tail -1)"
 log "a path outside the rules, /repos/cli/cli: $(sb a sh -c "$P curl -s -m 40 -w ' %{http_code}' https://api.github.com/repos/cli/cli" | tail -1 | cut -c1-260)"
 log "a write, POST /repos/$REPO/issues: $(sb a sh -c "$P curl -s -m 40 -w ' %{http_code}' -X POST -d '{}' https://api.github.com/repos/$REPO/issues" | tail -1 | cut -c1-260)"

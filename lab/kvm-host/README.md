@@ -11,7 +11,7 @@ On a machine with KVM and the sandbox installed, as the sandbox's user, who may 
 lab/kvm-host/on-kvm.sh
 ```
 
-It runs 056, 057, 058, 059, 061, 063 and 064 one after the other, about 45 minutes, 20 of them the two 10-minute runs, and needs about 5 GB of memory to spare. Output: `lab/<experiment>/results/host.log`. It opens runs of its own on the installed sandbox,
+It runs 056, 057, 058, 059, 061, 063 and 064 one after the other (not timed on a real host; 058 and 063 take 10 minutes each at the least), and needs about 5 GB of memory to spare. Output: `lab/<experiment>/results/host.log`. It opens runs of its own on the installed sandbox,
 under names that start with `lab-`, and removes them; the images `kvmlab-base`, `claude-sandbox-kvmlab` and `claude-sandbox-lab-dind` stay (`docker rmi` removes them).
 
 ## The emulated host
@@ -27,7 +27,7 @@ under names that start with `lab-`, and removes them; the images `kvmlab-base`, 
 
 ### Its crashes
 
-The emulated host's kernel went down four times while guests ran. No guest or container was seen to do anything unusual before.
+The emulated host's kernel went down five times while guests ran. No guest or container was seen to do anything unusual before.
 
 | | Setting of the emulated host | What ran | How it ended |
 |---|---|---|---|
@@ -35,6 +35,7 @@ The emulated host's kernel went down four times while guests ran. No guest or co
 | 2 | as it comes | the second of 056's starts, alone | `Kernel panic: corrupted stack end detected inside scheduler`, in a QEMU thread that had just left KVM ([trace](results/panic-2.log)) |
 | 3 | `kvm_amd vgif=0` | two Debian guests, after 15 tiny ones had gone well | the same panic ([trace](results/panic-3.log)) |
 | 4 | `vgif=0`, transparent huge pages off | a third guest starting beside two Debian ones | the same panic ([trace](results/panic-4.log)) |
+| 5 | `vgif=0` | [064](../064-nested-kvm/README.md): a guest that runs KVM itself, about when it was to start a guest of its own | it reset itself, without a word |
 
 Tried besides: with `kvm_amd npt=0` no guest boots; with all emulated CPUs in one thread a boot takes more than 100 s. Huge pages off was a guess at the cause; the fourth crash refuted it. In between, two Debian guests ran for more than 30 minutes without a crash, so most fell while a guest was starting. From then on
 each probe ran alone, and was tried again where the host went down; the logs of such tries are kept as `results/emulated-cut-short-*.log`.
@@ -47,7 +48,7 @@ GRUB does not start Debian in there: it resets the guest, whatever CPU model the
 
 | File | What it is |
 |---|---|
-| [emulated.sh](emulated.sh), [setup.sh](setup.sh), [product.sh](product.sh) | the emulated host |
+| [emulated.sh](emulated.sh), [setup.sh](setup.sh), [product.sh](product.sh), [direct.sh](direct.sh), [clean.sh](clean.sh) | the emulated host |
 | [on-kvm.sh](on-kvm.sh), [run-on-host.sh](run-on-host.sh), [queue.sh](queue.sh) | the probes on a host; several in the emulated one |
 | [image/](image), [image.sh](image.sh) | the VM container's image: QEMU 10.0, a tiny guest (Alpine's kernel, busybox, dropbear), Debian 13's cloud image in a layer |
 | [cs.py](cs.py), [host.py](host.py), [debian.py](debian.py) | a client of the services' wire; a run of the lab's with its plugin's token; a Debian guest with its broker and agent |

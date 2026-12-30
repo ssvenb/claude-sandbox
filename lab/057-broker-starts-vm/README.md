@@ -42,7 +42,7 @@ The call was answered in **5 of 5** rounds; the caller was `plugin:virtualizatio
 |---|---|
 | 1, 2: the process alive | 3.8 s, 3.6 s |
 | 3, 4: the process killed (SIGKILL) before | 3.5 s, 4.7 s |
-| 5: the run's connection just goes | ROUND5 |
+| 5: the run's connection just goes | 1.7 s (11.0 s after the connection went; the service took 9.3 s to give the run up) |
 
 - Of these, 3.0 s are `close_run` itself, which waits that long at most for the containers to go (SBX-14).
 - After the process alone was killed, the VM's container was still there 5 s later: the run was open.

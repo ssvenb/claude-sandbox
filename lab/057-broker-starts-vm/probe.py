@@ -50,8 +50,8 @@ def one(n, how):
         gone = until(lambda: not there(vm), 60, 0.05)
         took = clock() - t
         if how == "connection gone":  # the session ends only once the service has given the run up, 8 to 10 s after its connection went (SVC-34): when, its log says
-            closed = sh("sudo", "journalctl", "-t", "claude-sandbox-sandbox", "-o", "short-unix", "--no-pager", "-g", f"{run.id}: closed")[1].split()
-            ended = float(closed[0]) - began
+            closed = sh("sudo", "journalctl", "-t", "claude-sandbox-sandbox", "-o", "short-unix", "--no-pager", "-g", f"{run.id}: closed")[1].splitlines()
+            ended = float(next(x for x in closed if x[:1].isdigit()).split()[0]) - began
             verdict(gone and took - ended < 10, f"  {how}: {vm} gone {took:.1f} s after the connection went, {took - ended:.1f} s after the session's end, which the service logged {ended:.1f} s after the connection went")
         else:
             verdict(gone and took < 10, f"  {how}: {vm} gone {took:.1f} s after the session's end was asked for (close_run answered after {answered:.1f} s)")

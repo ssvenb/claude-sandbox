@@ -1,7 +1,7 @@
 # Lab
 
 The PoC engineer's experiments, one directory each (`<NNN>-<slug>/`: README.md, run.sh, results/).
-Here each experiment's number is the ID of the assumption it tests, ASM-nn of
+Up to 039 each experiment's number is the ID of the assumption it tests, ASM-nn of
 [research/assumptions.md](../research/assumptions.md): 001–024 from the docker-stack research
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
@@ -11,6 +11,9 @@ namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged
 containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
 Playwright container with headless Chromium, Firefox and WebKit builds. Each
 README says what that limits, and where a verdict needs a real host, the commands to decide it there.
+
+056 to 064 are from the kvm-broker research ([research/kvm-broker/](../research/kvm-broker/index.md)), ASM-85 to ASM-93, run on 2026-12-30: 060, 062 and the speed half of 059 in the sandbox itself, the others on an **emulated host** with a `/dev/kvm` of
+its own, since the sandbox cannot open the machine's (#588). [kvm-host](kvm-host/README.md) says what that shows and what not, and has **the one command for a host with KVM** (`kvm-host/on-kvm.sh`).
 
 | Experiment | Tests | Assumption (short) | Verdict | Date |
 |---|---|---|---|---|
@@ -53,3 +56,12 @@ README says what that limits, and where a verdict needs a real host, the command
 | [037-ipv6-default-on](037-ipv6-default-on/README.md) | ASM-37 [NET] | with IPv6 on by daemon default, `EnableIPv6=false` or both modes isolated leave no way in (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [038-egress-host-rule](038-egress-host-rule/README.md) | ASM-38 [NET] | root's nftables output rule keeps host processes off egress containers, which keep their internet (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [039-popover-hint](039-popover-hint/README.md) | ASM-39 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |
+| [056-device-by-group](056-device-by-group/README.md) | ASM-85 | a registered container opens `/dev/kvm` by the device's group and boots a guest, 10 of 10 (emulated host; real host to run) | confirmed | 2026-12-30 |
+| [057-broker-starts-vm](057-broker-starts-vm/README.md) | ASM-86 | the plugin's process registers the VM's container; it is gone within 10 s of the session's end (emulated host) | confirmed | 2026-12-30 |
+| [058-reached-network](058-reached-network/README.md) | ASM-87 | one isolated network carries a 10-minute SSH session from the process to the VM, and nobody else connects (emulated host) | confirmed | 2026-12-30 |
+| [059-streamed-image](059-streamed-image/README.md) | ASM-89 | an image streamed through the process arrives unchanged at 250 MB/s and boots with the broker's seed; its 120 s wait for a real host | inconclusive | 2026-12-30 |
+| [060-hostile-images](060-hostile-images/README.md) | ASM-90 | the checks before QEMU refuse or bound hostile images and pass Debian's, Ubuntu's and Fedora's | confirmed | 2026-12-30 |
+| [061-default-image-overlay](061-default-image-overlay/README.md) | ASM-93 | two VMs boot from overlays over one file in the image's layer, which stays as it was; the 60 s wait for a real host | inconclusive | 2026-12-30 |
+| [062-claims-limit](062-claims-limit/README.md) | ASM-88 | claims put, listed and withdrawn never let more than the limit run (1000 VMs, 10 brokers) | confirmed | 2026-12-30 |
+| [063-qemu-address-limit](063-qemu-address-limit/README.md) | ASM-91 | QEMU works under `RLIMIT_AS` of the guest plus 2 GiB: it ends in 3 of 4 starts; with `MALLOC_ARENA_MAX=1` it holds | refuted | 2026-12-30 |
+| [064-nested-kvm](064-nested-kvm/README.md) | ASM-92 | a user of the guest has KVM in there: only the user's host can say | inconclusive | 2026-12-30 |

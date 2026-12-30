@@ -1,0 +1,12 @@
+# 2026-12-30T19:15:00Z 057-broker-starts-vm/probe.py 5; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 19:12 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+PASS  connection gone: the process claude-sandbox-plugin-a4dc63c0-virtualization-broker registered lab-vm-5, whose guest is up
+PASS    connection gone: lab-vm-5 gone 11.0 s after the connection went, 1.7 s after the session's end, which the service logged 9.3 s after the connection went
+PASS    the process's own container is gone too
+exit 0: 0 failed

@@ -47,6 +47,8 @@
 (declare-const arch-broken Bool)    ; a check of the architecture finds something (CI-52)
 (declare-const trace-broken Bool)  ; a broken trace between research/, lab/ and the requirements (CI-23's cases)
 (declare-const lint-finding Bool)   ; a lint rule finds something in the repository's Python code outside lab/
+(declare-const lint-files Bool)     ; it changes what the lint check reads: a Python file outside lab/, pyproject.toml or uv.lock (CI-13)
+(declare-const trace-files Bool)    ; it changes what the trace check reads, or its program (CI-23)
 (declare-const m-changed Bool)      ; m is among the Markdown files it changes and leaves in place (CI-15)
 (declare-const m-readme Bool)       ; m is a model's README.md under spec/models/
 (declare-const mermaid-wf Bool)     ; it changes the Mermaid check's workflow
@@ -81,6 +83,8 @@
 (define-fun weekly () Bool (= event e-weekly))
 (define-fun branch-push () Bool (and push (not to-trunk)))   ; a push to another branch than the default one
 (define-fun checked () Bool (not (or weekly to-trunk)))      ; an event with the checks beside the tests
+(define-fun lint-due () Bool (and checked lint-files))
+(define-fun trace-due () Bool (and checked trace-files))
 (define-fun pr () Bool (= event e-pr))
 (define-fun ready () Bool (and pr (not draft)))
 (define-fun any-code () Bool (or c-code o-code t-code harness))      ; a component's files outside acceptance/
@@ -100,6 +104,8 @@
 (assert (=> p-waits (and p-qualifies (not p-refused))))   ; GitHub is not asked yet
 (assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp root-md only-apart-or-md m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code arch-broken))))
 (assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp root-md only-apart-or-md m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code)))))
+(assert (=> (or lint-files trace-files) (not (or weekly lookup-fails))))
+(assert (=> (or pins conftest) lint-files))
 (assert (=> newer-packages weekly))
 (assert (=> dep o-code))   ; another component it changes
 (assert (=> ci-code (ite c-is-ci c-code o-code)))
@@ -132,9 +138,9 @@
 (outcome arch-check (runs none) (not weekly))                 ; the checks of the architecture
 (outcome arch-result (failed) (and checked arch-broken))
 (outcome lint (runs none) (not weekly))
-(outcome lint-check (failed) (and checked lint-finding))
+(outcome lint-check (failed) (and lint-due lint-finding))
 (outcome trace (runs none) (not weekly))              ; the trace check between research/, lab/ and the requirements
-(outcome trace-check (failed passed) checked)
+(outcome trace-check (failed passed) trace-due)
 (outcome m-parse (runs none) (or m-checked draft to-trunk))                ; m's Mermaid blocks parsed
 (outcome mermaid-check (failed) (and m-checked m-bad))
 (outcome image (pushed none) (not (and image-due image-fails (not foreign))))  ; the image under its commit; open where a step fails: the push may be done by then
@@ -177,13 +183,15 @@
 (not-modelled CI-55@1d5f04ad91e5 "which change of a service counts for what is built on it: the situation's dep, no outcome")
 (clause CI-11@c005892fa969 draft (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none))
 
-; On every event.
+; The checks beside the tests.
 (not-modelled CI-22@d130501a5444 "lab/ holds no component's tests: a standalone fact of the layout, its files are other-nocomp or root-md for CI-18, read only by the trace check (CI-23)")
-(clause CI-13@b760c862497a checked (lint runs))
-(clause CI-13@b760c862497a (and checked lint-finding) (lint-check failed))
-(clause CI-23@9d0dd1d72b18 checked (trace runs))
-(clause CI-23@9d0dd1d72b18 (and checked trace-broken) (trace-check failed))
-(clause CI-23@9d0dd1d72b18 (and checked (not trace-broken)) (trace-check passed))
+(clause CI-13@94d7eb6f9d70 lint-due (lint runs))
+(clause CI-13@94d7eb6f9d70 (not (or lint-due weekly)) (lint none))
+(clause CI-13@94d7eb6f9d70 (and lint-due lint-finding) (lint-check failed))
+(clause CI-23@97cf965e0970 trace-due (trace runs))
+(clause CI-23@97cf965e0970 (not (or trace-due weekly)) (trace none))
+(clause CI-23@97cf965e0970 (and trace-due trace-broken) (trace-check failed))
+(clause CI-23@97cf965e0970 (and trace-due (not trace-broken)) (trace-check passed))
 (clause CI-14@620387254596 (and (not draft) (not to-trunk) m-changed) (m-parse runs))
 (clause CI-14@620387254596 draft (m-parse none))
 (clause CI-14@620387254596 (and (not draft) (not to-trunk) m-changed m-bad) (mermaid-check failed))

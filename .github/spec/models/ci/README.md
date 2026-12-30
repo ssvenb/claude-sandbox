@@ -21,7 +21,7 @@ stateDiagram-v2
     state "No integration or acceptance tests" as Acc
     state "Unit, integration and acceptance tests of what changed and what is built on it" as Integ
     state "No unit, integration or acceptance tests" as Nothing
-    state "Lint, trace, architecture and Mermaid checks" as Checks
+    state "Architecture checks, and lint, trace and Mermaid checks where what they read changed" as Checks
     state "Run's check failed" as Failed
     state "Run's check passed" as Passed
 
@@ -47,15 +47,15 @@ stateDiagram-v2
     Ready --> Integ : a file outside .github/ and examples/ that is no Markdown changed, the check of the containers' programs too (CI-60)
     Ready --> Integ : a core component that another than .github/ and examples/ is built on, or a file of the root's, changed, also the tests across components and the image's (CI-54), else none of these
     Draft --> Nothing : (CI-11)
-    state "Lint, trace and architecture checks only" as Lint
+    state "Architecture checks, and lint and trace checks where what they read changed" as Lint
     Acc --> Checks
     Integ --> Checks
     Nothing --> Lint : a draft, no Mermaid check (CI-14)
-    Lint --> Failed : a lint finding (CI-13), or a broken trace between research/, lab/ and the requirements (CI-23)
-    Lint --> Passed : no lint finding, no broken trace (CI-13, CI-23)
+    Lint --> Failed : a lint finding (CI-13), a broken trace between research/, lab/ and the requirements (CI-23), or a finding of the architecture's checks (CI-52)
+    Lint --> Passed : no finding of the checks that run (CI-13, CI-23, CI-52)
     Checks --> Failed : the model check or its tests fail, where a spec/ folder, the check or the solver's version changed (SPEC-10, SPEC-11)
     Checks --> Failed : a lint finding (CI-13), a broken trace (CI-23), a finding of the architecture's checks (CI-52), or a changed Markdown file's Mermaid block that does not parse or has a semicolon in a transition label (CI-14, CI-16)
-    Checks --> Passed : no lint finding, no broken trace, every checked Mermaid block parses, the model check passes where it runs (CI-13, CI-23, CI-14, CI-16, SPEC-11)
+    Checks --> Passed : no finding of the checks that run (CI-13, CI-14, CI-16, CI-23, CI-52, SPEC-11)
     state "Image built and pushed under its commit" as Pushed
     state "Tag main on the pushed image" as Moved
     state "Tag main left where it was" as Stays
@@ -89,10 +89,10 @@ stateDiagram-v2
 A push to the default branch runs no test and none of the checks below, and starts no auto-merge: only the images and the archive (CI-57).
 What follows of a push is said of one to another branch.
 
-The lint check runs on every such push and every pull request event, drafts included, over the Python code outside
-`lab/` (CI-13), and so do the architecture's checks over the whole tree (CI-52); no test stage runs the experiments under `lab/` (CI-22). The trace check runs on every
-event too, drafts included, and reads `research/assumptions.md`, `lab/` and the requirements; a repository with none of
-them passes it (CI-23). The Mermaid check
+The architecture's checks run on every such push and every pull request event, drafts included, over the whole tree (CI-52). The lint and the trace check run, drafts included,
+only where the event changes what they read: the lint check a Python file outside `lab/`, `pyproject.toml` or `uv.lock` (CI-13); the trace check
+`research/assumptions.md`, `lab/`, a `REQUIREMENTS.md` or `SECURITY.md`, or its own program, and a repository with none of the first three passes it (CI-23). So a change of `CLAUDE.md` alone runs neither.
+No test stage runs the experiments under `lab/` (CI-22). The Mermaid check
 runs on a push and on a pull request event that is not a draft, on no draft (CI-14): it parses the Mermaid
 blocks of each Markdown file the run changes, taken as CI-06 and CI-07 take it (CI-15), and of every
 model's README when the run changes the Mermaid check's workflow (CI-16).

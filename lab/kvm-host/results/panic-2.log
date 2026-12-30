@@ -1,0 +1,80 @@
+[  196.301820] br-85f7d0afc843: port 1(vethb09e330) entered disabled state
+[  196.315333] vethb09e330 (unregistering): left allmulticast mode
+[  196.318731] vethb09e330 (unregistering): left promiscuous mode
+[  196.321618] br-85f7d0afc843: port 1(vethb09e330) entered disabled state
+[  196.689583] veth49b4781: renamed from eth1
+[  196.701834] br-cdf76ca6454d: port 7(veth7922096) entered disabled state
+[  196.767046] br-cdf76ca6454d: port 7(veth7922096) entered disabled state
+[  196.791852] veth7922096 (unregistering): left allmulticast mode
+[  196.796175] veth7922096 (unregistering): left promiscuous mode
+[  196.799096] br-cdf76ca6454d: port 7(veth7922096) entered disabled state
+[  196.828869] br-85f7d0afc843: port 2(vethb9578e7) entered disabled state
+[  196.841754] veth65cf782: renamed from eth1
+[  196.929756] br-85f7d0afc843: port 2(vethb9578e7) entered disabled state
+[  196.958531] vethb9578e7 (unregistering): left allmulticast mode
+[  196.963187] vethb9578e7 (unregistering): left promiscuous mode
+[  196.970919] br-85f7d0afc843: port 2(vethb9578e7) entered disabled state
+[  197.687130] br-85f7d0afc843: port 4(vethc707079) entered disabled state
+[  197.696182] vethbe71575: renamed from eth1
+[  197.778452] br-85f7d0afc843: port 4(vethc707079) entered disabled state
+[  197.795335] vethc707079 (unregistering): left allmulticast mode
+[  197.798528] vethc707079 (unregistering): left promiscuous mode
+[  197.801145] br-85f7d0afc843: port 4(vethc707079) entered disabled state
+[  198.242127] br-85f7d0afc843: port 6(veth2a3384f) entered disabled state
+[  198.254176] vethe99a46e: renamed from eth2
+[  198.312140] br-85f7d0afc843: port 6(veth2a3384f) entered disabled state
+[  198.331356] veth2a3384f (unregistering): left allmulticast mode
+[  198.334532] veth2a3384f (unregistering): left promiscuous mode
+[  198.337109] br-85f7d0afc843: port 6(veth2a3384f) entered disabled state
+[  212.866792] kvm: kvm [7919]: vcpu0, guest rIP: 0xffffffff91083b5c Unhandled WRMSR(0xc0010007) = 0xffff
+[  871.091866] Kernel panic - not syncing: corrupted stack end detected inside scheduler
+[  871.096082] CPU: 0 UID: 1000 PID: 7955 Comm: qemu-system-x86 Not tainted 6.12.122+deb13-amd64 #1  Debian 6.12.122-1
+[  871.099424] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS 1.16.3-debian-1.16.3-2 04/01/2014
+[  871.102632] Call Trace:
+[  871.105999]  <TASK>
+[  871.108887]  dump_stack_lvl+0x5d/0x80
+[  871.112082]  vpanic+0xc5/0x283
+[  871.114324]  panic+0x6c/0x6c
+[  871.116543]  __schedule+0xbe0/0xbe0
+[  871.118865]  ? plist_add+0xdd/0x140
+[  871.120933]  schedule+0x27/0xc0
+[  871.123046]  futex_wait_queue+0x68/0x90
+[  871.125188]  __futex_wait+0x151/0x1d0
+[  871.127478]  ? __pfx_futex_wake_mark+0x10/0x10
+[  871.129520]  futex_wait+0x79/0x120
+[  871.131546]  do_futex+0xcb/0x190
+[  871.133575]  __x64_sys_futex+0x127/0x1e0
+[  871.135636]  do_syscall_64+0x87/0x1b0
+[  871.137664]  ? do_syscall_64+0x93/0x1b0
+[  871.139655]  ? kvm_make_all_cpus_request+0xdd/0x140 [kvm]
+[  871.142477]  ? mmu_free_root_page+0x7e/0xb0 [kvm]
+[  871.144852]  ? kvm_mmu_free_roots+0x1a7/0x230 [kvm]
+[  871.147541]  ? kvm_init_mmu+0x241/0x4b0 [kvm]
+[  871.149887]  ? kvm_vcpu_reset+0x422/0x5c0 [kvm]
+[  871.152272]  ? save_fpregs_to_fpstate+0x3d/0x90
+[  871.154214]  ? restore_fpregs_from_fpstate+0x3c/0xa0
+[  871.156107]  ? kvm_arch_vcpu_put+0x15f/0x1a0 [kvm]
+[  871.158357]  ? vcpu_put+0x22/0x50 [kvm]
+[  871.160483]  ? kvm_arch_vcpu_ioctl_run+0x9db/0x1760 [kvm]
+[  871.162743]  ? kvm_vcpu_ioctl+0x1a2/0x960 [kvm]
+[  871.164984]  ? __seccomp_filter+0x30c/0x520
+[  871.166991]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[  871.168916]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[  871.170829]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[  871.172782]  ? do_syscall_64+0x93/0x1b0
+[  871.174649]  ? do_syscall_64+0x93/0x1b0
+[  871.176472]  ? do_syscall_64+0x93/0x1b0
+[  871.178292]  ? do_syscall_64+0x93/0x1b0
+[  871.180008]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[  871.181834]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+[  871.183820] RIP: 0033:0x7f6c2d2f45ae
+[  871.186213] Code: 08 0f 85 f5 4b ff ff 49 89 fb 48 89 f0 48 89 d7 48 89 ce 4c 89 c2 4d 89 ca 4c 8b 44 24 08 4c 8b 4c 24 10 4c 89 5c 24 08 0f 05 <c3> 66 2e 0f 1f 84 00 00 00 00 00 0f 1f 80 00 00 00 00 48 83 ec 08
+[  871.190364] RSP: 002b:00007f6c2bb5c4b8 EFLAGS: 00000246 ORIG_RAX: 00000000000000ca
+[  871.192892] RAX: ffffffffffffffda RBX: 00007f6c2bb5d6c0 RCX: 00007f6c2d2f45ae
+[  871.194945] RDX: 0000000000000005 RSI: 0000000000000189 RDI: 0000559007c7da54
+[  871.196927] RBP: 0000000000000000 R08: 0000000000000000 R09: 00000000ffffffff
+[  871.198955] R10: 0000000000000000 R11: 0000000000000246 R12: 0000000000000000
+[  871.201117] R13: 0000558fe6092420 R14: 0000000000000007 R15: 000000000000000f
+[  871.203445]  </TASK>
+[  871.207622] Kernel Offset: 0xec00000 from 0xffffffff81000000 (relocation range: 0xffffffff80000000-0xffffffffbfffffff)
+[  871.210144] ---[ end Kernel panic - not syncing: corrupted stack end detected inside scheduler ]---

@@ -1,0 +1,28 @@
+# 2026-12-30T16:13:10Z 057-broker-starts-vm/probe.py ; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 16:12 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+caller plugin:virtualization@ab000b-000033b8 uid 1000
+registered lab-vm-1
+PASS  process alive: the process claude-sandbox-plugin-e8350dfa-virtualization-broker registered lab-vm-1, whose guest is up
+PASS    process alive: lab-vm-1 gone 3.8 s after the session's end was asked for (close_run answered after 3.0 s)
+PASS    the process's own container is gone too
+PASS  process alive: the process claude-sandbox-plugin-b17302af-virtualization-broker registered lab-vm-2, whose guest is up
+PASS    process alive: lab-vm-2 gone 3.6 s after the session's end was asked for (close_run answered after 3.0 s)
+PASS    the process's own container is gone too
+PASS  process killed before: the process claude-sandbox-plugin-01ebee03-virtualization-broker registered lab-vm-3, whose guest is up
+PASS    the process alone killed: 5 s later the VM's container is still there (the run is open)
+PASS    process killed before: lab-vm-3 gone 3.5 s after the session's end was asked for (close_run answered after 3.0 s)
+PASS    the process's own container is gone too
+PASS  process killed before: the process claude-sandbox-plugin-d5717a5e-virtualization-broker registered lab-vm-4, whose guest is up
+PASS    the process alone killed: 5 s later the VM's container is still there (the run is open)
+PASS    process killed before: lab-vm-4 gone 4.7 s after the session's end was asked for (close_run answered after 3.0 s)
+PASS    the process's own container is gone too
+PASS  connection gone: the process claude-sandbox-plugin-1b191b30-virtualization-broker registered lab-vm-5, whose guest is up
+FAIL    connection gone: lab-vm-5 gone 11.8 s after the run's connection went
+PASS    the process's own container is gone too
+exit 1: 1 failed

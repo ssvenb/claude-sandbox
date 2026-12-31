@@ -1,6 +1,6 @@
 ---
 tests: [ASM-85]
-verdict: inconclusive
+verdict: confirmed
 ---
 
 # 056: a registered container opens `/dev/kvm` by the device's group and QEMU boots a guest
@@ -55,19 +55,29 @@ The [emulated host](../kvm-host/README.md#the-emulated-host), on 2026-12-30: Deb
 
 So 19 of 20 starts booted. In all 20 the device was opened: in the hung one KVM ran the guest's CPU. How the host itself fared in those 11 minutes: [its crashes](../kvm-host/README.md#its-crashes).
 
+### With KVM on a real CPU (2026-12-31)
+
+The same probe on [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), five times:
+
+| Run | Starts that booted | A start took |
+|---|---|---|
+| [1](results/kvm-vm.log) | 10 of 10 | 4.6 to 8.4 s |
+| [2](results/kvm-vm-2.log), [3](results/kvm-vm-3.log), [4](results/kvm-vm-4.log), [5](results/kvm-vm-5.log) | 10 of 10 each | 4.7 to 22.9 s, half of them under 5.5 s |
+
+**50 of 50, no hang, and no kernel went down.** Both controls were denied each time, as on the emulated host.
+
 ## Verdict
 
-**Inconclusive**, until the run on a real host.
+**Confirmed**, on a real CPU, in a guest with nested KVM. It was inconclusive after the emulated host alone.
 
-- **Decided: who may open the device.** 20 of 20 opened it by the group alone, unprivileged, through the unchanged broker and sandbox service; without the group, and under Sysbox, it is denied. Nothing of what would refute the assumption was seen.
-- **Not decided: that a guest boots ten times in a row, reliably.** It did so once, after a run in which one start hung and with a setting changed in between. The cause of the hang is not known. "Confirmed", as this page said first, passed over that start.
+- That it was no bare host does not weaken who may open the device: Docker, runc, Sysbox and the file's mode decide that, and they were the real ones.
+- It weakens little that the guest boots reliably: one layer more makes KVM's work harder, not easier. But the kernel that ran these guests was Debian's 6.12 in our machine, not the one of the user's host.
 
 ## Limits
 
-- Not the user's host: another CPU maker's KVM module (`kvm_amd`, not `kvm_intel`), and no real CPU. Who may open the device is decided by Docker, runc and the file's mode, which are the real ones here.
-- `docker` on is a registered container with a Docker daemon under Sysbox, not a whole run with an agent.
-- If the hang and the crashes are not the emulator's fault, a guest can bring a host's kernel down. **The run on a real host comes before the design is relied on.**
+- The hang and the crashes of the emulated host did not come back in 50 starts. That speaks for the emulator as their cause; it does not prove it, and a hang as rare as one in 50 could have been missed.
+- One CPU model (Haswell, `kvm_intel`). `docker` on is a registered container with a Docker daemon under Sysbox, not a whole run with an agent.
 
 ## Implications (inference)
 
-The device's part of the design's first condition holds, with no ACL, no udev rule and no change to root's part. The second control says why the ACL would have been needed: under Sysbox the group is not mapped.
+The design's first condition holds, with no ACL, no udev rule and no change to root's part. The second control says why the ACL would have been needed: under Sysbox the group is not mapped.

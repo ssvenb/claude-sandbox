@@ -12,8 +12,8 @@ containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftab
 Playwright container with headless Chromium, Firefox and WebKit builds. Each
 README says what that limits, and where a verdict needs a real host, the commands to decide it there.
 
-056 to 064 are from the kvm-broker research ([research/kvm-broker/](../research/kvm-broker/index.md)), ASM-85 to ASM-93, run on 2026-12-30: 060, 062 and the speed half of 059 in the sandbox itself, the others on an **emulated host** with a `/dev/kvm` of
-its own, since the sandbox cannot open the machine's (#588). [kvm-host](kvm-host/README.md) says what that shows and what not, and has **the one command for a host with KVM** (`kvm-host/on-kvm.sh`).
+056 to 064 are from the kvm-broker research ([research/kvm-broker/](../research/kvm-broker/index.md)), ASM-85 to ASM-93, and 073 and 074 follow them. On 2026-12-30: 060, 062 and the speed half of 059 in the sandbox itself, the others on an **emulated host** with a `/dev/kvm` of
+its own, since the sandbox could not open the machine's (#588). On 2026-12-31, all of the others but 064 again in a **VM with KVM on a real CPU**, with nesting: no bare host. [kvm-host](kvm-host/README.md) says what that shows and what not, and has **the one command for a host with KVM** (`kvm-host/on-kvm.sh`).
 
 | Experiment | Tests | Assumption (short) | Verdict | Date |
 |---|---|---|---|---|
@@ -56,12 +56,14 @@ its own, since the sandbox cannot open the machine's (#588). [kvm-host](kvm-host
 | [037-ipv6-default-on](037-ipv6-default-on/README.md) | ASM-37 [NET] | with IPv6 on by daemon default, `EnableIPv6=false` or both modes isolated leave no way in (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [038-egress-host-rule](038-egress-host-rule/README.md) | ASM-38 [NET] | root's nftables output rule keeps host processes off egress containers, which keep their internet (stand-ins; real host to run) | inconclusive | 2026-12-20 |
 | [039-popover-hint](039-popover-hint/README.md) | ASM-39 | `popover=hint` + `interestfor` opens a card on hover and focus without JS in Chromium, Firefox, WebKit | refuted (Chromium only; JS fallback works in all three) | 2026-12-20 |
-| [056-device-by-group](056-device-by-group/README.md) | ASM-85 | a registered container opens `/dev/kvm` by the device's group (20 of 20) and boots a guest ten times in a row (once; one start hung before; emulated host; real host to run) | inconclusive | 2026-12-30 |
-| [057-broker-starts-vm](057-broker-starts-vm/README.md) | ASM-86 | the plugin's process registers the VM's container; it is gone within 10 s of the session's end (emulated host) | confirmed | 2026-12-30 |
-| [058-reached-network](058-reached-network/README.md) | ASM-87 | one isolated network carries a 10-minute SSH session from the process to the VM, and nobody else connects (emulated host) | confirmed | 2026-12-30 |
-| [059-streamed-image](059-streamed-image/README.md) | ASM-89 | an image streamed through the process arrives unchanged at 250 MB/s and boots with the broker's seed; its 120 s wait for a real host | inconclusive | 2026-12-30 |
+| [056-device-by-group](056-device-by-group/README.md) | ASM-85 | a registered container opens `/dev/kvm` by the device's group and boots a guest ten times in a row: 50 of 50 with KVM on a real CPU (nested); one of 20 hung on the emulated host | confirmed | 2026-12-31 |
+| [057-broker-starts-vm](057-broker-starts-vm/README.md) | ASM-86 | the plugin's process registers the VM's container; it is gone within 10 s of the session's end (emulated host, and KVM on a real CPU) | confirmed | 2026-12-31 |
+| [058-reached-network](058-reached-network/README.md) | ASM-87 | one isolated network carries a 10-minute SSH session from the process to the VM, and nobody else connects (emulated host, and KVM on a real CPU) | confirmed | 2026-12-31 |
+| [059-streamed-image](059-streamed-image/README.md) | ASM-89 | an image streamed through the process arrives unchanged at 230 MB/s or more and boots; by its own boot loader its login came after 131 to 209 s, one layer deeper than on a host, whose 120 s are still to be measured | inconclusive | 2026-12-31 |
 | [060-hostile-images](060-hostile-images/README.md) | ASM-90 | the checks before QEMU refuse or bound hostile images and pass Debian's, Ubuntu's and Fedora's | confirmed | 2026-12-30 |
-| [061-default-image-overlay](061-default-image-overlay/README.md) | ASM-93 | two VMs boot from overlays over one file in the image's layer, which stays as it was; the 60 s wait for a real host | inconclusive | 2026-12-30 |
+| [061-default-image-overlay](061-default-image-overlay/README.md) | ASM-93 | two VMs boot from overlays over one file in the image's layer, which stays as it was: logins after 43 and 45 s, the kernel started directly (158 s by GRUB, one layer deeper than on a host) | confirmed | 2026-12-31 |
 | [062-claims-limit](062-claims-limit/README.md) | ASM-88 | claims put, listed and withdrawn never let more than the limit run (1000 VMs, 10 brokers) | confirmed | 2026-12-30 |
-| [063-qemu-address-limit](063-qemu-address-limit/README.md) | ASM-91 | QEMU works under `RLIMIT_AS` of the guest plus 2 GiB: it ends in 3 of 4 starts; with `MALLOC_ARENA_MAX=1` it holds | refuted | 2026-12-30 |
-| [064-nested-kvm](064-nested-kvm/README.md) | ASM-92 | a user of the guest has KVM in there: only the user's host can say | inconclusive | 2026-12-30 |
+| [063-qemu-address-limit](063-qemu-address-limit/README.md) | ASM-91 | QEMU works under `RLIMIT_AS` of the guest plus 2 GiB: it ends in some starts and under load, on a real CPU too | refuted | 2026-12-31 |
+| [064-nested-kvm](064-nested-kvm/README.md) | ASM-92 | a user of the guest has KVM in there: only the user's host can say; no longer needed, as the user decided against nested KVM | inconclusive | 2026-12-30 |
+| [073-qemu-limit-one-arena](073-qemu-limit-one-arena/README.md) | ASM-103 | with `MALLOC_ARENA_MAX=1`, QEMU starts ten times and runs 10 minutes under load within `RLIMIT_AS` of the guest plus 2 GiB (KVM on a real CPU, nested) | confirmed | 2026-12-31 |
+| [074-no-nested-kvm](074-no-nested-kvm/README.md) | – | a guest with `-cpu host,vmx=off` has no usable `/dev/kvm` (Intel; `svm=off` on AMD not tried) | confirmed | 2026-12-31 |

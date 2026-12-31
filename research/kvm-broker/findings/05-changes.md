@@ -74,7 +74,7 @@ its briefing and tests, the stack test `tests/real/acceptance/stack/test_stack_g
 
 | Part | Needs | Useful alone |
 |---|---|---|
-| 0. PoC | [done on an emulated host](../lab-verdicts.md); [the rerun with hardware KVM](../lab-verdicts.md#the-rerun) **is under way** | decides whether to go on: ASM-85, and whether a guest can bring the host down |
+| 0. PoC | [done](../lab-verdicts.md), on an emulated host and [with KVM on a real CPU](../lab-verdicts.md#the-rerun), not on a bare host | nothing found speaks against going on: ASM-85 is confirmed, and no guest brought the real CPU's host down |
 | Beside these: gcp-vm's command becomes `gcp` | nothing | yes |
 | 1. `reached` in the sandbox service; no forwarding in its containers, in the Docker broker, as a change of its own | 0 | yes, a mechanism of the core with its tests |
 | 2. The broker with one default image, one VM for each run, the host's limit; `/dev/kvm` leaves the agent's container | 1 | **closes #588** |

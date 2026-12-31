@@ -1,4 +1,4 @@
-**Feasibility:** open
+**Feasibility:** doable
 
 # Which container can have `/dev/kvm`, and can its user open it?
 
@@ -43,12 +43,13 @@ images as untrusted (qemu-sec), so the process that parses them should not hold 
 
 **Can the broker start it?** `register_container` takes any caller `plugin:<name>@<run>` (`RUNNERS`, `daemon.py:124`), and the process that
 `start_process` starts has that token (SBX-38). `src/services/sandbox/spec/ARCHITECTURE.md` names only "a hook or a page command or server" as
-callers, so its text would grow by the process. ASM-86 is confirmed on an emulated host: answered in 5 of 5 rounds, the container gone within 5 s of the session's end ([057](../../../lab/057-broker-starts-vm/README.md)).
+callers, so its text would grow by the process. ASM-86 is confirmed: answered in 5 of 5 rounds, the container gone within 5 s of the session's end on an emulated host, and within 1 s with KVM on a real CPU ([057](../../../lab/057-broker-starts-vm/README.md)).
 
 ## Can its user open the device?
 
-**Yes, by the group, without an ACL.** On an emulated host the device opened in 20 of 20 starts; without the group, and under Sysbox, it was denied ([056](../../../lab/056-device-by-group/README.md)).
-**Whether guests then boot reliably is open** (ASM-85, inconclusive): 19 of 20 did, one hung for about 11 minutes, and that host's kernel [went down five times](../lab-verdicts.md#the-crashes) while VMs ran. The facts behind the way:
+**Yes, by the group, without an ACL.** With KVM on a real Intel CPU, **50 of 50 starts opened the device and booted a guest**, in five runs of ten; without the group, and under Sysbox, it was denied each time (ASM-85, confirmed;
+[056](../../../lab/056-device-by-group/README.md)). That was in a VM with nested KVM, not on a bare host. Who may open the device does not depend on that; that boots are reliable does a little, since the kernel was the lab's and not the user's. On the emulated host before,
+19 of 20 booted, one hung, and the kernel [went down five times](../lab-verdicts.md#the-crashes). A hang as rare as one in 50 could have been missed. The facts behind the way:
 
 - **Fact.** Docker reads the device's mode, owner and group from the host (containerd-dev), and runc makes a **node of its own** in the
   container with `mknod`; only in a user namespace does it bind the host's node instead (runc-dev). So the container sees `0660 root:kvm` with the
@@ -73,7 +74,7 @@ callers, so its text would grow by the process. ASM-86 is confirmed on an emulat
 
 - **The agent loses direct access to `/dev/kvm`.** To reach the host kernel's KVM by its own calls it must first break out of QEMU. The guest's kernel
   is still the agent's, so bugs that a guest can trigger stay reachable. Two of 2026 concern shadow or nested paging (CVE-2026-53359,
-  CVE-2026-99312). The cause of the emulated host's crashes is unknown, so a fault of this kind is not ruled out there either.
+  CVE-2026-99312). The emulated host's crashes did not come back on a real CPU, which points to the emulated one; a fault of this kind is not ruled out.
 - **What an escape reaches changes.** Today it is the agent's own container, under Sysbox a user namespace. With V it is a container in the
   **host's** user namespace, as the user's uid, with no capability and no way to gain one (`unprivileged`). That uid can touch nothing of the host
   that is not mounted, but the outer wall is thinner than Sysbox's. This is the main price. **The user accepts it** (decision, 2026-12-30).
@@ -83,4 +84,4 @@ callers, so its text would grow by the process. ASM-86 is confirmed on an emulat
 
 ## Assumptions
 
-ASM-85 (the device opens and QEMU runs): inconclusive. ASM-86 (the broker starts and ends the VM's container, and nothing is left): doable, on an emulated host.
+ASM-85 (the device opens and QEMU runs): doable. ASM-86 (the broker starts and ends the VM's container, and nothing is left): doable. Both with nested KVM on a real CPU; neither on a bare host.

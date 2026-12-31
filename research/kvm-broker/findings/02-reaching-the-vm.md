@@ -20,7 +20,7 @@ flowchart LR
   would break rule 45, and `workload.exec` carries no stream.
 - **The smallest change:** a third way in `register_container`'s spec beside `outbound` and `served`, say `reached`: an isolated network whose
   only members are that container and the calling plugin's process. It names no plugin and any plugin may use it (rules 1 and 3).
-  ASM-87 is confirmed on an emulated host: SSH held for 601 s, and neither the agent's stand-in, another run nor the host could connect ([058](../../../lab/058-reached-network/README.md)). If the container is
+  ASM-87 is confirmed, on an emulated host and with KVM on a real CPU (nested): SSH held for 601 s each time, and neither the agent's stand-in, another run nor the host could connect ([058](../../../lab/058-reached-network/README.md)). If the container is
   connected after its start, its program must wait for the network, and it must find its address by the network's whole `/28` block.
 - **SSH keys:** the broker makes the agent's key for each VM (`put_credential`, as VM-73) and also the VM's **host key**, handed in by cloud-init's `ssh_keys`
   (cloud-init-ssh). So `ssh` can check it strictly from the first connection; gcp-vm has to learn it afterwards.
@@ -45,8 +45,9 @@ address on the `reached` network alone, and QEMU's control socket must be no TCP
 | As many VMs as it likes | the limit | the setting |
 
 **Nested KVM: none at all** (the user's decision, 2026-12-30). ASM-92 is not pursued; the lab saw no nested boot ([064](../../../lab/064-nested-kvm/README.md)). With `-cpu host` alone the guest does get a
-`/dev/kvm` (064), so the VM's program must take the feature away. QEMU's documentation shows the form `-cpu host,vmx=off` (qemu-cpu), but does not say what the guest then lacks.
-**Inference, not tried:** that this on Intel, and `svm=off` on AMD, leaves the guest without a usable `/dev/kvm`. The broker's tests have to show it. The broker offers no setting for it. This also
+`/dev/kvm` (064), so the VM's program must take the feature away. QEMU's documentation shows the form `-cpu host,vmx=off` (qemu-cpu).
+**Fact, measured on Intel** ([074](../../../lab/074-no-nested-kvm/README.md)): the guest then has no `vmx` flag and no `/dev/kvm`, its root cannot load `kvm_intel`, and a device node made by hand answers `No such device`; with `-cpu host` alone all of that works.
+**Not tried:** `svm=off` on AMD. The VM's program picks the flag by the host's CPU, and the broker's tests should check it on each. The broker offers no setting for it. This also
 spares the guest's way to faults of nested virtualization alone, such as CVE-2026-99312. The raw QEMU flags so have no way back with KVM's speed.
 
 Background: the kernel's `nested` parameter has been on by default since 4.20 (nested, nested-src). It is `Y` on this machine, which is itself an OpenStack VM
@@ -58,4 +59,4 @@ as the agent does today, the host's local network. With P it would also reach th
 
 ## Assumptions
 
-ASM-87 (the network between broker and VM): doable, on an emulated host. ASM-92 (nested KVM is usable): inconclusive, and no longer needed. It alone keeps this page's flag `open`.
+ASM-87 (the network between broker and VM): doable, not run on a bare host. ASM-92 (nested KVM is usable): inconclusive, and no longer needed. It alone keeps this page's flag `open`.

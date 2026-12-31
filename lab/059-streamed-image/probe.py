@@ -32,7 +32,7 @@ try:
     say(*[e for e in g.events() if e["what"] in ("received", "checked")])
     if not verdict(up, f"SSH login, strict host key checking, {took:.1f} s after the last byte"):
         g.why()
-    verdict(took <= 120, "within 120 s") if SLOW == 1 else say(f"      (120 s is not measured here: this machine is emulated, LAB_SLOW={SLOW:g})")
+    verdict(took <= 120, "within 120 s") if SLOW == 1 else say(f"      (within 120 s: {'yes' if up and took <= 120 else 'NO'}; no verdict, as this machine is slower than a host: LAB_SLOW={SLOW:g})")
     said = g.ssh("cloud-init status --wait; id; cat /etc/of-the-agent; echo; ls /run/agents-runcmd; cat /etc/ssh/ssh_host_ed25519_key.pub; systemd-detect-virt", 600 * SLOW)[1]
     say(said)
     verdict("the agent was here" in said and "/run/agents-runcmd" in said, "the agent's user-data beside it was applied")

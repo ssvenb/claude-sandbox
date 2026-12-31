@@ -1,0 +1,23 @@
+# 2026-12-31T15:30:03Z 073-qemu-limit-one-arena/probe.py 10 600 2500 plain; LAB_SLOW=3
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 15:29 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+start 1: NOT UP: the VM's container has ended: failed to allocate memory for stack: Cannot allocate memory, login after None s, 40 readers NOT done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 6.00 GiB, VmHWM 0.47 GiB, at most 32 threads
+start 2: up, login after 32.9 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 4.96 GiB, VmHWM 0.58 GiB, at most 12 threads
+start 3: up, login after 37.6 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.30 GiB, VmHWM 0.57 GiB, at most 17 threads
+start 4: up, login after 41.3 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.24 GiB, VmHWM 0.58 GiB, at most 16 threads
+start 5: up, login after 41.7 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.21 GiB, VmHWM 0.57 GiB, at most 15 threads
+start 6: NOT UP: the VM's container has ended: failed to allocate memory for stack: Cannot allocate memory, login after None s, 40 readers NOT done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 6.00 GiB, VmHWM 0.45 GiB, at most 28 threads
+start 7: up, login after 41.9 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.11 GiB, VmHWM 0.57 GiB, at most 13 threads
+start 8: up, login after 40.4 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.25 GiB, VmHWM 0.57 GiB, at most 15 threads
+start 9: up, login after 43.4 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.15 GiB, VmHWM 0.58 GiB, at most 14 threads
+start 10: up, login after 40.9 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.37 GiB, VmHWM 0.56 GiB, at most 17 threads
+FAIL  8 of 10 starts in a row
+FAIL  83 s of load, 2500 MiB filled each round: ['Connection to vm closed by remote host.', 'client_loop: send disconnect: Broken pipe']; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.37 GiB, VmHWM 3.41 GiB, at most 17 threads
+FAIL  the guest answers after it, with 2 CPUs
+PASS  nothing is left
+exit 1: 3 failed

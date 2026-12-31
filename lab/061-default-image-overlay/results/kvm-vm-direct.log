@@ -1,0 +1,21 @@
+# 2026-12-31T14:20:07Z 061-default-image-overlay/probe.py ; LAB_SLOW=1
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 14:19 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+PASS  VM 1: SSH login, strict host key checking, 42.9 s after its container's start
+PASS  VM 1: within 60 s
+PASS  VM 2: SSH login, strict host key checking, 44.6 s after its container's start
+PASS  VM 2: within 60 s
+VM 1: vm-1 | kvm | /dev/vda1        20G  599M   19G   4% / | status: done
+VM 2: vm-2 | kvm | /dev/vda1        20G  599M   19G   4% / | status: done
+PASS  both run, each with a disk of its own: ['vm-1', 'vm-2']
+VM 1's container: 1000 | 992 | CapEff:	0000000000000000 | 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369 | -r--r--r-- 1 root root 341835776 Dec 31 14:08 /base/debian.qcow2 |  | /v: | total 28360 | -rw-r--r-- 1 lab 992 29097984 Dec 31 14:21 disk.qcow2 | touch: cannot touch '/base/x': Permission denied
+PASS  VM 1: the base file has the sum of before, 439392024a2d372c…
+VM 2's container: 1000 | 992 | CapEff:	0000000000000000 | 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369 | -r--r--r-- 1 root root 341835776 Dec 31 14:08 /base/debian.qcow2 |  | /v: | total 29128 | -rw-r--r-- 1 lab 992 29884416 Dec 31 14:21 disk.qcow2 | touch: cannot touch '/base/x': Permission denied
+PASS  VM 2: the base file has the sum of before, 439392024a2d372c…
+PASS  nothing is left
+exit 0: 0 failed

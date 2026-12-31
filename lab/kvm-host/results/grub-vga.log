@@ -1,0 +1,5 @@
+== graphics: none; 2 lines on the serial console, the last:
+[H[J[1;1H[H[J[1;1H  Booting `Debian GNU/Linux'
+== graphics: VGA; 598 lines on the serial console, the last:
+M[K[[0;1;31m*[0m[0;31m*    [0m] (1 of 4) Job ldconfig.service/start running (20s / no limit)
+M[K[[0;31m*[0;1;31m*[0m[0;31m*   [0m] (1 of 4) Job ldconfig.service/start running (21s / no limit)

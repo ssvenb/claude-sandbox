@@ -41,7 +41,7 @@ stateDiagram-v2
     state "Session or broker ended, no VM" as Ended
 
     [*] --> NoVM
-    NoVM --> NoVM : kvm up, hostVms VMs on the host, exit 3 (VIRT-25)
+    NoVM --> NoVM : kvm up, no place found on the host, exit 3 (VIRT-25)
     NoVM --> NoVM : kvm down, exit 0 (VIRT-28)
     NoVM --> Coming : kvm up (VIRT-20)
     NoVM --> Image : kvm up --image, passed on unread (VIRT-21, SEC-155)
@@ -50,7 +50,7 @@ stateDiagram-v2
     Image --> Coming : passes
     Coming --> Coming : a second kvm up waits (VIRT-24)
     Coming --> NoVM : no login in 120 s or 300 s, exit 1 (VIRT-22)
-    Coming --> NoVM : kvm down (VIRT-28), ends by itself (VIRT-39)
+    Coming --> NoVM : kvm down (VIRT-28), ends by itself (VIRT-39), a waiting kvm up exits 1
     Coming --> Up : login, exit 0 (VIRT-20, VIRT-21)
     Up --> Up : kvm up, exit 0, with --image exit 1 (VIRT-24)
     Up --> Up : ssh kvm relayed (VIRT-31)

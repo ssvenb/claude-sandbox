@@ -56,7 +56,7 @@
 (define-fun idle-end () Bool (and (= op o-tick) idle-on idle-full))
 (declare-const answers Bool)         ; the KVM broker answers at its address (VIRT-30)
 (declare-const with-image Bool)      ; `kvm up --image`
-(declare-const room Bool)            ; fewer than hostVms VMs on the host as `kvm up` asks
+(declare-const room Bool)            ; the broker finds a place for the VM as `kvm up` asks (VIRT-25)
 (declare-const comes Bool)           ; the image is fetched and arrives whole in its time (VIRT-27)
 (declare-const sum-size-ok Bool)     ; its size and SHA-256 are as they have to be (SEC-152)
 (declare-const header-ok Bool)       ; it is a qcow2 image that SEC-153 lets pass
@@ -88,6 +88,7 @@
 (outcome kvm-broker (started) false)                     ; the run's KVM broker
 (outcome kvm-exit (e0 e1 e3) (and cmd (not (and (= op o-up) (= vm v-coming))))) ; how `kvm` exits
 (outcome vm-after (has none) (or (and up-asks (not (and (= vm v-coming) with-image))) (and (= op o-down) answers) (= op o-session-end) (= op o-broker-ends) (= op o-vm-ends) idle-end)) ; the run's VM afterwards
+(outcome waiting-up (e1) false)                          ; how a `kvm up` exits that waits for a start which is ended
 (outcome boots-by (kernel loader) boots)                 ; how the VM boots
 (outcome qemu-starts (no) false)                         ; an image that is refused, one that does not come, no place
 (outcome image-left (none) false)                        ; what of the image is left then
@@ -137,11 +138,12 @@
 (clause VIRT-24@fd319adcd12a (and up-asks (= vm v-coming) with-image) (kvm-exit e1))
 (clause VIRT-24@fd319adcd12a (and up-asks (= vm v-coming) (not with-image) other-login) (kvm-exit e0) (vm-after has))
 (clause VIRT-24@fd319adcd12a (and up-asks (= vm v-coming) (not with-image) (not other-login)) (vm-after none))
-(clause VIRT-25@d2021f5168fd (and to-start (not room)) (kvm-exit e3) (vm-after none) (qemu-starts no))
+(clause VIRT-25@9bdc0b8d8ae9 (and to-start (not room)) (kvm-exit e3) (vm-after none) (qemu-starts no))
 (clause VIRT-26@7e47bdc92bd8 (and arrived (not (and sum-size-ok header-ok))) (kvm-exit e1) (vm-after none) (image-left none))
 (clause VIRT-27@486ed35a8379 (and placed with-image (not comes)) (kvm-exit e1) (vm-after none) (qemu-starts no) (image-left none))
-(clause VIRT-28@11e2389ad4ff (and (= op o-down) answers) (kvm-exit e0) (vm-after none))
-(clause VIRT-29@19dbc91ca63d (and (= op o-status) answers) (kvm-exit e0))
+(clause VIRT-28@84b15eb07cf0 (and (= op o-down) answers) (kvm-exit e0) (vm-after none))
+(clause VIRT-28@84b15eb07cf0 (and (= op o-down) answers (= vm v-coming)) (waiting-up e1))
+(clause VIRT-29@878654cca14d (and (= op o-status) answers) (kvm-exit e0))
 (clause VIRT-30@cd60b5a65084 (and cmd (not answers)) (kvm-exit e1))
 
 ; --- REQUIREMENTS.md: Plugins › virtualization › Reaching the VM ------------------------------------------------
@@ -160,7 +162,8 @@
 
 (clause VIRT-37@c2d1de915710 (= op o-session-end) (vm-after none))
 (clause VIRT-38@a8f09c3777ea (= op o-broker-ends) (vm-after none) (place free))
-(clause VIRT-39@43bd2e8569b6 (= op o-vm-ends) (vm-after none) (last-end kept))
+(clause VIRT-39@7604d1251fa5 (= op o-vm-ends) (vm-after none) (last-end kept))
+(clause VIRT-39@7604d1251fa5 (and (= op o-vm-ends) (= vm v-coming)) (waiting-up e1))
 (clause VIRT-42@36a0b0f3b264 idle-end (vm-after none))
 (clause VIRT-43@c667829f91b0 (and probing probe-login procs) (probe-count some) (vm-after has))
 (clause VIRT-43@c667829f91b0 (and probing (not (and probe-login procs))) (probe-count none))

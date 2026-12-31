@@ -17,7 +17,7 @@ flowchart LR
 | The `kvm` command | on the agent's PATH. It fetches an image itself, so the request has the agent's proxies, certificates, VPN and logins and reaches no more than the agent does. `ssh kvm` has it as its `ProxyCommand` |
 | The KVM broker | one process for a run, not one for each VM, which would use up the 13 addresses of the run's own network (lab/073), started with `run.start_process` (SBX-38), which serves the agent (SBX-39). It registers the VM's container, makes the keys and the seed, relays SSH and copies an image's bytes unread |
 | The VM's container | started by the broker with `register_container`: `features: ["kvm"]`, `unprivileged`, `cleanup`, `outbound`, `reached` the broker's process, `user` the user's uid with the ID of the device's group that `runtime.info` answers (lab/056), under one name for the run, so that the next VM has the same networks. A small program of the plugin's in it receives and checks the image, starts QEMU and ends with it |
-| Its image | `claude-sandbox-kvm`, built from a recipe through the runtime port: QEMU, that program and the project's image, fetched with its checksum, as a layer that no container can change; of the plugin's own Debian 13 image the kernel and the initrd beside it |
+| Its image | `claude-sandbox-kvm`, built from a recipe through the runtime port: QEMU, that program and the project's image, fetched with its checksum, as a layer that no container can change; of the plugin's own Debian 13 image the kernel and the initrd beside it. Old ones the sandbox service removes (SBX-63) |
 
 **Why the VM is not in the broker's process.** The guest and its image are the agent's. What breaks out of QEMU would have the plugin's token and every service's port there, and in the VM's container has neither. It does leave Sysbox's user namespace behind and lands in the host's, unprivileged: the user accepts that.
 
@@ -34,6 +34,9 @@ A run counts as closed some seconds after its connections went (SVC-34), a littl
 
 **Who ends a VM.** The broker holds one connection to the program in the VM's container for as long as the VM is to live. `kvm down` asks on it for QEMU's end; once the connection is gone and does not come back within 20 s, the program ends QEMU itself, also where the broker was killed (VIRT-38). So the plugin removes no container.
 The host hook of the plugin watches the broker's process with `workload.inspect` and removes the claim of one that has ended. The session's end takes all of it along (SBX-14).
+
+**An idle VM** (VIRT-42, VIRT-43) holds one of the host's few places, so the broker ends it. What counts as idle is a process of the agent's in its login's slice of the cgroup tree, which holds what `sudo` started there too, but not what the agent has a service manager or a container engine in the VM run: such a VM needs a detached process or an open
+connection to stay. The broker logs in as a user of its own, so that its login does not count itself. `idleMinutes` is a setting of this machine's, beside the limit that it serves. No experiment confirms any of this.
 
 **What the program checks of an image** (SEC-152, SEC-153), in this order, before QEMU starts: the free space and the size while it receives; the SHA-256; the header, in a few lines of its own (the backing file's offset, the bit of an external data file, the count of snapshots); then `qemu-img info` under limits of CPU time and memory, for the virtual size and once more for a backing
 or data file, which caught one that the header's check let through (lab/060). QEMU is told the format and that there is no backing file, never left to guess, and no file may outgrow its limit. Afterwards the disk is enlarged to `diskGb`.

@@ -56,6 +56,8 @@ stateDiagram-v2
     Up --> Up : ssh kvm relayed (VIRT-31)
     Up --> NoVM : kvm down, disk removed, exit 0 (VIRT-28, VIRT-40)
     Up --> NoVM : ends by itself, why is kept, disk removed (VIRT-39, VIRT-40)
+    Up --> Up : probe finds the agent's processes (VIRT-43)
+    Up --> NoVM : idleMinutes with no connection and no process, disk removed (VIRT-42, VIRT-40)
     Up --> Ended : session ends (VIRT-37, VIRT-41), broker ends (VIRT-38)
     Coming --> Ended : session ends (VIRT-37, VIRT-41), broker ends (VIRT-38)
     Image --> Ended : session ends (VIRT-37, VIRT-41), broker ends (VIRT-38)

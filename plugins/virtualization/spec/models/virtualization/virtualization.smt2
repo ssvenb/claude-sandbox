@@ -36,12 +36,24 @@
 (declare-datatype Op ((o-none) (o-up) (o-down) (o-status) (o-ssh)   ; what the agent runs
                       (o-session-end)                               ; the run's session ends
                       (o-broker-ends)                               ; the KVM broker ends while its run is open
-                      (o-vm-ends)))                                 ; the VM ends by itself
+                      (o-vm-ends)                                   ; the VM ends by itself
+                      (o-tick)))                                    ; a beat of the broker's idle watch
 (declare-const op Op)
 (assert (=> (not (= op o-none)) (and kvm up)))
 (declare-datatype Vm ((v-none) (v-coming) (v-up)))
 (declare-const vm Vm)                ; the run's VM as it happens
 (assert (=> (= op o-vm-ends) (not (= vm v-none))))
+(assert (=> (= op o-tick) (= vm v-up)))
+(declare-const idle-on Bool)         ; `idleMinutes` is not 0
+(declare-const connected Bool)       ; an `ssh kvm` connection is open
+(declare-const probe-due Bool)       ; a minute has gone since the last probe
+(declare-const probe-login Bool)     ; the probe's login is taken
+(declare-const procs Bool)           ; the agent has processes in the VM
+(declare-const idle-full Bool)       ; no connection and none of the agent's processes for `idleMinutes`
+(assert (=> idle-full (not connected)))
+(assert (=> (and idle-full probe-due probe-login) (not procs)))   ; a probe that finds processes sets the minutes back
+(define-fun probing () Bool (and (= op o-tick) idle-on (not connected) probe-due))
+(define-fun idle-end () Bool (and (= op o-tick) idle-on idle-full))
 (declare-const answers Bool)         ; the KVM broker answers at its address (VIRT-30)
 (declare-const with-image Bool)      ; `kvm up --image`
 (declare-const room Bool)            ; fewer than hostVms VMs on the host as `kvm up` asks
@@ -75,7 +87,7 @@
 (outcome vm-image (there) false)                         ; the image of the VM's container before the agent's container starts
 (outcome kvm-broker (started) false)                     ; the run's KVM broker
 (outcome kvm-exit (e0 e1 e3) (and cmd (not (and (= op o-up) (= vm v-coming))))) ; how `kvm` exits
-(outcome vm-after (has none) (or (and up-asks (not (and (= vm v-coming) with-image))) (and (= op o-down) answers) (= op o-session-end) (= op o-broker-ends) (= op o-vm-ends))) ; the run's VM afterwards
+(outcome vm-after (has none) (or (and up-asks (not (and (= vm v-coming) with-image))) (and (= op o-down) answers) (= op o-session-end) (= op o-broker-ends) (= op o-vm-ends) idle-end)) ; the run's VM afterwards
 (outcome boots-by (kernel loader) boots)                 ; how the VM boots
 (outcome qemu-starts (no) false)                         ; an image that is refused, one that does not come, no place
 (outcome image-left (none) false)                        ; what of the image is left then
@@ -85,6 +97,7 @@
 (outcome ssh (relayed fails) (= op o-ssh))               ; `ssh kvm`
 (outcome disk (removed) false)                           ; the disk of a VM that ended with its container's program there
 (outcome place (free) false)                             ; the VM's place on the host
+(outcome probe-count (some none) probing)                ; what the idle watch's probe counts
 (outcome last-end (kept) false)                          ; why the last VM ended, for `kvm status`
 (outcome inside-limits (none-relied-on) false)           ; limits inside the container with Docker on
 
@@ -100,7 +113,7 @@
 (clause VIRT-05@ba97e36081b7 (and kvm up) (kvm-device none))
 (clause VIRT-07@405266c9b187 (and kvm up) (qemu in-the-vms-image))
 (clause VIRT-06@44bdc64acbf3 (and kvm (not kvm-dev)) (startup stops))
-(clause VIRT-09@64a6d30cfcc6 (and kvm up) (briefing vm-and-command))
+(clause VIRT-09@3131466b30f8 (and kvm up) (briefing vm-and-command))
 
 ; --- REQUIREMENTS.md: Plugins › virtualization › The KVM broker -------------------------------------------------
 
@@ -108,7 +121,7 @@
 (clause VIRT-13@71981dd4e2d6 (and kvm kvm-dev image-built (not dev-opens)) (startup stops))
 (clause VIRT-14@02c9883ce1fe (and kvm kvm-dev image-built dev-opens forwards) (startup stops))
 (clause VIRT-15@b1b9feb829c2 (and kvm checked (not broker-starts)) (startup stops))
-(not-modelled VIRT-16@a6d7a68a3f06 "which settings file each setting is read from, and their defaults: the situation's variables, not an outcome")
+(not-modelled VIRT-16@75f1cd2f17a4 "which settings file each setting is read from, and their defaults: the situation's variables, not an outcome")
 (clause VIRT-17@e6d4970cbeda (and kvm up) (vm-image there))
 (clause VIRT-18@9521920becf6 (and kvm (not image-built)) (startup stops))
 
@@ -128,7 +141,7 @@
 (clause VIRT-26@7e47bdc92bd8 (and arrived (not (and sum-size-ok header-ok))) (kvm-exit e1) (vm-after none) (image-left none))
 (clause VIRT-27@486ed35a8379 (and placed with-image (not comes)) (kvm-exit e1) (vm-after none) (qemu-starts no) (image-left none))
 (clause VIRT-28@11e2389ad4ff (and (= op o-down) answers) (kvm-exit e0) (vm-after none))
-(clause VIRT-29@6d73a2643940 (and (= op o-status) answers) (kvm-exit e0))
+(clause VIRT-29@19dbc91ca63d (and (= op o-status) answers) (kvm-exit e0))
 (clause VIRT-30@cd60b5a65084 (and cmd (not answers)) (kvm-exit e1))
 
 ; --- REQUIREMENTS.md: Plugins › virtualization › Reaching the VM ------------------------------------------------
@@ -141,14 +154,17 @@
 (not-modelled VIRT-33@fc2eda9e11d8 "a property of every VM's disk: cannot conflict")
 (clause VIRT-34@250dc7883939 (and placed (not with-image) own-image) (boots-by kernel))
 (clause VIRT-35@b1043fa549c6 (and boots (or with-image (not own-image))) (boots-by loader))
-(not-modelled VIRT-36@b04cd181c745 "what an image must hold: a precondition, not the sandbox's behaviour")
+(not-modelled VIRT-36@8eaf9afc5146 "what an image must hold: a precondition, not the sandbox's behaviour")
 
 ; --- REQUIREMENTS.md: Plugins › virtualization › The VM's end ---------------------------------------------------
 
 (clause VIRT-37@c2d1de915710 (= op o-session-end) (vm-after none))
 (clause VIRT-38@a8f09c3777ea (= op o-broker-ends) (vm-after none) (place free))
-(clause VIRT-39@391cfded5088 (= op o-vm-ends) (vm-after none) (last-end kept))
-(clause VIRT-40@cb5a9e543075 (or (= op o-vm-ends) (and (= op o-down) answers (not (= vm v-none)))) (disk removed))
+(clause VIRT-39@43bd2e8569b6 (= op o-vm-ends) (vm-after none) (last-end kept))
+(clause VIRT-42@36a0b0f3b264 idle-end (vm-after none))
+(clause VIRT-43@c667829f91b0 (and probing probe-login procs) (probe-count some) (vm-after has))
+(clause VIRT-43@c667829f91b0 (and probing (not (and probe-login procs))) (probe-count none))
+(clause VIRT-40@cb5a9e543075 (or (= op o-vm-ends) idle-end (and (= op o-down) answers (not (= vm v-none)))) (disk removed))
 (clause VIRT-41@bd42540055b3 (= op o-session-end) (place free))
 
 ; --- SECURITY.md: Plugins › virtualization ----------------------------------------------------------------------

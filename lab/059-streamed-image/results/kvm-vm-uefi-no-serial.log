@@ -1,0 +1,24 @@
+# 2026-12-31T15:55:47Z 059-streamed-image/probe.py ; LAB_SLOW=6
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 15:55 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+sent: {"bytes": 341835776, "seconds": 1.36, "MB_s": 251.4, "answer": {"sha256": "439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369", "ok": true}}
+PASS  the image arrived unchanged
+{'at': 4310.6, 'what': 'received', 'bytes': 341835776, 'seconds': 1.36, 'MB_s': 251.9, 'sha256': '439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369'} {'at': 4310.67, 'what': 'checked', 'said': 'OK qcow2 3.0 GiB'}
+PASS  SSH login, strict host key checking, 165.3 s after the last byte
+      (within 120 s: NO; no verdict, as this machine is slower than a host: LAB_SLOW=6)
+status: done
+uid=1000(agent) gid=1000(agent) groups=1000(agent)
+the agent was here
+/run/agents-runcmd
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHseyTKwjH12E/l7NKHYO+bewhzSMKRa3Wiu4BuvSb7s labkvm
+PASS  the agent's user-data beside it was applied
+PASS  the VM's host key is the one the broker made
+PASS  control: another host key is refused: ['Host key verification failed.']
+PASS  control: a wrong sum ends it before anything looks into the file: "REFUSED sha256"
+PASS  nothing is left
+exit 0: 0 failed

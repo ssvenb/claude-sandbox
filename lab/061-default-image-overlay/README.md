@@ -33,7 +33,12 @@ and **QEMU starts the image's own kernel, not GRUB** ([why](../kvm-host/README.m
 
 ## Run it
 
-`./run.sh` on a host with KVM and the sandbox, or `../kvm-host/emulated.sh run 061-default-image-overlay`.
+`./run.sh` on a host with KVM and the sandbox, or `../kvm-host/emulated.sh run 061-default-image-overlay`: by GRUB. **`LAB_DIRECT=1 ./run.sh` is the way that the verdict rests on**: QEMU starts the default image's own kernel, which the image's build takes out of it ([Dockerfile](../kvm-host/image/Dockerfile)). The logs of 2026-12-31:
+
+| Log | Command |
+|---|---|
+| `kvm-vm-direct.log` | `KVM=1 LAB_DIRECT=1 LAB_LOG=kvm-vm-direct.log ../kvm-host/emulated.sh run 061-default-image-overlay` |
+| `kvm-vm.log` | `KVM=1 LAB_SLOW=6 ../kvm-host/emulated.sh run 061-default-image-overlay`: it waits six times as long, and **makes the probe's check of the 60 s a remark, no FAIL** |
 
 ## Results (observed, [results/emulated.log](results/emulated.log))
 
@@ -56,6 +61,7 @@ On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), two CPUs 
 | How the VM boots | Login after the container's start | |
 |---|---|---|
 | the image's kernel, started by QEMU, quietly ([log](results/kvm-vm-direct.log)) | **42.9 s, 44.6 s** | under 60 s |
+| the same again, by `LAB_DIRECT=1 ./run.sh` inside the machine, from an image built anew ([log](results/kvm-vm-run-sh-direct.log)) | **37.1 s, 32.4 s** | under |
 | GRUB, with a VGA device ([log](results/kvm-vm.log)) | 157.6 s, 157.6 s | over |
 | GRUB without a graphics device ([log](results/kvm-vm-without-vga.log)) | never: GRUB resets the machine | the probe's fault |
 

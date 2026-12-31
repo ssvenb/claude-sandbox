@@ -40,8 +40,8 @@ up)
   in_there 'cat > a.tar.gz' < a.tar.gz; push
   in_there 'sudo bash lab/kvm-host/setup.sh > setup.out 2>&1 && bash lab/kvm-host/product.sh > product.out 2>&1; tail -1 product.out' </dev/null ;;
 run)
-  push; shift; e=$1; shift; s=0; [ -z "${LAB_DIRECT:-$DIRECT}" ] || in_there "bash lab/kvm-host/direct.sh" </dev/null
-  in_there "LAB_SLOW=${LAB_SLOW:-$SLOW} LAB_CPUS=${LAB_CPUS:-$CPUS} LAB_DIRECT=${LAB_DIRECT:-$DIRECT} LAB_RESULT=$LOG lab/$e/run.sh $*" </dev/null || s=$?
+  push; shift; e=$1; shift; s=0
+  in_there "LAB_SLOW=${LAB_SLOW:-$SLOW} LAB_CPUS=${LAB_CPUS:-$CPUS} LAB_DIRECT=${LAB_DIRECT:-$DIRECT} LAB_SERIAL=${LAB_SERIAL:-} LAB_UEFI=${LAB_UEFI:-} LAB_RESULT=$LOG lab/$e/run.sh $*" </dev/null || s=$?
   mkdir -p "$LAB/$e/results"; in_there "cat lab/$e/results/$LOG" </dev/null > "$LAB/$e/results/$LOG"; exit $s ;;
 sh) shift; in_there "$@" ;;
 down) [ -z "$KVM" ] || [ "${GONE_FOR_GOOD:-}" = 1 ] || { echo "a machine with KVM cannot be started again: GONE_FOR_GOOD=1 ends it all the same"; exit 1; }

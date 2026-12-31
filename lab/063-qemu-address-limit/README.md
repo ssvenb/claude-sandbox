@@ -57,11 +57,11 @@ On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), two CPUs 
 | `RLIMIT_AS` = guest + 2 GiB, no other setting | Outcome |
 |---|---|
 | this probe ([log](results/kvm-vm.log)) | up in 3 of 3 starts; the 10 minutes of load were not run that way here |
-| [073](../073-qemu-limit-one-arena/README.md)'s control ([log](../073-qemu-limit-one-arena/results/kvm-vm-plain.log)) | **2 of 10 starts ended** (`failed to allocate memory for stack: Cannot allocate memory`, address space 6.00 GiB); the tenth VM **ended after 83 s of load** |
+| [073](../073-qemu-limit-one-arena/README.md)'s control ([log](../073-qemu-limit-one-arena/results/kvm-vm-plain.log)) | **2 of 10 starts ended** (`failed to allocate memory for stack: Cannot allocate memory`, address space 6.00 GiB); the tenth VM ended after 83 s of load, its reason not recorded; **in a repeat a VM ended after 177 s of load by the limit** |
 
 ## Verdict
 
-**Refuted as written**, on the emulated host (3 of 4 starts ended) and with KVM on a real CPU (2 of 13, and the one VM put under load). On the real CPU, a guest with nested KVM, it happens less often, but it happens. That it was no bare host does not weaken it: QEMU's address space is spent
+**Refuted as written**, on the emulated host (3 of 4 starts ended) and with KVM on a real CPU (2 of 13 starts, and one VM under load; a second VM ended under load for a reason not recorded). On the real CPU, a guest with nested KVM, it happens less often, but it happens. That it was no bare host does not weaken it: QEMU's address space is spent
 by its threads, not by the CPU.
 With `MALLOC_ARENA_MAX=1` the same limit holds: [073](../073-qemu-limit-one-arena/README.md).
 

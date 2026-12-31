@@ -43,7 +43,8 @@ Ten VMs, one after another, each take a login and are still up after 40 readers 
 | largest address space, of 6 GiB | 4.34 to 4.53 GiB; under load 4.86 GiB, with 70 threads | 4.96 to 6.00 GiB; before its end under load 5.37 GiB seen |
 
 - [A first run](results/kvm-vm-cut-short.log) had 7 of 7 starts, and then ended by a fault of the probe: it put a plugin's process for each VM on one run's own network, which has 13 addresses.
-- Why the control's last QEMU ended was not kept. The machine had not run out of memory, and its kernel had nothing to say.
+- Why the control's last QEMU ended was not recorded; the limit is the likely cause. The machine had not run out of memory, and its kernel had nothing to say. **In [a repeat](results/kvm-vm-plain-2.log)** (`1 600 2500 plain`) one VM ended after 177 s of load, and there the limit is the cause by QEMU's
+  own last words: `qemu_thread_create: Resource temporarily unavailable`, at 5.97 of 6 GiB.
 
 ## Verdict
 

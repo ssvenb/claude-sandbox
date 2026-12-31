@@ -1,6 +1,6 @@
 ---
 tests: [ASM-89]
-verdict: confirmed
+verdict: inconclusive
 ---
 
 # 059: an image streamed through the plugin's process arrives unchanged, fast enough, and boots with the broker's seed
@@ -37,7 +37,16 @@ Two parts, each where it can be measured, on 2026-12-30.
 
 ## Run it
 
-`./throughput.sh` with Docker and the image `kvmlab-base` ([image.sh](../kvm-host/image.sh)), a minute; `./run.sh` on a host with KVM and the sandbox, or `../kvm-host/emulated.sh run 059-streamed-image`.
+`./throughput.sh` with Docker and the image `kvmlab-base` ([image.sh](../kvm-host/image.sh)), a minute; `./run.sh` on a host with KVM and the sandbox, or `../kvm-host/emulated.sh run 059-streamed-image`. **On a host, `./run.sh` alone decides the 120 s.** The logs of 2026-12-31, each `KVM=1 LAB_LOG=<log> … ../kvm-host/emulated.sh run 059-streamed-image` with:
+
+| Log | |
+|---|---|
+| `kvm-vm.log` | `LAB_SLOW=6` |
+| `kvm-vm-no-serial.log` | `LAB_SLOW=6 LAB_SERIAL=none` |
+| `kvm-vm-uefi.log`, `kvm-vm-uefi-no-serial.log` | `LAB_SLOW=6 LAB_UEFI=1`, the second with `LAB_SERIAL=none`; the package `ovmf` added to the image `kvmlab-base` |
+| `kvm-vm-direct.log` | `LAB_DIRECT=1` |
+
+`LAB_SLOW=6` waits six times as long for a login, and **makes the probe's check of the 120 s a remark, no FAIL**.
 
 ## Results (observed)
 
@@ -59,18 +68,25 @@ A first run failed by a fault of the relay's, which chose its address by its fir
 
 ### (b) with KVM on a real CPU (2026-12-31)
 
-On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), through the real sandbox service; every check and control above passed each time:
+On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), through the real sandbox service; every check and control above passed each time. The VM boots the streamed file:
 
-| How the VM boots | Sent | Login after the last byte | |
-|---|---|---|---|
-| the image's kernel, started by QEMU, quietly ([log](results/kvm-vm-direct.log)) | 265 MB/s | **25.2 s** | under 120 s |
-| GRUB, with a VGA device ([log](results/kvm-vm.log)) | 234 MB/s | 145.3 s | over |
+| How | Login after the last byte | Log |
+|---|---|---|
+| **by the image's own boot loader (GRUB)**, with a VGA device | **145.3 s: over 120** | [kvm-vm.log](results/kvm-vm.log) |
+| the same without a serial port, which most of its accesses to devices go to | 130.8 s: over | [kvm-vm-no-serial.log](results/kvm-vm-no-serial.log) |
+| by its own boot loader under UEFI (OVMF) | 209.1 s: over | [kvm-vm-uefi.log](results/kvm-vm-uefi.log) |
+| the same without a serial port | 165.3 s: over | [kvm-vm-uefi-no-serial.log](results/kvm-vm-uefi-no-serial.log) |
+| *not the assumption's way:* a kernel and initrd that lay in the VM's container beforehand, started by QEMU over the streamed disk | 25.2 s | [kvm-vm-direct.log](results/kvm-vm-direct.log) |
+
+342 MB were sent at 234 MB/s and more.
 
 ## Verdict
 
-**Confirmed**, with the image's kernel started directly, in a guest with nested KVM on a real CPU: as in [061](../061-default-image-overlay/README.md#verdict), a time met there is met with a layer less.
-**An agent's own image, though, has to boot by its own boot loader**, since the broker cannot know its kernel. That way the 120 s were missed here, by 25 s, one layer deeper than on the user's host. That a host meets them is likely (a VM at that depth had SSH up 23.7 s after
-its start, by GRUB) but was not measured with this path.
+**Inconclusive for the 120 s alone.** The assumption is about an image that the agent sends, and the broker cannot know that image's kernel: it has to boot by its own boot loader. That way the limit was missed here in all four settings. It was measured in a guest with nested KVM on a real
+CPU, one layer deeper than on the user's host, where each access to a device costs far more; so the miss decides nothing about a host. What speaks for a host: a VM at a broker's VM's own depth had SSH up 23.7 s after its start, by GRUB
+([log](../kvm-host/results/one-level-up.log)). That is another image, and not this path. It waits for `./run.sh` on a host.
+
+An earlier version of this page said "confirmed" by the 25.2 s. That was wrong: they are not of the assumption's way.
 
 ## Limits
 

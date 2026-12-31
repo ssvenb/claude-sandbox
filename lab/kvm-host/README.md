@@ -13,7 +13,7 @@ On such a machine, with KVM and the sandbox installed, as the sandbox's user, wh
 lab/kvm-host/on-kvm.sh
 ```
 
-It says the same, asks (`YES=1` answers), and runs 056, 057, 058, 059, 061, 063, 073 and 074 one after the other (not timed on a bare host; 058, 063 and 073 take 10 minutes each at the least; 064, nested KVM, is not among them: the user decided against it). It needs about 5 GB of memory to spare. Output: `lab/<experiment>/results/host.log`.
+It says the same, asks (`YES=1` answers), and runs 056, 057, 058, 059, 061, 063, 073 and 074 one after the other (not timed on a bare host; 058, 063 and 073 take 10 minutes each at the least; 064, nested KVM, is not among them: the user decided against it). 059 and 061 it runs twice, by the image's boot loader and with `LAB_DIRECT=1` (`results/host-direct.log`). It needs about 5 GB of memory to spare. Output: `lab/<experiment>/results/host.log`.
 It has not been run on a bare host yet.
 
 **What it makes, and what stays:**
@@ -57,8 +57,8 @@ crash. From the fifth on each probe ran alone, and was to be tried again where t
 ### GRUB needs a graphics device
 
 Debian's GRUB resets the machine again and again where QEMU gives it no graphics device, and `-nodefaults`, with which these VMs start, gives none. An earlier version of this page took that for a fault of the emulated SVM. **That was wrong**: it is the same without any
-KVM, and with `-device VGA` Debian boots ([grub-vga.sh](grub-vga.sh), [its output](results/grub-vga.log)). `vm.py` now gives the VM one. The runs of 2026-12-30 had the image's own kernel started by QEMU instead ([direct.sh](direct.sh)); those of 2026-12-31 say which way
-they took.
+KVM, and with `-device VGA` Debian boots ([grub-vga.sh](grub-vga.sh), [its output](results/grub-vga.log)). `vm.py` now gives the VM one. The runs of 2026-12-30 had the image's own kernel started by QEMU instead; those of 2026-12-31 say which way
+they took. `LAB_DIRECT=1` chooses it, on any host: the kernel and initrd lie in the VM container's image, whose build takes them out of Debian's (until 2026-12-31 a script did that in the emulated host; the files are the same, byte for byte).
 
 ## The machine with KVM
 
@@ -74,14 +74,14 @@ On 2026-12-31 the engineer's sandbox was given `/dev/kvm`, for one start of a VM
 | a time that was missed | it decides nothing about a host. At a broker's VM's own depth our machine had SSH up 23.7 s after QEMU's start, by GRUB ([log](results/one-level-up.log)) |
 | that nothing hangs or crashes | a little: the kernel that ran the guests was our machine's, not the user's |
 
-**No guest hung and no kernel went down** in 97 starts of a VM there (2 of them, and one VM under load, ended by the memory limit that [073](../073-qemu-limit-one-arena/README.md) puts on QEMU for its control). The machine itself was killed once, on 2026-12-31 at 14:32 UTC, by the kernel of the shared host, which had run out of memory ([record](results/kvm-vm-oom.log)): it had been given 9 GiB. That was
+**No guest hung and no kernel went down** in 103 starts of a VM there. Four QEMUs did end, all in the control of [073](../073-qemu-limit-one-arena/README.md), which limits their address space: three by that limit, as they said themselves, and **one, after 83 s of load, for a reason that was not recorded**; the limit is likely, as a repeat ended by it. The machine itself was killed once, on 2026-12-31 at 14:32 UTC, by the kernel of the shared host, which had run out of memory ([record](results/kvm-vm-oom.log)): it had been given 9 GiB. That was
 no crash of a guest's making. It was started again with 6 GiB from the same disk.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| [emulated.sh](emulated.sh), [setup.sh](setup.sh), [product.sh](product.sh), [direct.sh](direct.sh), [clean.sh](clean.sh) | the emulated host |
+| [emulated.sh](emulated.sh), [setup.sh](setup.sh), [product.sh](product.sh), [clean.sh](clean.sh) | the emulated host |
 | [on-kvm.sh](on-kvm.sh), [run-on-host.sh](run-on-host.sh), [queue.sh](queue.sh) | the probes on a host; several in the emulated one |
 | [image/](image), [image.sh](image.sh) | the VM container's image: QEMU 10.0, a tiny guest (Alpine's kernel, busybox, dropbear), Debian 13's cloud image in a layer |
 | [cs.py](cs.py), [host.py](host.py), [debian.py](debian.py) | a client of the services' wire; a run of the lab's with its plugin's token; a Debian guest with its broker and agent |

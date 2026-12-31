@@ -80,6 +80,8 @@ try:
     with Watch(g) as w:
         lines = g.ssh(LOAD, SECONDS + 300 * SLOW)[1].splitlines()
     verdict("LOAD-DONE" in lines and "CORRUPT" not in lines and up(g) and clock() - began >= SECONDS, f"{clock() - began:.0f} s of load, {MIB} MiB filled each round: {lines[-2:]}; {w}")
+    if not up(g):
+        say("QEMU's last words:", docker("logs", g.name)[1].splitlines()[-2:], docker("inspect", "-f", "exit {{.State.ExitCode}}, killed for memory: {{.State.OOMKilled}}", g.name)[1])
     verdict(g.ssh("nproc; free -m | sed -n 2p", 60 * SLOW)[1].startswith("2"), "the guest answers after it, with 2 CPUs")
 finally:
     run.forget()

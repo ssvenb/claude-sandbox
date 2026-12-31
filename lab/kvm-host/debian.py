@@ -46,7 +46,7 @@ class Guest:
         private, public = key(f"labuser{n}")
         host, self.host_pub = key(f"labhost{n}")
         volume = run.plugin.call("plugin_volume", name=f"vm-{n}")
-        spec = {"image": image, "subnet": self.reached.subnet, "user_key": public, "host_key": host, "host_pub": self.host_pub, "user_data": user_data, "memory": memory, "cpus": cpus, "disk_gb": disk_gb, "limit_as": limit_as, "arenas": arenas, "cpu": cpu, "direct": DIRECT}
+        spec = {"image": image, "subnet": self.reached.subnet, "user_key": public, "host_key": host, "host_pub": self.host_pub, "user_data": user_data, "memory": memory, "cpus": cpus, "disk_gb": disk_gb, "limit_as": limit_as, "arenas": arenas, "cpu": cpu, "serial": os.environ.get("LAB_SERIAL") != "none", "uefi": os.environ.get("LAB_UEFI") == "1", "direct": DIRECT}
         self.began = clock()
         run.register(self.name, ["python3", "-I", "-c", VM, json.dumps(spec), CHECK], features=["kvm"], user=f"{UID}:{kvm_gid(run)}", outbound=True,
                      mounts=[{"source": {"volume": volume}, "target": "/v", "readonly": False}])

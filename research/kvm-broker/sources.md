@@ -30,4 +30,4 @@ All accessed 2026-12-30. The repository is read at `3fe72bbc`. "Source" files on
 | cloud-init-vendor | https://github.com/canonical/cloud-init/blob/main/doc/rtd/explanation/ (vendor-data) |
 | debian-image | https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2 (437,321,728 bytes, 2026-12-17), `SHA512SUMS` beside it |
 | dockerfile | https://github.com/moby/buildkit/blob/master/frontend/dockerfile/docs/reference.md (`ADD --checksum`) |
-| lab | [lab/056 to 064](../../lab/README.md) and [lab/kvm-host](../../lab/kvm-host/README.md), https://github.com/ssvenb/claude-sandbox/pull/602 with its review, read at `f0f1bbe6` |
+| lab | [lab/056 to 064, 073, 074](../../lab/README.md) and [lab/kvm-host](../../lab/kvm-host/README.md), https://github.com/ssvenb/claude-sandbox/pull/602 with its review, read at `f0f1bbe6`; 056 to 059, 061, 063, 073, 074 and kvm-host again at `31067f59`, https://github.com/ssvenb/claude-sandbox/pull/604 (accessed 2026-12-31) |

@@ -290,6 +290,18 @@ An image's labels are Docker's to say: how a recipe is read may change, and a ba
 - **What it costs.** A refused build takes the name from the image that had it before. A recipe cannot build on the agent's own image, whose labels it would inherit.
 - **With a broker of before part 4.3b1** a refused image loses its name and stays on the disk until it is pruned by hand; a newer one removes an image without a name that it built for that user.
 
+**The images it built for plugins, and their end** (SBX-63..SBX-66). The sandbox service keeps a record of each, `built-images`, by the image's ID: a name may lead to another image by tomorrow, and a label is inherited by whatever is built on the image.
+
+| When | What the service does with the record |
+|---|---|
+| an image that a plugin or the agent asked for has passed the look at its labels (SBX-53) | writes it, still in its turn over the image's name: whose it is, the name, the run, and that it is the current one of the run's project or project group. The one that was so before under the same `claude-sandbox-<name>` no longer is |
+| a run has a container of it | the same; a run that is answered it in `image.list` is noted alone |
+| the old images were removed, as a session starts and as its container ends (INST-46, INST-137) | goes through the records, each in the turn over its image's names, and removes what is unused (SBX-64). Which projects and groups there still are it has from the driver, as for the old images; one that cannot be read counts as there |
+| the image is gone | removes the record, last, so that a service killed in between tries again |
+
+- **How it is removed.** The broker removes no named image but one that the sandbox's run built. So the service first takes the name away by the empty image, as for a refused one (above), and then removes the image without a name.
+- **What stays.** An image without a record, one built before there were records among them, stays until it is removed by hand. A project that has not run since an update keeps its image until it runs again or is deleted; the user accepts that.
+
 The services' containers are the user's too, so a plugin or the agent also reaches its own run's containers alone (SBX-43): the agent's container, `sandbox-<RUN_ID>`, and those tied to the
 session, whichever plugin registered them. The sandbox service knows both by name and compares before it asks the port, so a container's ID in place of its name
 finds nothing. A tie is to the container the service started, known by its ID, not to the name for good: once that container is gone, a later one of its name is not the run's. `register_container` with the name of a container that the plugin

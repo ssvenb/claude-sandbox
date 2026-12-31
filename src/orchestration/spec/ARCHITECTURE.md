@@ -245,6 +245,7 @@ key's part is a `+` in a file's name.
 | | `settings` (`system`, `roles`, `group/<name>`, `project/<name>`; `group-b64/…`, `project-b64/…` for a name that no key can hold, in base64) | record | what the user has entered but the authentications (CFG-29) | `sessions/settings/<key>` |
 | | `containers` (session, container) | log | the end of the log of a run's own container that is gone (SBX-60) | `sessions/<session>/<container>.log` |
 | | `offers` (`offers`) | record | what each project's agent last offered, for the web UI (SBX-17); not taken over from its place before stage 4, being remembered anew with each chat | `sessions/offers.json` |
+| | `built-images` (the image's ID, its hexadecimal digits) | record | an image built for a plugin or an agent of a run: whose it is, the names asked for, the runs that asked for it, and the projects and project groups whose current one it is (SBX-63..SBX-65) | `sessions/built-images/<ID>` |
 | agent | `homes` (run) | record | which home copy is the run's | `agent/runs/<run>/home.json` |
 | | `logins` (agent) | blob | the agent's login, as its last sign-in or its provider left it (AGS-08) | `agent/logins/<agent>` |
 | credentials | `authentications` (`authentications`) | record | every entry (AUTH-01) | `credentials/authentications/authentications` |

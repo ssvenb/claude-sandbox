@@ -47,9 +47,14 @@ its address on that network alone. `ssh` runs in the process's container.
 
 The SSH session lasted **601 s**, 119 lines in order, at most 5.1 s between two (one is sent each 5 s). Docker lists the two containers as the network's only members.
 
+### With KVM on a real CPU (2026-12-31)
+
+On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm) ([log](results/kvm-vm.log)): the session lasted 601 s, 120 lines in order, at most 5.0 s between two, and every attempt of the table above ended as there, at the start and at the end. A first run was
+[cut short](results/kvm-vm-cut-short.log) in its session as the shared host ran out of memory and killed the machine.
+
 ## Verdict
 
-**Confirmed**, on an emulated host.
+**Confirmed**, on an emulated host and with KVM on a real CPU, in a guest with nested KVM. That it was no bare host does not weaken it: the networks are Docker's and the kernel's, and do not hang on the CPU.
 
 ## Limits
 

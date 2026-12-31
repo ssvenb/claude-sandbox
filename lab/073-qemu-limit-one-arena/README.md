@@ -9,7 +9,7 @@ verdict: inconclusive
 
 > With hardware KVM, not an emulated CPU, QEMU with a guest of 4 GiB and 2 CPUs, `RLIMIT_AS` set to the guest's memory plus 2 GiB and `MALLOC_ARENA_MAX=1`, starts ten times in a row, each time with 40 readers of the guest's disk at once after the login, and then runs for 10 minutes under load. Refuted if one start or the load ends QEMU.
 
-Source: [ASM-103](../../research/assumptions.md), page [research/kvm-broker/findings/03-limit.md](../../research/kvm-broker/findings/03-limit.md). It follows from
+Source: [ASM-103](../../research/assumptions.md), page [research/kvm-broker/findings/03-limit.md](../../research/kvm-broker/findings/03-limit.md). It follows from [063](../063-qemu-address-limit/README.md), where the same limit without `MALLOC_ARENA_MAX` ended QEMU.
 
 ## Hypothesis
 

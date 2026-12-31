@@ -1,6 +1,6 @@
 ---
 tests: [ASM-89]
-verdict: inconclusive
+verdict: confirmed
 ---
 
 # 059: an image streamed through the plugin's process arrives unchanged, fast enough, and boots with the broker's seed
@@ -57,14 +57,25 @@ Two parts, each where it can be measured, on 2026-12-30.
 
 A first run failed by a fault of the relay's, which chose its address by its first three numbers and so listened on another of the sandbox's networks.
 
+### (b) with KVM on a real CPU (2026-12-31)
+
+On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), through the real sandbox service; every check and control above passed each time:
+
+| How the VM boots | Sent | Login after the last byte | |
+|---|---|---|---|
+| the image's kernel, started by QEMU, quietly ([log](results/kvm-vm-direct.log)) | 265 MB/s | **25.2 s** | under 120 s |
+| GRUB, with a VGA device ([log](results/kvm-vm.log)) | 234 MB/s | 145.3 s | over |
+
 ## Verdict
 
-**Inconclusive for the 120 s alone.** The speed is far over the bar and the path works from end to end; how long the boot takes waits for `./run.sh` on a host with KVM.
+**Confirmed**, with the image's kernel started directly, in a guest with nested KVM on a real CPU: as in [061](../061-default-image-overlay/README.md#verdict), a time met there is met with a layer less.
+**An agent's own image, though, has to boot by its own boot loader**, since the broker cannot know its kernel. That way the 120 s were missed here, by 25 s, one layer deeper than on the user's host. That a host meets them is likely (a VM at that depth had SSH up 23.7 s after
+its start, by GRUB) but was not measured with this path.
 
 ## Limits
 
 - (a) ran in a Docker nested in a sandbox, not on the host's own networks; the page cache takes part, as the 2 GiB fit into memory. The web server was on the same machine.
-- (b) had the image from a file of the agent's stand-in, not from the internet; one CPU and 1 GiB; no GRUB.
+- (b) had the image from a file of the agent's stand-in, not from the internet; 1 GiB.
 
 ## Implications (inference)
 

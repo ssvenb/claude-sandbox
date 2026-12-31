@@ -50,9 +50,13 @@ The call was answered in **5 of 5** rounds; the caller was `plugin:virtualizatio
 - **Round 5 failed as first measured**: 11.8 s after the connection went, against a bar of 10 s. The bar was put at the wrong moment. The service gives a run up 8 to 10 s after its connection went (SVC-34), and that is the session's end;
   by its log the container was gone 2.7 s after that. The probe now measures both, and the round was run again.
 
+### With KVM on a real CPU (2026-12-31)
+
+On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm) ([log](results/kvm-vm.log)): all five rounds passed. The container was gone 0.8, 0.6, 0.3 and 0.3 s after the session's end; in round 5, 0.3 s after it, which came 9.1 s after the connection went.
+
 ## Verdict
 
-**Confirmed.** From the moment the session has ended every container was gone within 5 s, on a machine about 15 times slower than a real one.
+**Confirmed.** From the moment the session has ended every container was gone within 5 s, on the emulated host, and within 1 s with KVM on a real CPU, in a guest with nested KVM, which does not weaken it: nothing here hangs on the CPU.
 
 ## Limits
 

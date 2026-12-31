@@ -1,6 +1,6 @@
 ---
 tests: [ASM-93]
-verdict: inconclusive
+verdict: confirmed
 ---
 
 # 061: a VM boots from an overlay over a base file in the container image's own layer
@@ -29,7 +29,7 @@ Two VMs at once from one image, each with a qcow2 overlay in a volume of `plugin
 
 The [emulated host](../kvm-host/README.md#the-emulated-host), on 2026-12-30, as [056](../056-device-by-group/README.md#setup-and-versions). Debian 13 genericcloud 20261217 (342 MB) is a file of the image's layer. [vm.py](../kvm-host/vm.py) makes the overlay
 (20 GiB) and the `CIDATA` seed, and starts QEMU 10.0 with the whole chain named and `backing: null` below the base. SSH goes from the agent's stand-in through the relay in the plugin's process. On the emulated host each guest has one CPU and 1 GiB,
-and **QEMU starts the image's own kernel, not GRUB**, which the emulated SVM does not survive ([why](../kvm-host/README.md#its-crashes)).
+and **QEMU starts the image's own kernel, not GRUB** ([why](../kvm-host/README.md#grub-needs-a-graphics-device)).
 
 ## Run it
 
@@ -49,14 +49,28 @@ and **QEMU starts the image's own kernel, not GRUB**, which the emulated SVM doe
 
 An earlier run failed by a fault of the probe (no `/etc/passwd` entry for `ssh` in the agent's stand-in), and others ended with the emulated host's crashes; both VMs had booted in the first.
 
+### With KVM on a real CPU (2026-12-31)
+
+On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), two CPUs for each VM, both VMs at once:
+
+| How the VM boots | Login after the container's start | |
+|---|---|---|
+| the image's kernel, started by QEMU, quietly ([log](results/kvm-vm-direct.log)) | **42.9 s, 44.6 s** | under 60 s |
+| GRUB, with a VGA device ([log](results/kvm-vm.log)) | 157.6 s, 157.6 s | over |
+| GRUB without a graphics device ([log](results/kvm-vm-without-vga.log)) | never: GRUB resets the machine | the probe's fault |
+
+Everything else held each time: disks of their own, the base file as it was.
+**The same boot one layer less deep:** the machine with KVM is itself a VM at the depth that a broker's VM has on the user's host. By GRUB, cloud-init and its first boot it had SSH up **23.7 s** after its QEMU started ([log](../kvm-host/results/one-level-up.log)).
+
 ## Verdict
 
-**Inconclusive for the 60 s alone.** Everything else of the assumption was seen to hold. The time cannot be judged on a machine about 15 times slower: it waits for `./run.sh` on a host with KVM.
+**Confirmed**, with the image's kernel started directly, in a guest with nested KVM on a real CPU. That weakens the result in the safe direction: the extra layer makes each access to a device cost far more, so a time that is met there is met on a host with one layer less, other things equal.
+**By GRUB the 60 s were not met here**, and nothing was decided about them: only the 23.7 s above say that a host should meet them.
 
 ## Limits
 
-Besides the time: the boot by GRUB, two CPUs and 4 GiB for each VM were not tried in a container of the product's.
+One CPU model; 1 GiB for each VM, not 4; other work ran on the machine. The 23.7 s are of Debian's generic image with six CPUs, without the start of a container.
 
 ## Implications (inference)
 
-The default image can be built as the page says: no copy, about 30 MB for each fresh VM, and no container can change the base. On this evidence, 60 s is likely on a real host, but that is a guess.
+The default image can be built as the page says: no copy, about 30 MB for each fresh VM, and no container can change the base. The VM needs a graphics device (`-device VGA`) to boot by GRUB, though nobody looks at it; or the broker starts the default image's kernel itself, which is also the faster way.

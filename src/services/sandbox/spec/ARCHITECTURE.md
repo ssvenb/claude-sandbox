@@ -235,8 +235,10 @@ and `exit_wait` (`wait` → whether its exit hooks are to run).
 **What a plugin may ask of the runtime port** (SBX-11, SBX-40..SBX-43). `runtime` passes on the operations on workloads and images and
 `runtime.info`. It refuses those on networks, volumes and secrets and the two streams, and it and `register_container` refuse a workload that
 names `networks`. The request's fields are checked first (RTM-03), so a wrong field is named as such. A plugin says of its container only
-that it is to have a way out (`outbound`) or that the web UI is to reach it (`served`: a demo, an editor), both in the spec of `register_container`; the sandbox service makes the networks, for that container
+that it is to have a way out (`outbound`), that the web UI is to reach it (`served`: a demo, an editor) or that a process of the plugin's own is to (`reached`, that process's name: a virtual machine's), all three in the spec of `register_container`; the sandbox service makes the networks, for that container
 alone (NET-03, NET-04), so no plugin puts a container on another run's network (NET-05) or makes one of its own.
+A container that is `reached` is made on its network, and the process's container is connected to it before `register_container` answers, so that the plugin's process finds it at its name (RTM-07). The network is called after the container, so one registered again
+under its name has the same one, and the process's container has one network more for each such name, not for each start. The two containers can tell the networks they are on apart only by the whole block, a `/28` (lab/058).
 In place of a stream a plugin asks `workload.inspect` and `workload.log` again, and has its input taken by `workload.exec`.
 
 Volumes and secrets a plugin has through the helpers alone: `plugin_volume`, `workspace_mirror`, `pass_volume`, `pass_data_dir`, `pass_files`,
@@ -260,6 +262,7 @@ identity, may mount what its hook was handed. `sibling_pass` refuses what the he
 |---|---|
 | a demo | the mirror; what the sibling plugins pass (certificates, the project's data read-only, the routes, a secret); where its plugin asks for it, the home copy |
 | an editor's | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec` of its own name, and leaves out the project's data, which is in every such answer; its server's program, a second secret the hook passes, since the plugin's directory is in the runs' image and nowhere on the host |
+| a virtual machine's | a volume of the plugin's own, by which its disk is on the disk and not in memory; it has the feature `kvm`, and [the Docker broker lets it forward nothing](../../../broker/spec/ARCHITECTURE.md#the-docker-broker) (SEC-148) |
 | the other plugins, the agents | none: they start no container that names mounts. A process of a plugin's own (`start_process`) has one mount, the sandbox service's secret; the project's data and an agent's home copy are passed to the run's container (`pass_data_dir`, `pass_volume`) |
 
 **No path of the host.** A mount's source is a volume or a secret and nothing else (RTM-19), so a request that names a path is refused by its field, before anything is looked up (RTM-03), and no helper takes one (SBX-08). A path would get past SBX-42: it could name the service key,
@@ -303,7 +306,7 @@ one that is to be asked for later is started with `register_container`. Today's 
 | a plugin with a process of its own | `workload.inspect`, `workload.log` | that process's container, which it started with `start_process` |
 
 **Containers tied to a session** (SBX-13..SBX-16, SBX-38, SBX-48): an editor's, a demo, a plugin's own process. A plugin registers one with
-`register_container(spec)`, from a hook or from a page command or server of the run (SVC-67), or starts a program of its own in one with `start_process`;
+`register_container(spec)`, from a hook, from a page command or server of the run (SVC-67) or from a process of its own (lab/057), or starts a program of its own in one with `start_process`;
 the service starts it, keeps its name with the run, and removes it when the session ends, or as it starts again where
 the session ended meanwhile. A name is tied to one run at a time, whoever asks for it: of the agent's container under the lock over the names (INST-147), and of every
 other (SBX-46). What is removed is asked for by its ID (SBX-48), the agent's container too. A program that lasts as long as its container (`vscode.py`) asks for it with
@@ -318,6 +321,7 @@ other (SBX-46). What is removed is asked for by its ID (SBX-48), the agent's con
 | one beside it that takes routes | `credproxy` | `token` | the same file for its own routes, by `sibling_pass("pass_files", …)`. A container that mounts one takes routes: the sandbox service knows it by that (SBX-36, NET-03) |
 | a plugin's process | every service | `token`; `secret`, where it serves the agent | the files it names of the run's plan at their places in `/tmp/plan`, laid out as in the executor's container before its program starts; a file of USR-13 is put anew here too |
 | an editor's, or another page server's | none | nothing | its server's secret, in its environment |
+| one that a plugin's process reaches (`reached`) | none | nothing | what the plugin hands it in its environment; that process at an address of their network, where it takes no request without its secret (SEC-115) |
 
 - **`run.start_process(name, command, files=[…], serves=port)`**: `command` is a list, its program a path in the plugin's own directory, as `api.server`'s; `files` names variables of the plan's `paths`. It answers the container's name, `claude-sandbox-plugin-<session>-<plugin>-<name>`, of which the plugin may ask
   `workload.inspect` and `workload.log` (SBX-43): so it learns that the process ended, with which status and last lines (LOG-25), and an exit hook can wait for it before it removes what the process still writes.

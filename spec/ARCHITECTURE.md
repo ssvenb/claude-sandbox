@@ -82,7 +82,7 @@ It describes the sandbox as it is. How it came to be so, stages 4 and 5 of the r
 **Containers** (see [the stack](#the-stack) and [the runs' networks](#the-runs-networks))
 
 45. **No host path, unix socket, published port or process ID crosses a container's boundary.** A container gets files as a volume or a secret of the runtime port, reaches a service over a network with its own key, and is known by its name (SVC-88, RTM-19). The exceptions are the stack's alone, and root's compose file and program make them: the broker's socket in the sandbox service's container and no other (SEC-111), what root's program mounts of the stack's volume and of its own directory (SEC-109, SEC-124), and the few ports of STK-10. Nothing of the user's home is in any container (USR-01).
-46. **One network, one kind of client.** Who may reach a service is decided by the networks its container is on: a run's own, its agent's, one for each container beside it ([networks](#the-runs-networks)). No container of a run shares a network with another run's (NET-05).
+46. **One network, one kind of client.** Who may reach a service is decided by the networks its container is on: a run's own, its agent's, one for each container beside it, with the plugin's process that is to reach it where there is one ([networks](#the-runs-networks)). No container of a run shares a network with another run's (NET-05).
 47. **Nobody opens the user's own files** but install.sh, `run.sh`'s export and import and the migration script, each those that USR-01 names. What the user has entered the services keep: a run gets what it needs of it in its plan, a service by a job of the stack's executor, a driver from the sandbox and the credentials service (USR-02..USR-05, USR-19); the stack's executor alone is handed it as it is kept (SEC-147).
 48. **A token proves, it never travels.** Client and service each prove that they hold it in a TLS 1.3 handshake, and everything after it is encrypted (SEC-97, SEC-104), on every network, loopback included.
 49. **What the sandbox keeps is in the stack's volume, its keys in root's directory, and nothing of either in the user's home** (STK-21, STK-29).
@@ -272,7 +272,7 @@ from its template (`src/broker/compose.yml`, beside root's `stack.py`) and the `
 `SANDBOX_COMPOSE_DIR` has install-host.sh write it to another directory, for the installers' tests alone: neither the broker nor `stack.py` goes by it (SEC-108).
 
 The template has a line of its own, `x-claude-sandbox-version: <integer>`, which the rendered file keeps: its version, 11 with stage 6, raised with each change of
-the template or of what a driver's manifest declares there (STK-09); `tests/unit/test_architecture.py` holds each container of the rendered file to a list of keys and values, so that whatever is not listed fails (STK-14). The file's containers are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), those of the drivers' manifests (STK-30), `sweep` and `jobs`, each runs [the image of its trust boundary](#the-sandboxs-images), and all
+the template, of what a driver's manifest declares there or of root's Docker broker that the rest relies on, as the closed forwarding of SEC-148 is (STK-09); `tests/unit/test_architecture.py` holds each container of the rendered file to a list of keys and values, so that whatever is not listed fails (STK-14). The file's containers are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), those of the drivers' manifests (STK-30), `sweep` and `jobs`, each runs [the image of its trust boundary](#the-sandboxs-images), and all
 are on its network `services`; but `web-server` and `sign-in` run images of their own and are on none but the web UI's networks. What the user may say about it, [the options](#the-stacks-options), root's program writes into a second file beside it, `/run/claude-sandbox-stack/options.yml`.
 
 | | |
@@ -416,6 +416,7 @@ flowchart LR
     agent["agent's container"]
     demo["demo"]
     vsc["an editor"]
+    vm["a virtual machine's"]
   end
   net(("internet"))
   host -- "127.0.0.1:17810, sandbox alone" --> five
@@ -430,9 +431,11 @@ flowchart LR
   demo -- "R-demo" --> two
   web -- "R-demo" --> demo
   web -- "R-vscode" --> vsc
+  proc -- "R-vm" --> vm
   job & proc -. "R-own-out" .-> net
   agent -. "R-agent-out" .-> net
   demo -. "R-demo-out" .-> net
+  vm -. "R-vm-out" .-> net
 ```
 
 Each is made for one session of the run and removed with it (NET-01..NET-08): a resumed run has networks of its own while those before still go. The `R` of their names is the session. "Isolated" is a network that is not `outbound`: the
@@ -445,7 +448,7 @@ networks of its own runs that are not open (NET-07) and none of another installa
 | the drivers' own, by their manifests | as the manifest says | the containers that the manifest puts there (the web UI's) | | |
 | `R-own` | isolated | the run's container, its executor's, its plugins' processes, every service | the executor's and the plugins' containers, whose code is the user's plugins: with raw packets they can draw the traffic of the run's container, whose key is the driver's, to themselves | nothing, for the same reason. Before stage 4's handshake it would have been the driver's token |
 | `R-agent` | isolated | the agent's container, credproxy, delegation where the run orchestrates, the plugins' processes that serve it | **the agent**, root in its container when it wants: it can pose as credproxy or delegation, or as the plugin's process, to the others there | nothing of a service: only `container@R`'s own connections run there, whose key the agent has anyway. The plugin's process reaches the services over `R-own` |
-| `R-<n>`, one for each container beside the sandbox | isolated | that container; credproxy where it takes routes; the web UI's where it is `served` | the container itself | the container's own key alone; of the web UI nothing: its server takes no connection there, and what it sends is a request for that very container, with that one's secret where it has one. |
+| `R-<n>`, one for each container beside the sandbox | isolated | that container; credproxy where it takes routes; the web UI's where it is `served`; the container of its plugin's process where that is to reach it (`reached`, SBX-13) | the container itself | the container's own key alone; of the web UI nothing: its server takes no connection there, and what it sends is a request for that very container, with that one's secret where it has one; of the plugin's process nothing: it takes no request without its secret (SEC-115). One that runs a virtual machine is on this network and its outbound one, and forwards nothing between them (SEC-148). |
 | the sign-in's, of no run | outbound | [an agent's sign-in's container](../src/services/sandbox/spec/ARCHITECTURE.md#an-agents-sign-in) | any local user can connect, and nothing listens there | nothing |
 | `R-…-out`: the agent's, each other container's, the executor's with the plugins' processes | outbound | those containers | every local user can connect to what listens there (SEC-113) | no service is on it. What goes out to the internet is protected by its own TLS |
 

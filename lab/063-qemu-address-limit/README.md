@@ -50,15 +50,26 @@ The load then fills 900 MiB of the guest's memory again and again, reads it back
 - With the one change, memory read back as written, and QEMU was **refused 3 GiB more** by its control socket (`cannot set up guest memory`) while the guest went on.
 - Control: with no allowance (4 GiB) QEMU does not start.
 
+### With KVM on a real CPU (2026-12-31)
+
+On [the machine with KVM](../kvm-host/README.md#the-machine-with-kvm), two CPUs for the guest:
+
+| `RLIMIT_AS` = guest + 2 GiB, no other setting | Outcome |
+|---|---|
+| this probe ([log](results/kvm-vm.log)) | up in 3 of 3 starts; the 10 minutes of load were not run that way here |
+| [073](../073-qemu-limit-one-arena/README.md)'s control ([log](../073-qemu-limit-one-arena/results/kvm-vm-plain.log)) | **2 of 10 starts ended** (`failed to allocate memory for stack: Cannot allocate memory`, address space 6.00 GiB); the tenth VM **ended after 83 s of load** |
+
 ## Verdict
 
-**Refuted as written**: with that allowance alone, 3 of 4 VMs died as they started. With `MALLOC_ARENA_MAX=1` set for QEMU the same limit held, in one run.
+**Refuted as written**, on the emulated host (3 of 4 starts ended) and with KVM on a real CPU (2 of 13, and the one VM put under load). On the real CPU, a guest with nested KVM, it happens less often, but it happens. That it was no bare host does not weaken it: QEMU's address space is spent
+by its threads, not by the CPU.
+With `MALLOC_ARENA_MAX=1` the same limit holds: [073](../073-qemu-limit-one-arena/README.md).
 
 ## Limits
 
 - The number of threads at a moment depends on timing, which emulation changes, so how often it fails may differ on a real host. That it can does not hang on speed: without a limit QEMU took 5.92 of the 6 GiB.
 - "Seen" is a sample each second: the peak just before an end is missed.
-- One CPU, one disk, 900 MiB of 4 GiB filled, one run with the change.
+- On the emulated host: one CPU, one disk, 900 MiB of 4 GiB filled, one run with the change.
 
 ## Implications (inference)
 

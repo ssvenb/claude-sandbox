@@ -42,7 +42,7 @@ The emulated host's kernel went down five times while guests ran, and **before a
 | | Setting | What ran | What went wrong before | How it ended |
 |---|---|---|---|---|
 | 1 | as it comes | three guests | nothing seen; the last guest had started about a second before the last line of the journal | it reset itself, without a word |
-| 2 | as it comes | [056](../056-device-by-group/README.md)'s second start, alone | **the guest hung for about 11 minutes** (658 s from KVM's line for it to the panic; other starts took 15 to 44 s). The host's journal has no line of that time, where it was otherwise never silent for more than 11 s with the sandbox up: so probably the whole host hung | `Kernel panic: corrupted stack end detected inside scheduler`, in a QEMU thread that had just left KVM ([trace](results/panic-2.log)) |
+| 2 | as it comes | [056](../056-device-by-group/README.md)'s second start, alone | **the guest hung for about 11 minutes** (658 s from KVM's line for it to the panic; other starts took 15 to 44 s). The host's journal has no line of that time, where it was otherwise never silent for more than 11 s with the sandbox up: so perhaps the whole host hung; silence alone is weak evidence, as the machine with KVM was silent for 346 s while a probe only waited | `Kernel panic: corrupted stack end detected inside scheduler`, in a QEMU thread that had just left KVM ([trace](results/panic-2.log)) |
 | 3 | `kvm_amd vgif=0` | two Debian guests, 2 to 3 minutes into their boot, after 15 tiny ones had gone well | **one guest had restarted by itself** 17 s before | the same panic ([trace](results/panic-3.log)) |
 | 4 | `vgif=0`, transparent huge pages off | a tiny guest beside a Debian one that had just started | **the tiny guest gave no sign of life** for about half a minute, where one takes 4 to 15 s | the same panic ([trace](results/panic-4.log)) |
 | 5 | `vgif=0` | [064](../064-nested-kvm/README.md): a guest in a guest | **the inner guest had run for 8 minutes** without a result | it reset itself, without a word |
@@ -74,7 +74,7 @@ On 2026-12-31 the engineer's sandbox was given `/dev/kvm`, for one start of a VM
 | a time that was missed | it decides nothing about a host. At a broker's VM's own depth our machine had SSH up 23.7 s after QEMU's start, by GRUB ([log](results/one-level-up.log)) |
 | that nothing hangs or crashes | a little: the kernel that ran the guests was our machine's, not the user's |
 
-**No guest hung and no kernel went down** in NSTARTS starts of a VM there. The machine itself was killed once, on 2026-12-31 at 14:32 UTC, by the kernel of the shared host, which had run out of memory ([record](results/kvm-vm-oom.log)): it had been given 9 GiB. That was
+**No guest hung and no kernel went down** in 97 starts of a VM there (2 of them, and one VM under load, ended by the memory limit that [073](../073-qemu-limit-one-arena/README.md) puts on QEMU for its control). The machine itself was killed once, on 2026-12-31 at 14:32 UTC, by the kernel of the shared host, which had run out of memory ([record](results/kvm-vm-oom.log)): it had been given 9 GiB. That was
 no crash of a guest's making. It was started again with 6 GiB from the same disk.
 
 ## Files

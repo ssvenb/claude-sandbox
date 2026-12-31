@@ -1,31 +1,23 @@
-# 2026-12-31T15:03:41Z 073-qemu-limit-one-arena/probe.py 10 600 2500; LAB_SLOW=3
+# 2026-12-31T15:13:54Z 073-qemu-limit-one-arena/probe.py 10 600 2500; LAB_SLOW=3
 # 6.12.122+deb13-amd64
 # kvm
 # model name : Intel Core Processor (Haswell, no TSX)
-# crw-rw---- 1 0 992 10, 232 Dec 31 15:03 /dev/kvm
+# crw-rw---- 1 0 992 10, 232 Dec 31 15:13 /dev/kvm
 # Docker 29.10.2
 # ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
 # edition: Community Edition (CE) version: 0.7.2
-start 1: up, login after 34.5 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.37 GiB, VmHWM 0.56 GiB, at most 14 threads
-start 2: up, login after 24.8 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.37 GiB, VmHWM 0.57 GiB, at most 13 threads
-start 3: up, login after 25.3 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.71 GiB, VmHWM 0.56 GiB, at most 56 threads
-start 4: up, login after 25.9 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.34 GiB, VmHWM 0.56 GiB, at most 13 threads
-start 5: up, login after 26.5 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.34 GiB, VmHWM 0.55 GiB, at most 15 threads
-start 6: up, login after 26.5 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.40 GiB, VmHWM 0.55 GiB, at most 13 threads
-start 7: up, login after 38.8 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.47 GiB, VmHWM 0.57 GiB, at most 30 threads
-Traceback (most recent call last):
-  File "<string>", line 1, in <module>
-    import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")
-                                                                                 ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "<frozen runpy>", line 287, in run_path
-  File "<frozen runpy>", line 98, in _run_module_code
-  File "<frozen runpy>", line 88, in _run_code
-  File "/home/lab/lab/kvm-host/../073-qemu-limit-one-arena/probe.py", line 60, in <module>
-    g = Guest(run, 30 + n, memory=4096, cpus=2, limit_as=6 * GIB, arenas=1)
-  File "/home/lab/lab/kvm-host/debian.py", line 54, in __init__
-    self.process = run.plugin.call("start_process", name=f"broker-{n}", command=["python3", "-I", "-c", RELAY, SECRET, self.agents.subnet, at])
-                   ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/lab/lab/kvm-host/cs.py", line 54, in call
-    raise Error(said["error"]["kind"], said["error"]["message"])
-cs.Error: failed: Error response from daemon: failed to set up container networking: no available IPv4 addresses on this network's address pools: cs-1000-d2de5264-own (23fcb5eb4cc1411202830eef532ba13dbb1d77e3f977a4222387c7c3e140430b)
-failed to start containers: fa18717c7e4b91baf94fd13742ac2da438cbada0203a7e3c696ce3ef65b85d29
+start 1: up, login after 27.2 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.37 GiB, VmHWM 0.55 GiB, at most 14 threads
+start 2: up, login after 28.1 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.38 GiB, VmHWM 0.57 GiB, at most 14 threads
+start 3: up, login after 29.4 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.35 GiB, VmHWM 0.57 GiB, at most 14 threads
+start 4: up, login after 28.1 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.35 GiB, VmHWM 0.57 GiB, at most 15 threads
+start 5: up, login after 25.4 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.35 GiB, VmHWM 0.56 GiB, at most 12 threads
+start 6: up, login after 28.9 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.37 GiB, VmHWM 0.56 GiB, at most 18 threads
+start 7: up, login after 28.5 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.34 GiB, VmHWM 0.55 GiB, at most 12 threads
+start 8: up, login after 39.4 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.38 GiB, VmHWM 0.55 GiB, at most 15 threads
+start 9: up, login after 30.7 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.53 GiB, VmHWM 0.56 GiB, at most 38 threads
+start 10: up, login after 25.9 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.41 GiB, VmHWM 0.57 GiB, at most 13 threads
+PASS  10 of 10 starts in a row
+PASS  622 s of load, 2500 MiB filled each round: ['round 10', 'LOAD-DONE']; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.86 GiB, VmHWM 3.49 GiB, at most 70 threads
+PASS  the guest answers after it, with 2 CPUs
+PASS  nothing is left
+exit 0: 0 failed

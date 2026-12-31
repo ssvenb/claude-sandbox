@@ -1,6 +1,6 @@
 """The agent's SSH key for the VM (SECURITY.md › Plugins › gcp-vm › VM-73; › Security model › SEC-10):
 made anew for each VM the broker creates, handed to the sandbox only in a file of its own in
-/run/credentials (mounted read-only) from the VM's creation until its deletion, and the key `ssh vm`
+/run/credentials (mounted read-only) from the VM's creation until its deletion, and the key `ssh gcp`
 logs in with; never written to the agent's ~/.ssh."""
 from cryptography.hazmat.primitives import serialization
 from support.plugins import credentials_of
@@ -32,7 +32,7 @@ def agent_key(gcp, stage) -> str:
 
 
 def test_VM_73_before_a_vm_is_created_no_agent_key_is_handed_over(gcp):
-    """VM-73: from the VM's creation: no VM, no key in /run/credentials and none from `vm key`."""
+    """VM-73: from the VM's creation: no VM, no key in /run/credentials and none from `gcp key`."""
     stage = gcp.start()
     assert private_keys(stage) == {}
     done = gcp.vm("key")
@@ -41,9 +41,9 @@ def test_VM_73_before_a_vm_is_created_no_agent_key_is_handed_over(gcp):
 
 
 def test_VM_73_SEC_10_each_vm_gets_a_new_agent_key_and_a_deleted_vms_key_is_gone(gcp):
-    """VM-73, SEC-10: after `vm up`, a file of its own in /run/credentials holds the agent's private
-    key, whose public key the VM's startup script authorizes; until its deletion: `vm down` takes the
-    key out of /run/credentials; the next `vm up` makes a new one, which that VM's startup script
+    """VM-73, SEC-10: after `gcp up`, a file of its own in /run/credentials holds the agent's private
+    key, whose public key the VM's startup script authorizes; until its deletion: `gcp down` takes the
+    key out of /run/credentials; the next `gcp up` makes a new one, which that VM's startup script
     authorizes and the old one's no longer."""
     stage = gcp.start()
     assert gcp.vm("up").returncode == 0

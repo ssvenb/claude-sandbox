@@ -258,7 +258,7 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
    containers beside it        a demo · an editor                                   theirs
 ```
 
-The Docker broker's socket and its service are the only systemd units of the sandbox's, the system's and the user's alike: none for the stack, no timer, no lingering (INST-158). Docker itself starts the stack's containers at a boot (STK-46). The sweep's container sweeps once an hour and as `run.sh --sweep-runs` asks (`sweep_deleted_runs`: for each project a kept run
+The Docker broker's socket and its service are the only systemd units of the sandbox's, the system's and the user's alike: none for the stack and no timer (INST-158); whether NAME has lingering is nothing to the sandbox, which leaves it as it is. Docker itself starts the stack's containers at a boot (STK-46). The sweep's container sweeps once an hour and as `run.sh --sweep-runs` asks (`sweep_deleted_runs`: for each project a kept run
 names, poll's refresh; each kept run with no open item on its branch and no kept child forgotten on every service; a project whose refresh failed skipped). A client never starts a service (SVC-08).
 
 **One step.** The sandbox service is the one service that starts processes for a run: in a container it can start none on the host. So it, the holders, the runs' processes, their executors and the networks all of these
@@ -782,8 +782,8 @@ files are in [What stays out of the port](../src/orchestration/spec/ARCHITECTURE
 
 **The rule.** The product holds no migration code: install.sh, install-host.sh, the stack, the services and the drivers know a fresh installation and an update from one version of the stack to the next. Where a change needs more (a unit to remove, a session to end, a file to move or to write anew in another form), then:
 
-- One script at the repository's root does all of it, and nothing else does any. Its head names the version it migrates from and the one it migrates to. The user runs it by hand, once; running it twice does no harm; it says what it did and what it left, and until it is through the version before still works.
-- The product's part is a refusal that names the script, before anything changes, where an installation was not migrated. It tells by one thing, which the script removes last.
+- One script at the repository's root does all of it, and nothing else does any. Its head names the version it migrates from and the one it migrates to. The user runs it by hand, once; running it twice does no harm; it says what it did and what it left. The version before may be down from its first change on until it is through; run again after it was cut short, it finishes what is left, and nothing of the user's is lost.
+- The product's part is a refusal that names the script, before anything changes, where an installation was not migrated. It tells by one thing, which the script removes once the product's own part can no longer do harm; what is left to do then the script finds by itself when it is run again.
 - The script has a section of requirements of its own (area `MIG`), and tests in files of their own. Once the user says that the migration is done, one change deletes all of it, the refusals too. An ID of it is never used again.
 
 ## How a run boots

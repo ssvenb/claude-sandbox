@@ -6,12 +6,12 @@ import re
 import shlex
 
 from acceptance.stack_host import STATE, kept
-from real.acceptance.stack.kvm_host import agent, asked, background, broker, coming_up, kvm, logged, settings, state, url, vms, volume
+from real.acceptance.stack.kvm_host import agent, asked, background, broker, coming_up, kvm, logged, released, settings, state, status, url, vms, volume, why
 from real.acceptance.stack.test_stack_kvm import host, stack, started  # noqa: F401  the fixtures
 
 
 def test_VIRT_25_VIRT_16_the_hosts_limit_holds_for_all_runs_as_each_began(stack):  # noqa: F811
-    """VIRT-25, VIRT-16, VIRT-41, VIRT-29: with `hostVms` 2 and two runs' VMs coming up, a third run's `kvm up --image` exits 3 and says that the limit of 2 is reached, before its image is asked for, also once the setting was made 5, which is not that run's; a run that starts with 5 has a VM. Once one of the first two runs has closed, the third has a place, and nothing
+    """VIRT-25, VIRT-16, VIRT-41, VIRT-29: with `hostVms` 2 and two runs' VMs coming up, a third run's `kvm up --image` exits 3 and says that the limit of 2 is reached and that it may be run again later, before its image is asked for, also once the setting was made 5, which is not that run's; a run that starts with 5 has a VM. Once one of the first two runs has closed, the third has a place, and nothing
     that the plugin keeps names the VM of the closed one."""
     a, b, c = started(stack), started(stack), started(stack)
     coming_up(stack, a), coming_up(stack, b)
@@ -19,7 +19,9 @@ def test_VIRT_25_VIRT_16_the_hosts_limit_holds_for_all_runs_as_each_began(stack)
     try:
         settings(stack.h, hostVms=5)
         said = kvm(stack, c, f"up --image {where}")
-        assert said.status == 3 and re.search("limit", said.said, re.I) and re.search(r"\b2\b", said.said), f"VIRT-25: {said.status}: {said.said}"
+        assert said.status == 3 and re.search("limit", said.said, re.I) and re.search(r"\b2\b", said.said) and re.search("again|later", said.said, re.I), f"VIRT-25: {said.status}: {said.said}"
+        its = status(stack, c)["host"]
+        assert (its["vms"], its["hostVms"]) == (2, 2), f"VIRT-29, VIRT-16: {its}"
         assert not [x for x in asked(stack) if x["path"] in where] and not vms(stack, c), "VIRT-25: the image was asked for, or a VM's container started"
         coming_up(stack, started(stack))
     finally:
@@ -30,7 +32,7 @@ def test_VIRT_25_VIRT_16_the_hosts_limit_holds_for_all_runs_as_each_began(stack)
     assert kvm(stack, c, "up").status == 3, "the check itself: there is a place"
     a.stop()
     a.over()
-    assert stack.until(lambda: kvm(stack, c, "status").status == 0 and not vms(stack, a), 60)
+    assert stack.until(lambda: not vms(stack, a), 60)
     up = {}
 
     def has_a_place():
@@ -42,7 +44,7 @@ def test_VIRT_25_VIRT_16_the_hosts_limit_holds_for_all_runs_as_each_began(stack)
 
 
 def test_VIRT_25_of_runs_that_ask_at_the_same_moment_no_more_than_the_limit_get_a_vm(stack):  # noqa: F811
-    """VIRT-25: five runs ask at once, three times, with a limit of 2: at no moment are there more than two VMs' containers, each other `kvm up` exits 3, and one run at least has its VM."""
+    """VIRT-25: five runs ask at once, three times, with a limit of 2: at no moment are there more than two VMs' containers, and each `kvm up` that got none exits 3, which all five may. Once nobody has a VM, one that asks alone gets one."""
     runs = [started(stack) for _ in range(5)]
     for turn in range(3):
         ups = {s.run: background(stack, s, f"up --image {url(stack, 'slow', 'good.qcow2')}") for s in runs}
@@ -54,30 +56,43 @@ def test_VIRT_25_of_runs_that_ask_at_the_same_moment_no_more_than_the_limit_get_
             if len(refused) + there >= len(runs):
                 break
             end += 1
-        assert 1 <= most <= 2, f"VIRT-25: turn {turn}: {most} VMs at once"
-        assert {up.status() for up in ups.values() if up.status() is not None} == {3}, f"VIRT-25: {[(up.status(), up.said()) for up in ups.values()]}"
+        assert most <= 2, f"VIRT-25: turn {turn}: {most} VMs at once"
+        assert {up.status() for up in ups.values() if up.status() is not None} <= {3}, f"VIRT-25: {[(up.status(), up.said()) for up in ups.values()]}"
         for s in runs:
             assert kvm(stack, s, "down").status == 0
+    coming_up(stack, runs[0])
 
 
 # --- a VM's end -----------------------------------------------------------------------------------------------------------------------------------------------
 
+def of_qemu(said: str) -> None:
+    """VIRT-39: that QEMU ended, its exit status, 1, and what it says on its standard error of a device that is no KVM."""
+    assert re.search(r"qemu\b[^\n]*\b(ended|exited)", said, re.I) and re.search(r"(status|exit\w*)\D{0,12}1\b", said, re.I) and "failed to initialize kvm" in said and "Traceback" not in said, f"VIRT-39: {said}"
+
+
 def test_VIRT_39_VIRT_20_LOG_45_a_qemu_that_fails_is_the_runs_vm_no_more_and_status_says_how_it_ended(stack):  # noqa: F811
-    """VIRT-39, VIRT-29, LOG-45: QEMU ends as it starts, the device being no KVM: `kvm up` ends with an error, no VM is the run's within 10 s, and `kvm status` keeps when it ended, QEMU's exit status and what it said; the next `kvm up` starts a new one, in a container of its own. The broker's log has a line of each start and each end, with the run's ID, that the image was the
+    """VIRT-39, VIRT-29, LOG-45: QEMU ends as it starts, the device being no KVM: `kvm up` exits 1 and says that QEMU ended, with its exit status and its error, no VM is the run's within 10 s, and `kvm status` keeps when it ended and the same; so does each of two `kvm up` that wait for one VM, an image of the agent's; the next `kvm up` starts a new one, in a container of its own. The broker's log has a line of each start and each end, with the run's ID, that the image was the
     project's, and why it ended."""
     s = started(stack)
     since = stack.sh("date +%s.%N").strip()
     for _ in range(2):
         up = kvm(stack, s, "up")
-        assert up.status == 1 and "Traceback" not in up.said, f"VIRT-39: {up.status}: {up.said}"
-        assert stack.until(lambda: not vms(stack, s) and state(kvm(stack, s, "status").said) == "none", 10), f"VIRT-39: {kvm(stack, s, 'status').said}"
-    said = kvm(stack, s, "status").said
-    assert re.search(r"\bkvm\b", said.replace("kvm up", "").replace("kvm down", ""), re.I) and re.search(r"(status|exit)\D{0,12}1\b", said, re.I), f"VIRT-39: neither QEMU's exit status nor its error: {said}"
+        assert up.status == 1, f"VIRT-39: {up.status}: {up.said}"
+        of_qemu(up.said)
+        assert stack.until(lambda: not vms(stack, s) and state(stack, s) is None, 10), f"VIRT-39: {status(stack, s)}"
+    of_qemu(why(stack, s))
     of = '{{.ID}} {{index .Actor.Attributes "claude-sandbox.run"}}'
     made = stack.sh(f"docker events --since {since} --until \"$(date +%s.%N)\" --filter event=start --format {shlex.quote(of)}").splitlines()
     assert len({line.split()[0] for line in made if line.split()[1:] and line.split()[1].startswith(s.run)}) == 2, f"VIRT-39: {made}"
     lines = [line for line in logged(stack, s) if s.run in line and "project" in line]
     assert len(set(lines)) >= 4 and all("info" in line.lower() or "INFO" in line for line in lines), f"LOG-45: {logged(stack, s)[-30:]}"
+    up, _, where = coming_up(stack, s)
+    waits = background(stack, s, "up")
+    assert not stack.until(lambda: waits.status() is not None, 5), f"VIRT-24: {waits.said()}"
+    released(stack, where)
+    for one in (up, waits):
+        assert one.ends(120) == 1, f"VIRT-39: {one.said()}"
+        of_qemu(one.said())
 
 
 def test_VIRT_37_the_sessions_end_takes_the_vms_container_along_within_10_s(stack):  # noqa: F811

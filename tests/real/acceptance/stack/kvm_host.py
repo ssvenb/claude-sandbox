@@ -8,14 +8,13 @@
     Rules                   what a runc in front of Docker's changes of a container that Docker makes: `forwards` (the VM's container forwards packets, as an earlier Docker broker made it), `exits` and `silent` (the KVM broker's program is another, that ends or serves nobody)
     kvm(host, s, "up …")    a command in the agent's container, once its agent stage ran: a Done; background(…) the same that goes on: `.status()` None as long as it does, `.said()`, `.kill()`
     broker(host, s)         the name of the KVM broker's container; vms(host, s) the VM's containers there are, as Docker has them (of any run without `s`); volume(host, s) the files in the run's volume of the plugin's
-    state(said)             what `kvm status` says of the VM: "up", "coming up" or "none"
+    status(host, s)         what `kvm status` prints, its form checked (VIRT-29); state(host, s) of the VM: "up", "coming up" or None; why(host, s) why the last one ended
     url(host, how, name)    where the image server hands out the image: "image" as it is, "slow" half of it at once and the rest once released(host, …), "stall" half and then nothing, "cut" half and the end; asked(host) who asked for what
 
 Pinned: the command is the plugin's bin/kvm; the broker is the one process of the plugin's (SBX-38), whose container's name says so; the VM's container is the one that has /dev/kvm."""
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import shlex
 
@@ -306,18 +305,37 @@ def shared(host, c: dict, s) -> str:
     return both.pop()
 
 
-def state(said: str) -> str:
-    """Of the VM alone where it is said as JSON (`vm`), else of all that is said."""
+OF_A_VM = {"coming up": {"seconds"}, "up": {"image", "cpus", "memoryGb", "diskGb", "connections", "idleSeconds"}}
+
+
+def status(host, s) -> dict:
+    """What `kvm status` prints on its standard output, held to VIRT-29's form."""
+    done = host.run(shlex.join(["docker", "exec", s.agent, "sh", "-c", "kvm status 2>/tmp/status-error || { echo \"exit $?\"; cat /tmp/status-error; }"]))
     try:
-        its = json.loads(said)["vm"]
-        if not its:
-            return "none"
-        said = json.dumps(its)
-    except (ValueError, KeyError, TypeError):
-        pass
-    if re.search(r"coming[ _-]up", said, re.I):
-        return "coming up"
-    return "none" if re.search(r"\bno VM\b|\bnone\b|\bnot there\b", said, re.I) else "up" if re.search(r"\bup\b", said) else said
+        its = json.loads(done.said)
+    except ValueError:
+        raise AssertionError(f"VIRT-29: `kvm status` prints no JSON object and exits 0: {done.said}") from None
+    assert isinstance(its, dict) and {"vm", "last", "host"} <= set(its), f"VIRT-29: {its}"
+    if (one := its["vm"]) is not None:
+        assert one.get("state") in OF_A_VM and OF_A_VM[one["state"]] <= set(one), f"VIRT-29: {its}"
+        numbers = [one[k] for k in OF_A_VM[one["state"]] - {"image"}]
+        assert all(isinstance(n, int | float) and not isinstance(n, bool) and n >= 0 for n in numbers), f"VIRT-29: {its}"
+    if (last := its["last"]) is not None:
+        assert last.get("ended") and last.get("why"), f"VIRT-29: {its}"
+    assert all(type(its["host"].get(k)) is int for k in ("vms", "hostVms")), f"VIRT-29: {its}"
+    return its
+
+
+def state(host, s) -> str | None:
+    """Of the run's VM: "up", "coming up", or None where there is none."""
+    return (status(host, s)["vm"] or {}).get("state")
+
+
+def why(host, s) -> str:
+    """Why the run's last VM ended, as `kvm status` has it."""
+    last = status(host, s)["last"]
+    assert last, "VIRT-29: `kvm status` says nothing of the VM that ended"
+    return last["why"] if isinstance(last["why"], str) else json.dumps(last["why"])
 
 
 def logged(host, s) -> list[str]:

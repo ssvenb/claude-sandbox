@@ -11,7 +11,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.stack_host import STATE, UID, Up, answering, kept
 from real.acceptance.stack import kvm_host
-from real.acceptance.stack.kvm_host import MARK, Rules, addresses, agent, asked, background, broker, coming_up, kvm, mounts, project, released, settings, shared, small, state, url, vm, vms, volume
+from real.acceptance.stack.kvm_host import MARK, Rules, addresses, agent, asked, background, broker, coming_up, kvm, mounts, project, released, settings, shared, small, state, status, url, vm, vms, volume
 from real.acceptance.stack.stack_runs import container, ended, names, token_of
 from real.acceptance.stack.test_stack_runs import everywhere, members
 
@@ -196,7 +196,7 @@ def test_SEC_151_a_connection_that_does_not_bring_the_secret_first_is_ended_and_
     for port in ports:
         said = stack.sh(f"{enter} python3 -I - {at} {port}", input=KNOCKS)
         assert not said, f"SEC-151: port {port}: {said}"
-    assert up.status() is None and state(kvm(stack, s, "status").said) == "coming up" and vm(stack, s)["Id"] == c["Id"], f"SEC-151: the VM is not coming up any more: {up.said()}"
+    assert up.status() is None and state(stack, s) == "coming up" and vm(stack, s)["Id"] == c["Id"], f"SEC-151: the VM is not coming up any more: {up.said()}"
 
 
 def test_VIRT_21_SEC_155_the_agents_own_container_fetches_the_url_and_the_broker_keeps_nothing_of_it(stack):
@@ -231,26 +231,26 @@ def test_VIRT_23_while_an_image_is_streamed_kvm_up_says_so_every_30_s(stack):
 
 
 def test_VIRT_24_VIRT_28_VIRT_29_there_is_one_vm_at_a_time_and_kvm_down_ends_one_that_comes_up(stack):
-    """VIRT-24, VIRT-28, VIRT-29, VIRT-40: while a VM is coming up `kvm status` says so, with the seconds and how many of the host's VMs there are; `kvm up` with an image exits 1 and says to run `kvm down` first; without one it waits for the start under way. `kvm down` exits 0 within 30 s, the VM's container gone, both `kvm up` end with an error, nothing of the disk
+    """VIRT-24, VIRT-28, VIRT-29, VIRT-40: while a VM is coming up `kvm status` says so, with the seconds, and that there is one of the host's 2; `kvm up` with an image exits 1 and says to run `kvm down` first; without one it waits for the start under way. `kvm down` exits 0 within 30 s, the VM's container gone, both `kvm up` exit 1 and say that `kvm down` ended the start, nothing of the disk
     is left, and `kvm status` says that there is none, and that the last one ended by `kvm down`. With no VM `kvm down` exits 0."""
     s = started(stack)
-    before = kvm(stack, s, "status")
-    assert before.status == 0 and state(before.said) == "none", f"VIRT-29: {before.said}"
+    before = status(stack, s)
+    assert before == {**before, "vm": None, "last": None} and before["host"] == {**before["host"], "vms": 0, "hostVms": 2}, f"VIRT-29: {before}"
     assert kvm(stack, s, "down").status == 0, "VIRT-28: with no VM"
     up, c, _ = coming_up(stack, s)
-    said = kvm(stack, s, "status")
-    assert said.status == 0 and state(said.said) == "coming up" and re.search(r"\d", said.said), f"VIRT-29: {said.said}"
-    assert re.search(r"\b1\b[^\n]*\b2\b", said.said) or {"1", "2"} <= set(re.findall(r"\b\d+\b", said.said)), f"VIRT-29: how many of the host's 2 VMs there are: {said.said}"
+    said = status(stack, s)
+    assert said["vm"]["state"] == "coming up" and (said["host"]["vms"], said["host"]["hostVms"]) == (1, 2), f"VIRT-29: {said}"
+    assert stack.until(lambda: status(stack, s)["vm"]["seconds"] > said["vm"]["seconds"], 10), f"VIRT-29: the seconds do not grow: {said}"
     second = kvm(stack, s, f"up --image {url(stack, 'image', 'good.qcow2')}")
     assert second.status == 1 and "kvm down" in second.said, f"VIRT-24: {second.status}: {second.said}"
     waits = background(stack, s, "up")
     assert not stack.until(lambda: waits.status() is not None, 5) and [v["Id"] for v in vms(stack, s)] == [c["Id"]], f"VIRT-24: {waits.said()}"
     down = kvm(stack, s, "down", timeout=30)
     assert down.status == 0 and not vms(stack, s) and c["Name"].lstrip("/") not in names(stack), f"VIRT-28: {down.said}: {names(stack)}"
-    assert up.ends(30) == 1 and waits.ends(30) == 1, f"VIRT-24, VIRT-28: {up.status()}: {up.said()}; {waits.status()}: {waits.said()}"
+    for one in (up, waits):
+        assert one.ends(30) == 1 and "kvm down" in one.said(), f"VIRT-24, VIRT-28: {one.status()}: {one.said()}"
     assert not volume(stack, s), f"VIRT-40: {volume(stack, s)}"
-    said = kvm(stack, s, "status").said
-    assert state(said) == "none" and "kvm down" in said, f"VIRT-29: {said}"
+    assert state(stack, s) is None and "kvm down" in kvm_host.why(stack, s), f"VIRT-29: {status(stack, s)}"
 
 
 # --- images that are refused ---------------------------------------------------------------------------------------------------------------------------
@@ -265,7 +265,7 @@ def test_VIRT_26_SEC_152_SEC_153_an_image_that_a_check_refuses_is_removed_and_na
         more = f" --sha256 {'0' * 64}" if name == "good.qcow2" else ""
         up = background(stack, s, f"up --image {url(stack, 'image', name)}{more}")
         assert up.ends(120) == 1 and re.search(named, up.said().replace(name, ""), re.I), f"VIRT-26: {name}: {up.status()}: {up.said()}"
-        assert stack.until(lambda: not vms(stack, s), 30) and state(kvm(stack, s, "status").said) == "none", f"VIRT-26: {name}: there is a VM"
+        assert stack.until(lambda: not vms(stack, s), 30) and state(stack, s) is None, f"VIRT-26: {name}: there is a VM"
         assert not volume(stack, s, 1024), f"VIRT-26: {name}: left: {volume(stack, s, 1024)}"
     coming_up(stack, s)  # whose image is found where the others were looked for
 
@@ -280,7 +280,7 @@ def test_VIRT_27_an_image_that_does_not_come_whole_starts_no_vm_and_leaves_nothi
     s = started(stack)
     up = background(stack, s, f"up --image {url(stack, how, 'good.qcow2')}")
     assert up.ends(within) == 1 and re.search(named, up.said(), re.I) and "Traceback" not in up.said(), f"VIRT-27: {why}: {up.status()}: {up.said()}"
-    assert stack.until(lambda: not vms(stack, s), 30) and state(kvm(stack, s, "status").said) == "none", f"VIRT-27: {why}: there is a VM"
+    assert stack.until(lambda: not vms(stack, s), 30) and state(stack, s) is None, f"VIRT-27: {why}: there is a VM"
     assert not volume(stack, s, 1024), f"VIRT-27: {why}: left: {volume(stack, s, 1024)}"
 
 
@@ -291,6 +291,6 @@ def test_VIRT_27_a_file_that_is_not_there_and_a_kvm_up_that_is_killed_start_no_v
     assert done.status == 1 and "nobody-has-it.qcow2" in done.said and "Traceback" not in done.said and not vms(stack, s), f"VIRT-27: {done.status}: {done.said}"
     up, _, _ = coming_up(stack, s)
     up.kill()
-    assert stack.until(lambda: not vms(stack, s), 60) and state(kvm(stack, s, "status").said) == "none", "VIRT-27: the VM of a `kvm up` that was killed is there"
+    assert stack.until(lambda: not vms(stack, s), 60) and state(stack, s) is None, "VIRT-27: the VM of a `kvm up` that was killed is there"
     assert not volume(stack, s, 1024), f"VIRT-27: left: {volume(stack, s, 1024)}"
     coming_up(stack, s)

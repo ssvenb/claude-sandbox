@@ -12,7 +12,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.stack_host import Up, answering
 from real.acceptance.stack import kvm_host
-from real.acceptance.stack.kvm_host import agent, background, broker, kvm, project, settings, state, url, vm, vms, volume
+from real.acceptance.stack.kvm_host import agent, background, broker, kvm, project, settings, state, status, url, vm, vms, volume, why
 from real.acceptance.stack.test_stack_runs import everywhere
 
 DEBIAN = "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2"
@@ -79,8 +79,9 @@ def test_VIRT_20_VIRT_31_VIRT_34_SEC_154_SEC_156_the_projects_vm_is_as_the_setti
     assert ok(stack, s, "id -un; sudo -n id -un").split() == ["agent", "root"], "VIRT-31"
     cpus, memory, disk = ok(stack, s, "nproc; awk '/MemTotal/ {print $2}' /proc/meminfo; df --output=size -B1 / | tail -1").split()
     assert int(cpus) == CPUS and 0.8 * MEMORY * GIB < int(memory) * 1024 <= MEMORY * GIB and 0.8 * DISK * GIB < int(disk) <= DISK * GIB, f"VIRT-16: {cpus} CPUs, {memory} KiB, a disk of {disk}"
-    status = kvm(stack, s, "status")
-    assert status.status == 0 and state(status.said) == "up" and state(up.said) == "up", f"VIRT-29: {status.said}; {up.said}"
+    its = status(stack, s)
+    assert its["vm"]["state"] == "up" and [its["vm"][k] for k in ("cpus", "memoryGb", "diskGb")] == [CPUS, MEMORY, DISK] and its["vm"]["image"] and its["host"]["vms"] == 1, f"VIRT-29: {its}"
+    assert up.said.strip(), "VIRT-20: `kvm up` describes no VM"
     whole = agent(stack, s, "head -c 3000000 /dev/urandom >/tmp/much; ssh kvm cat </tmp/much | cmp - /tmp/much && scp -q /tmp/much kvm:one && rsync -e ssh /tmp/much kvm:two && ssh kvm cmp one two && echo the same")
     assert whole.status == 0 and "the same" in whole.said, f"VIRT-31: {whole.said}"
     pid, args = qemu(stack, c)
@@ -92,7 +93,7 @@ def test_VIRT_20_VIRT_31_VIRT_34_SEC_154_SEC_156_the_projects_vm_is_as_the_setti
     assert any(("vmx=off" if intel else "svm=off") in a for a in args), f"SEC-156: {args}"
     assert ok(stack, s, "grep -cwE 'vmx|svm' /proc/cpuinfo; ls /dev/kvm 2>/dev/null; sudo modprobe kvm_intel 2>/dev/null; sudo modprobe kvm_amd 2>/dev/null; ls /dev/kvm 2>/dev/null; true") == "0", "SEC-156: the VM has hardware virtualization"
     again = is_up(stack, s, within=30)
-    assert vm(stack, s)["Id"] == c["Id"] and state(again.said) == "up", f"VIRT-24: {again.said}"
+    assert vm(stack, s)["Id"] == c["Id"] and again.said.strip() and state(stack, s) == "up", f"VIRT-24: {again.said}"
     refused = kvm(stack, s, f"up --image {url(stack, 'image', 'good.qcow2')}")
     assert refused.status == 1 and "kvm down" in refused.said, f"VIRT-24: {refused.status}: {refused.said}"
     down = kvm(stack, s, "down", timeout=30)
@@ -138,8 +139,8 @@ def test_VIRT_39_VIRT_29_a_guest_that_powers_off_is_the_runs_vm_no_more(stack):
     pid, _ = qemu(stack, c)
     in_vm(stack, s, "sudo systemctl poweroff")
     assert stack.until(lambda: stack.run(f"kill -0 {pid}").status != 0, 120), "the check itself: the guest does not power off"
-    assert stack.until(lambda: state(kvm(stack, s, "status").said) == "none", 10, 0.5), f"VIRT-39: {kvm(stack, s, 'status').said}"
-    said = kvm(stack, s, "status").said
+    assert stack.until(lambda: state(stack, s) is None, 10, 0.5), f"VIRT-39: {status(stack, s)}"
+    said = why(stack, s)
     assert re.search(r"(status|exit)\D{0,12}0\b", said, re.I), f"VIRT-39: {said}"
     assert stack.until(lambda: not vms(stack, s) and not volume(stack, s), 30), f"VIRT-40: {volume(stack, s)}"
     is_up(stack, s)
@@ -162,8 +163,8 @@ def test_VIRT_21_VIRT_27_VIRT_35_VIRT_36_an_image_of_the_agents_boots_by_its_own
     up = background(stack, s, f"up --image {DEBIAN} --sha256 {SHA256}")
     assert stack.until(lambda: up.status() is not None or SHA256 in up.said(), 600) and up.status() is None, f"VIRT-21: {up.status()}: {up.said()}"
     up.kill()
-    assert stack.until(lambda: state(kvm(stack, s, "status").said) != "coming up", 330, 3), "VIRT-22: it is coming up for longer than it may"
-    assert state(kvm(stack, s, "status").said) == "up", f"VIRT-27: the VM of a `kvm up` that ended once the image was whole: {kvm(stack, s, 'status').said}"
+    assert stack.until(lambda: state(stack, s) != "coming up", 330, 3), "VIRT-22: it is coming up for longer than it may"
+    assert state(stack, s) == "up", f"VIRT-27: the VM of a `kvm up` that ended once the image was whole: {status(stack, s)}"
     _, args = qemu(stack, vm(stack, s))
     assert "-kernel" not in args and any("VGA" in a for a in args), f"VIRT-35: {args}"
     assert ok(stack, s, "id -un; sudo -n id -un; id -un broker; grep -cwE 'vmx|svm' /proc/cpuinfo; true").split() == ["agent", "root", "broker", "0"], "VIRT-36, SEC-156"
@@ -175,21 +176,17 @@ def test_VIRT_21_VIRT_27_VIRT_35_VIRT_36_an_image_of_the_agents_boots_by_its_own
 
 
 def test_VIRT_29_status_counts_the_open_connections_and_the_seconds_without_one(stack):
-    """VIRT-29, VIRT-37: of a VM that is up `kvm status` has its image, CPUs, memory and disk; it tells one open `ssh kvm` connection from none, and with none the seconds the VM has been idle grow. The session's end takes the VM along within 10 s."""
+    """VIRT-29, VIRT-37: of a VM that is up `kvm status` tells one open `ssh kvm` connection from none, and with none the seconds the VM has been idle grow. The session's end takes the VM along within 10 s."""
     s = started(stack)
     is_up(stack, s)
 
-    def numbers() -> list[str]:
-        return re.findall(r"\d+", kvm(stack, s, "status").said)
-    said = kvm(stack, s, "status").said
-    for its in (CPUS, MEMORY, DISK):
-        assert re.search(rf"\b{its}\b", said), f"VIRT-29: it does not say {its}: {said}"
-    first = numbers()
-    stack.until(lambda: False, 5)
-    assert numbers() != first, f"VIRT-29: the idle seconds do not grow: {said}"
+    said = status(stack, s)["vm"]
+    assert said["state"] == "up" and said["connections"] == 0, f"VIRT-29: {said}"
+    assert stack.until(lambda: status(stack, s)["vm"]["idleSeconds"] > said["idleSeconds"], 15), f"VIRT-29: the idle seconds do not grow: {said}"
     agent(stack, s, "ssh kvm sleep 20 >/dev/null 2>&1 & sleep 5")
-    held = kvm(stack, s, "status").said
-    assert re.search(r"connection\w*\W{0,6}1\b|\b1\b[^\n,]*connection", held, re.I) and not re.search(r"connection\w*\W{0,6}1\b|\b1\b[^\n,]*connection", said, re.I), f"VIRT-29: with a connection: {held}; without: {said}"
+    held = status(stack, s)["vm"]
+    assert held["connections"] == 1, f"VIRT-29: with a connection: {held}"
+    assert stack.until(lambda: status(stack, s)["vm"]["connections"] == 0, 40), "VIRT-29: a connection that is over counts still"
     s.stop()
     s.over()
     assert stack.until(lambda: not vms(stack, s), 10, 0.2), f"VIRT-37: {json.dumps([c['Name'] for c in vms(stack, s)])}"

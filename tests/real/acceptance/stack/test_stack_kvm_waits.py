@@ -2,7 +2,7 @@
 on a host of its own."""
 import re
 
-from real.acceptance.stack.kvm_host import agent, background, kvm, state, url, vm, vms, volume
+from real.acceptance.stack.kvm_host import agent, background, state, status, url, vm, vms, volume, why
 from real.acceptance.stack.test_stack_kvm_vm import host, is_up, ok, stack, started  # noqa: F401  the fixtures
 
 
@@ -15,9 +15,9 @@ def test_VIRT_42_VIRT_43_VIRT_29_a_vm_ends_once_nobody_uses_it_and_a_detached_pr
     assert held.status == 0 and vm(stack, s, 1)["Id"] == c["Id"], f"VIRT-42: a VM with a connection was ended: {held.said}"
     ok(stack, s, "nohup sleep 150 >/dev/null 2>&1 </dev/null & exit 0")
     assert not stack.until(lambda: not vms(stack, s), 140, 5), "VIRT-43: a VM with a detached process was ended"
-    assert stack.until(lambda: not vms(stack, s), 240, 2), f"VIRT-42: nobody uses the VM, and it goes on: {kvm(stack, s, 'status').said}"
-    said = kvm(stack, s, "status").said
-    assert state(said) == "none" and re.search("idle|unused|nobody", said, re.I), f"VIRT-29: {said}"
+    assert stack.until(lambda: not vms(stack, s), 240, 2), f"VIRT-42: nobody uses the VM, and it goes on: {status(stack, s)}"
+    said = why(stack, s)
+    assert state(stack, s) is None and re.search("idle|unused|nobody", said, re.I), f"VIRT-29: {said}"
     is_up(stack, s)
 
 
@@ -30,5 +30,5 @@ def test_VIRT_22_VIRT_40_an_image_that_takes_no_login_is_ended_after_its_time_wi
     took = float(stack.sh("date +%s.%N")) - before
     assert 295 < took and re.search("login", up.said(), re.I) and re.search("serial|console", up.said(), re.I), f"VIRT-22: after {took:.0f} s: {up.said()}"
     assert not vms(stack, s) and not volume(stack, s, 1 << 16), f"VIRT-22, VIRT-40: {volume(stack, s, 1 << 16)}"
-    said = kvm(stack, s, "status").said
-    assert state(said) == "none" and re.search("login", said, re.I), f"VIRT-29: {said}"
+    said = why(stack, s)
+    assert state(stack, s) is None and re.search("login", said, re.I), f"VIRT-29: {said}"

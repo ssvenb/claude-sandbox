@@ -339,16 +339,20 @@ def test_INST_165_INST_18_a_container_that_was_down_is_up_after_the_next_run_and
     answering(stack, 60)
 
 
-def test_INST_150_INST_166_a_docker_that_somebody_stopped_is_left_stopped(stack):
-    """INST-150, INST-166: Docker is down because somebody stopped it, and there is nothing to install or to set: install-host.sh does not start it, neither for itself nor by the stack's command; once somebody starts Docker, every service answers, in the container of before. (With which status install-host.sh ends is not asked here: without Docker it cannot tell the routes of the sandbox's
-    own networks from others', INST-145. What it says where Docker does not start: the test of INST-149.)"""
+def test_INST_146_INST_150_with_a_docker_that_somebody_stopped_it_stops_and_leaves_it_so(stack):
+    """INST-146, INST-150: Docker is down because somebody stopped it, the networks of the stack still there: install-host.sh says that Docker does not run and how to start it, ends with status 1 and leaves Docker stopped, with nothing said of the address range, whose routes are the sandbox's own (INST-145). Docker started as it says, every service answers, in the container of before, and install-host.sh goes
+    through."""
     before = ids(stack)
     stack.sh("systemctl stop docker.socket docker.service")
-    done = stack.install_host()
-    state = stack.sh("systemctl show -p ActiveState --value docker.service").strip()
-    stack.sh("systemctl start docker.socket docker.service")
+    try:
+        done = stack.install_host()
+        state = stack.sh("systemctl show -p ActiveState --value docker.service").strip()
+    finally:
+        stack.sh("systemctl start docker")
     assert state == "inactive", f"INST-150: Docker, which somebody stopped, is {state} after install-host.sh, which ended with {done.status}:\n{done.said[-2500:]}"
+    assert done.status == 1 and "sudo systemctl start docker" in done.said.rpartition("❌")[2] and "overlaps" not in done.said, f"INST-146: exit status {done.status}: {done.said[-2500:]}"
     back(stack, before, "a Docker that somebody had stopped", removed=False)
+    assert (done := stack.install_host()).status == 0 and ids(stack) == before, f"INST-18: {done.said[-1500:]}"
 
 
 # install-host.sh, killed with all it started in the moment a file has the text it is to write there.

@@ -191,9 +191,10 @@ def test_INST_166_a_minor_whose_images_cannot_be_fetched_is_said_and_everything_
 
 
 def test_INST_166_the_readme_says_what_to_do_where_the_stack_does_not_come_up():
-    """INST-166, SEC-148: the README has the stack's command, the removal of a container that Docker cannot start, what whoever can write to the registry gets, and how a machine is held to exact images by a second file."""
+    """INST-166, STK-47, SEC-148: the README has the stack's command, the removal of a container that Docker cannot start, how to see those that an `up` killed midway left under another name, what whoever can write to the registry gets, and how a machine is held to exact images by a second file."""
     text = (REPO / "README.md").read_text()
     assert f"sudo {STACKS_COMMAND}" in text and "sudo docker rm -f " in text, "INST-166"
+    assert "sudo docker ps --all --filter name=_claude-sandbox-" in text, "INST-166: it does not say how to see what a killed `up` left under another name"
     one = [p for p in text.split("\n\n") if "registry" in p and "service key" in p]
     assert one and "root" in one[0], "SEC-148: it does not say what whoever can write to the registry gets"
     assert re.search(r"docker compose -f /etc/claude-sandbox/compose\.yml -f \S+ up -d", text) and re.search(r":\d+\.\d+\.\d+@sha256:", text), "SEC-148: it does not say how a machine is held to exact images"

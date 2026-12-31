@@ -1,5 +1,5 @@
 """The migration of a machine that has the version before out of its archive, with a run open (REQUIREMENTS.md › The migration script: MIG-22 to MIG-26; INST-158; SVC-38), on a real Docker under a real systemd (before.py: the real version before, from its release and its images). One machine for the file, and its tests go in the file's order: what stops the script before
-it changes anything; the script cut short, killed, in each of its steps in turn and begun again from the start each time; a whole run; one more; and what is said where something is left."""
+it changes anything; the script cut short, killed, after each of its steps in turn and begun again from the start each time; a whole run; one more; and what is said where something is left."""
 import json
 import re
 import shlex
@@ -67,7 +67,7 @@ AGAIN = f"rm -rf {HOMES_BEFORE}; mv {HOMES_BEFORE}.aside {HOMES_BEFORE}"
 WRONG = {"no such user": (None, None, ("--user", "nobody-of-that-name"), "nobody-of-that-name"), "root": (None, None, ("--user", "root"), "root"), "another user than the stack is of": (None, None, ("--user", "otto"), "otto"), 
          "the images cannot be fetched": ("docker stop cs-test-registry", "docker start cs-test-registry", ("--user", NAME), "ghcr.io"),
          "a link in the home copies' place": (f"{ASIDE} && ln -s /root {HOMES_BEFORE}", AGAIN, ("--user", NAME), "homes"),
-         "a link on the way to them": (f"mv {HOMES_BEFORE.rpartition('/')[0]} /root/of-the-agent-service && ln -s /root/of-the-agent-service {HOMES_BEFORE.rpartition('/')[0]}", f"rm {HOMES_BEFORE.rpartition('/')[0]}; mv /root/of-the-agent-service {HOMES_BEFORE.rpartition('/')[0]}", ("--user", NAME), "agent"),
+         "a link on the way to them": (f"mv {HOMES_BEFORE.rpartition('/')[0]} {HOMES_BEFORE.rpartition("/state/")[0]}/of-the-agent-service && ln -s {HOMES_BEFORE.rpartition("/state/")[0]}/of-the-agent-service {HOMES_BEFORE.rpartition('/')[0]}", f"rm {HOMES_BEFORE.rpartition('/')[0]}; mv {HOMES_BEFORE.rpartition("/state/")[0]}/of-the-agent-service {HOMES_BEFORE.rpartition('/')[0]}", ("--user", NAME), "agent"),
          "home copies at both places": (f"mkdir -p {HOMES_NOW}/claude/0a1b2c", f"rm -r {HOMES_NOW}", ("--user", NAME), HOMES_NOW.rpartition("/_data/")[2])}
 
 
@@ -88,19 +88,18 @@ def test_MIG_25_what_is_wrong_stops_it_before_it_changes_anything(host, what):
             host.sh(undoes)
 
 
-RUNS_NO_MORE = "[ -z \"$(docker ps --quiet --filter name=^claude-sandbox-{}-1$)\" ]"
-# In the order of the script's steps (MIG-23): in which moment it is killed; the numbers are the requirement's.
-CUTS = {"(1) an image is fetched": f"docker image inspect ghcr.io/ssvenb/{BUILT[-1]}:0.1", "(2) the unit is stopped": f"! systemctl is-active --quiet {UNIT}", "(2) the unit is disabled": f"! systemctl is-enabled --quiet {UNIT}",
-        "(3) one of the two containers is stopped": f"{RUNS_NO_MORE.format('agent')} || {RUNS_NO_MORE.format('sandbox')}", "(4) the home copies have moved": f"[ -d {HOMES_NOW} ]", "(5) the unit's file is gone": f"[ ! -e {UNITS_FILE} ]",
-        "(6) install-host.sh has begun": "pgrep -f '[i]nstall-host.sh --user'", "(6) the new compose file is there": f"[ \"$(stat -c %a {COMPOSE})\" = 600 ]", "(6) the first new container is there": "docker ps --all --format '{{.Image}}' | grep -q ':0.1$'",
-        "(7) not all is mounted any more": f"[ \"$(grep -c {STAGED}/ /proc/self/mounts)\" -lt 10 ]", "(7) what was staged is gone": f"[ ! -e {STAGED} ]"}
-MAY_BE_MISSED = ("(7)",)  # steps of a moment, after which there is little left to cut
+RUNS = "[ -n \"$(docker ps --quiet --filter name=^claude-sandbox-{}-1$)\" ]"
+# Between two of the script's steps (MIG-23, whose numbers these are): after which it is killed, by what that step has done.
+CUTS = {"(1) the images are fetched": " && ".join(f"docker image inspect ghcr.io/ssvenb/{image}:0.1" for image in BUILT), "(2) the unit is stopped and disabled": f"! systemctl is-active --quiet {UNIT} && ! systemctl is-enabled --quiet {UNIT}",
+        "(3) the two containers are stopped": f"! {RUNS.format('agent')} && ! {RUNS.format('sandbox')}", "(4) the home copies have moved": f"[ -n \"$(ls -A {HOMES_NOW})\" ]", "(5) the unit is deleted": f"[ ! -e {UNITS_FILE} ] && [ -z \"$(systemctl list-units --all --plain --no-legend {UNIT})\" ]",
+        "(6) install-host.sh is through": f"[ \"$(stat -c %a {COMPOSE})\" = 600 ] && ! pgrep -f '[i]nstall-host.sh --user'", "(7) what was staged is gone": f"[ ! -e {STAGED} ]"}
+MAY_BE_MISSED = ("(7)",)  # after which there is a moment's work left
 
 
 @pytest.mark.parametrize("when", CUTS)
-def test_MIG_24_SVC_38_cut_short_in_any_step_nothing_is_lost_and_the_open_run_goes_on(host, when):
+def test_MIG_24_SVC_38_cut_short_between_two_steps_nothing_is_lost_and_the_open_run_goes_on(host, when):
     """MIG-24, MIG-23, SVC-38: the script, begun from its start each time, is killed with all it started once it has come so far; then the open run's three containers are those of before, and run; its agent's home copy, wherever it is by now, has what the agent wrote, and what it writes now; there are home copies at one place and not at two. The tests after this one begin where it left the machine, so that each shows
-    that the script finishes what the cut before left."""
+    that the script finishes what the cut before left. (Killed within step 6: a test of its own, below.)"""
     caught = host.cut(CUTS[when])
     said = host.sh("cat /root/cut.said")
     assert caught or when.startswith(MAY_BE_MISSED), f"MIG-24: the script did not come to {when}, or was through before it was seen: {said[-2500:]}"
@@ -142,6 +141,28 @@ def test_MIG_24_run_once_more_it_changes_nothing(host):
     done = host.migrate()
     after = snapshot(host)
     assert done.status == 0 and since(host) == ran and after == before, f"MIG-24: exit status {done.status}, changed: {[k for k in before if before[k] != after[k]]}: {done.said[-1500:]}"
+
+
+LEFT_SO = "docker ps --all --format '{{.Names}}' | grep -E '^[0-9a-f]+_claude-sandbox-'"
+
+
+def test_MIG_24_MIG_26_STK_47_killed_while_compose_made_containers_anew_it_names_them_and_leaves_them_to_the_user(host):
+    """MIG-24, MIG-26, STK-47, INST-166, SVC-38: every image has a bugfix, so that step 6 makes every container anew, and the script is killed in the middle of that: some are left as `<id>_claude-sandbox-<name>-<n>`. Run again it removes none of them and ends with status 1, naming each container of the stack that they stand for, with INST-166's commands and the README. Once the user has removed them as the README says
+    (`sudo docker rm -f`), one more run makes the machine whole, status 0; the open run goes on through all of it."""
+    host.bugfix("0.1.1", *BUILT)
+    assert host.cut(LEFT_SO), f"the check itself: it was never caught there: {host.sh('cat /root/cut.said')[-2000:]}"
+    done = host.migrate()
+    left = host.run(LEFT_SO).said.split()
+    assert left, f"MIG-24: the script, or its Docker Compose, has made it good itself, and the case is another than STK-47's: exit status {done.status}: {done.said[-2000:]}"
+    said = done.said[done.said.rindex("❌"):] if "❌" in done.said else ""
+    unnamed = [n for n in left if not re.search(rf"(?<![\w-]){re.escape(n.partition('_claude-sandbox-')[2].rpartition('-')[0])}(?![\w-])", said)]
+    assert done.status == 1 and not unnamed, f"MIG-26: exit status {done.status}, not named: {unnamed}: {done.said[-2500:]}"
+    assert "README" in said and f"sudo {stack_host.STACKS_COMMAND}" in said and "sudo docker rm -f" in said, f"MIG-26: {said}"
+    assert its(host) == host.its, f"SVC-38: {its(host)}"
+    host.docker("rm", "--force", *left)
+    assert (done := host.migrate()).status == 0, f"MIG-24: once they are removed: exit status {done.status}: {done.said[-2500:]}"
+    sound(host, "after a killed `up` that the user has made good")
+    assert its(host) == host.its and host.one.get()["exit"] is None, f"SVC-38: {its(host)}"
 
 
 def test_MIG_23_the_moved_machine_is_as_any_other(host):

@@ -57,3 +57,7 @@
 
 (exempt "REQUIREMENTS.md: Components"
   "how the repository is laid out and what its files may name, each rule checked over the whole tree by a test of its own")
+
+; The migration script (REQUIREMENTS.md: Installation and running › The migration script), once and for all.
+(exempt "REQUIREMENTS.md: Installation and running › The migration script"
+  "one script, run once and deleted with its requirements once the migration is done (MIG-27): the installer's model takes a host without what it migrates, on which MIG-22 stops nothing")

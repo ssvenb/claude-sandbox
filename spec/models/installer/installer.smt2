@@ -51,15 +51,17 @@
 (declare-const sysbox-ok Bool)       ; Sysbox is installed (with pin: the pinned version)
 (declare-const sysbox-half Bool)     ; the package manager has Sysbox's package as begun, not as installed (INST-153)
 (declare-const cut-short Bool)       ; the run before was cut short (INST-154)
-(declare-const services-gone Bool)   ; it had removed the services' containers and not brought them up again
 (declare-const remove-group Bool)    ; --remove-from-docker-group
 (declare-const in-group Bool)        ; NAME is in the docker group
 (declare-const systemd Bool)         ; systemd runs
 (declare-const services-run Bool)    ; the services' containers are running (STK-01)
+(declare-const has-options Bool)     ; the stack has options: ./install.sh has handed them over once (STK-28)
+(declare-const stack-behind Bool)    ; the stack's command changes something: a newer bugfix, another compose file, a container that is down
+(declare-const up-fails Bool)        ; the stack's command fails (INST-166)
 (declare-datatype Docker ((d-runs) (d-failed) (d-stopped)))
 (declare-const docker Docker)        ; Docker's unit before the run: it runs (or gets installed), systemd says it has failed, or somebody stopped it
 (declare-const start-fails Bool)     ; a start of Docker that install-host.sh asks for does not succeed (INST-149)
-(declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146)
+(declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146, which a Docker that somebody stopped has stop too: d-stopped)
 (declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host but those of a prefix of /0 or /1 (its default one, a VPN's two halves) and the sandbox's own networks' (INST-145)
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
 
@@ -92,7 +94,9 @@
 (assert (=> (not (= docker d-runs)) (and (not containers) (not services-run))))  ; no container without Docker
 (assert (=> no-python3 tools-missing))
 (assert (=> sysbox-half (not sysbox-ok)))
-(assert (=> services-gone (and cut-short (not services-run))))
+(assert (=> services-run has-options))   ; install.sh alone brings them up the first time (STK-27)
+; The stack's command fails where Docker does not run once install-host.sh comes to it.
+(assert (=> start-fails up-fails))
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
 
@@ -101,19 +105,22 @@
 ; INST-59 says a host without python3 gets its packages before their checks.
 ; ih-manifests-pass: neither INST-10 nor INST-59 has stopped it; ih-checks-pass: nor INST-145 and INST-146.
 (define-fun ih-manifests-pass () Bool (and ih root (not user-root) (not manifest-bad)))
-(define-fun ih-checks-pass () Bool (and ih-manifests-pass (not engine-old) (not range-bad)))
+(define-fun ih-checks-pass () Bool (and ih-manifests-pass (not engine-old) (not (= docker d-stopped)) (not range-bad)))
 (define-fun ih-reaches-packages () Bool (and ih root (not user-root) (or no-python3 (not manifest-bad))))
 ; Sysbox comes after those four alone: INST-12 installs it in a run none of them has stopped, so INST-11's
 ; "up to the first error that stops it" holds Sysbox back for those four only.
 ; A run no error stops.
 (define-fun ih-no-stop () Bool (and ih-checks-pass (not daemon-bad)))
 
+; INST-165: its last step brings the stack up.
+(define-fun ih-ups () Bool (and ih-no-stop systemd has-options))
+
 ; INST-150: a Docker that has failed, which no change of daemon.json has started anew.
 (define-fun ih-starts-docker () Bool (and ih-checks-pass (= docker d-failed) (or (= cache enough) (= cache gc-off))))
 
 ; INST-18's re-run: the previous run, with the same arguments on this unchanged host, exited 0, so
 ; none of its stops applied, and it did what the requirements say: what it would change is as it left it,
-; but for a Docker that did not start again (INST-149), which ends with status 0 too.
+; but for a Docker that did not start again (INST-149) and for the stack (stack-behind), which end with status 0 too.
 (assert (=> ih-rerun (and ih ih-no-stop (not cut-short)
   (or sysbox-ok containers)
   (or (not (= cache low)) containers)
@@ -159,7 +166,9 @@
 (outcome daemon-said (unchanged-containers) false)
 (outcome docker-restart (yes no) false)       ; Docker started or restarted by the run
 (outcome docker-said (is-down) false)
-(outcome stack (brought-up) false)            ; the services' containers removed before, and up again after
+(outcome services-removed (yes no) false)     ; the services' containers removed on the way
+(outcome stack (brought-up) false)            ; the services' containers up at the end
+(outcome up-said (failed-and-what-to-do) false)
 (outcome docker-group (removed as-was) (and ih-checks-pass remove-group in-group))
 (outcome ih-changes (none some) false)
 (outcome ih-stops (yes no) false)
@@ -179,7 +188,7 @@
 (outcome login (off on) (and web-applies (not root) is-no-stop))
 (outcome flag-dropped (said) false)           ; a flag of the run before that this one lacks (INST-161)
 (outcome launchers (linked none) installs-web)
-(outcome user-units (none) (and is (not root) is-no-stop))      ; the sandbox's systemd user units after the run
+(outcome other-units (none) (or ih-no-stop (and is (not root) is-no-stop)))   ; systemd units of the sandbox's after the run, but the Docker broker's two
 (outcome env-file (written as-was) false)      ; the stack's environment file
 (outcome cache-hint (named) false)
 
@@ -197,16 +206,21 @@
 (clause INST-108@c2c02383c5fc (and ih-checks-pass (not sysbox-ok) containers) (sysbox as-was) (sysbox-said left-as-is))
 (clause INST-153@954d200f8991 (and ih-checks-pass sysbox-half (not containers))
   (sysbox installed) (sysbox-runtime listed) (ih-changes some))
-(clause INST-18@9643eb3a9498 ih-rerun
+(clause INST-18@102689c3b57e ih-rerun
   (packages as-was) (sysbox as-was) (daemon as-was) (docker-group as-was))
-(clause INST-18@9643eb3a9498 (and ih-rerun (not ih-starts-docker))
+(clause INST-18@102689c3b57e (and ih-rerun (not ih-starts-docker) (not (and ih-ups stack-behind (not up-fails))))
   (docker-restart no) (ih-changes none))
 
 (clause INST-144@74b13ef1cebe ih-checks-pass (net-range set))
 (clause INST-145@4ab083d2138a (and ih-manifests-pass range-bad)
   (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
-(clause INST-146@44609fabf9d1 (and ih-manifests-pass engine-old)
+(clause INST-146@c5291a07b01f (and ih-manifests-pass (or engine-old (= docker d-stopped)))
+  (docker-restart no)
   (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
+
+(clause INST-165@fbac1ca5636e (and ih-ups (not up-fails)) (stack brought-up))
+(clause INST-165@fbac1ca5636e (and ih-ups (not up-fails) stack-behind) (ih-changes some))
+(clause INST-166@068697bb6671 (and ih-ups up-fails) (up-said failed-and-what-to-do))
 
 (not-modelled INST-13@f0bd273a705f "a standalone fact of the sandbox at large, not of an installer run")
 (clause INST-14@dd1ad8fd8ac3 (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
@@ -259,7 +273,7 @@
 
 ; --- Drivers › Systemd units -----------------------------------------------------------------------------
 
-(clause INST-158@69feb1b75607 (and is (not root) is-no-stop) (user-units none))
+(clause INST-158@57e8e2427228 (or ih-no-stop (and is (not root) is-no-stop)) (other-units none))
 
 ; --- The host services' environment ----------------------------------------------------------------------
 
@@ -281,11 +295,11 @@
 (not-modelled INST-48@76128540518e "where the old file is saved, not whether the file changes")
 (clause INST-49@a9151ebef752 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))
 (clause INST-149@b4f1ecdb54aa (and ih-checks-pass (= cache low) (not containers) start-fails) (daemon set) (docker-said is-down))
-(clause INST-150@2f2ed2e24375 ih-starts-docker (docker-restart yes) (ih-changes some))
-(clause INST-150@2f2ed2e24375 (and ih-checks-pass (= docker d-stopped) (or (= cache enough) (= cache gc-off))) (docker-restart no))
-(clause INST-151@65a29b1801dd (and ih-checks-pass services-run (not containers) (not start-fails) (or (= cache low) (not sysbox-ok))) (stack brought-up))
-(clause INST-154@565c101b1d54 (and ih-checks-pass services-gone (or (= docker d-runs) ih-starts-docker) (not start-fails)) (stack brought-up) (ih-changes some))
-(clause INST-154@565c101b1d54 (and ih-checks-pass cut-short systemd) (broker of-this-run))
+(clause INST-150@c26122c617f0 ih-starts-docker (docker-restart yes) (ih-changes some))
+(clause INST-151@4034c4b1b9ce (and ih-checks-pass services-run (not containers) (not sysbox-ok)) (services-removed yes))
+(clause INST-151@4034c4b1b9ce (and ih-checks-pass services-run (not containers) (not sysbox-ok) (not up-fails)) (stack brought-up))
+(clause INST-151@4034c4b1b9ce (and ih-checks-pass services-run (not containers) sysbox-ok (= cache low)) (services-removed no))
+(clause INST-154@9e8f715f7f59 (and ih-checks-pass cut-short systemd) (broker of-this-run))
 (clause INST-104@498d0dfb063a (and ih daemon-bad) (daemon as-was))
 (clause INST-41@2c0507c6f0bf (and ih-checks-pass (= cache low) containers) (daemon as-was) (daemon-said unchanged-containers))
 (clause INST-42@82e99c9dc4c3 (and ih (or (= cache enough) (= cache gc-off))) (daemon as-was))

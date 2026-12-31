@@ -3,15 +3,14 @@
 run as the user with the system's `python3 -I`, since the runtime is layer 2's to ask. The stack itself root's broker brings up,
 from root's compose file (src/broker/stack.py); nothing here says what is in it.
 
-    stack.py check ROOT    whether root has set up a broker and a compose file of the version of the checkout ROOT's, on an
+    stack.py check ROOT    whether root has set up a broker and a compose file, where ROOT is a clone of the version of its template, on an
                            Engine that will do (STK-09, STK-15): changes nothing
     stack.py options ROOT  what the drivers' flags on its input say about the stack, {without: the drivers skipped, given: {option: {flag, values}}, flags}, as root's program
-                           takes it, on its output, {options: {without, flags, certificates, images, authorities, and how the published driver is reached, under its name}, flags: those of the last run}
-                           (STK-28, INST-161): the images' digests where ROOT is what CI's archive was unpacked to (STK-05), none in a clone; the authorities that the host trusts now (STK-16) and the certificates that were added to it by hand (STK-37); or why install.sh stops: each value is looked at here, its files and variables read, before anything is changed
-    stack.py build ROOT    in a clone each image that the stack is to run, unless there is one of the same inputs (STK-39): the sandbox's own (STK-38), and each of a driver's own that has a recipe in
+                           takes it, on its output, {options: {without, flags, certificates, authorities, and how the published driver is reached, under its name}, flags: those of the last run}
+                           (STK-28, INST-161): the authorities that the host trusts now (STK-16) and the certificates that were added to it by hand (STK-37); or why install.sh stops: each value is looked at here, its files and variables read, before anything is changed
+    stack.py build ROOT    in a clone, and in no other ROOT, each image that the stack is to run, unless there is one of the same inputs (STK-39): the sandbox's own (STK-38), and each of a driver's own that has a recipe in
                            its manifest (CMP-14), but for the drivers left out, {without} on its input
-    stack.py up ROOT       the stack brought up by the options on its input, {without, certificates, environment, flags, images, authorities} and the published driver's (STK-28); then earlier
-                           ones of these images that no container uses, removed (STK-06, STK-13)
+    stack.py up ROOT       the stack brought up by the options on its input, {without, certificates, environment, flags, authorities} and the published driver's (STK-28, STK-06)
     stack.py ready ROOT    once every container of the stack says that it is ready, for READY s at most (STK-06)
     stack.py token NAME    the driver's token, on its output, for run.sh, which is called NAME: as root's broker gives it to whose process this is (SEC-125)
     stack.py export NAME   all that the user has entered, one JSON object on its output, likewise (CFG-31): it holds secrets, and is written nowhere else
@@ -42,7 +41,7 @@ if __name__ == "__main__":  # run as a script: src, for common.host and this pac
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from common.host import Die, ok, refuse, say, warn  # noqa: E402
 from orchestration.host import PortError, docker, docker_stack, runtime  # noqa: E402
-from orchestration.host.image import HOST_LABEL, LABEL, OF_THE_SANDBOX, OWNER  # noqa: E402
+from orchestration.host.image import HOST_LABEL, LABEL, OF_THE_SANDBOX  # noqa: E402
 
 COMPONENT = "install.sh"  # who speaks (LOG-03)
 TEMPLATE = "src/broker/compose.yml"
@@ -51,7 +50,7 @@ READY = 60  # seconds the containers have to be ready
 LOOK = 1.0  # seconds between two looks at them
 ENGINE = (28, 0)  # Docker's oldest (STK-15)
 RECIPE = Path(__file__).with_name("images.Dockerfile")
-LISTED = "images.json"  # in what the archive was unpacked to: {image: its digest} (STK-05)
+RELEASE = "release"  # in what a release's archive was unpacked to: its version (STK-05); a clone has none
 # Where systems keep the authorities they trust (STK-16): the first there is.
 STORES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem")
 CERTIFICATES = Path("/usr/local/share/ca-certificates")  # where root adds one by hand (STK-37)
@@ -85,7 +84,7 @@ def check(root: Path) -> None:
     except runtime.Refused as e:  # no compose file, or one that is not root's alone
         raise again(f"the sandbox's containers are not set up ({str(e).removeprefix('refused: ')})") from None
     found = VERSION.search(template(root))
-    if said["template"] != (int(found[1]) if found else None):
+    if not (root / RELEASE).exists() and said["template"] != (int(found[1]) if found else None):
         raise again(f"the sandbox's containers are set up from another version of {TEMPLATE} (version {said['template']}) than this checkout's "
                     f"({found[1] if found else 'none'})")
     engine = re.match(r"(\d+)\.(\d+)", said["docker"])
@@ -208,6 +207,8 @@ def build(root: Path, image: str) -> None:
 
 def build_all(root: Path) -> None:
     left_out = json.load(sys.stdin)["without"]
+    if (root / RELEASE).exists():
+        return  # a release's are in the registry
     for image in (*OF_THE_SANDBOX, *(c["image"] for name, one in docker_stack.root_stack.manifests(root / DRIVERS).items() if name not in left_out for c in one["containers"].values() if "recipe" in c)):
         build(root, image)
 
@@ -242,23 +243,13 @@ def lay_out_pages(root: Path, into: Path, image: str) -> None:
 
 # --- what install.sh was asked for of the stack (STK-28) --------------------------------------------------------
 
-def listed(root: Path) -> dict:
-    """STK-05: {image: its digest} in what the archive was unpacked to; none in a clone."""
-    try:
-        return json.loads((root / LISTED).read_text())
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as e:
-        raise Die(f"{root / LISTED}, the archive's list of its images, cannot be read ({e}): unpack the archive anew") from None
-
-
 def options(root: Path) -> None:
     asked = json.load(sys.stdin)
     try:
         drivers = docker_stack.root_stack.of_the_drivers(docker_stack.root_stack.manifests(root / DRIVERS))
     except docker_stack.root_stack.Refused as e:  # SEC-146
         raise Die(str(e)) from None
-    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"], "images": listed(root), "authorities": authorities(), "certificates": added(CERTIFICATES)}, (drivers["published"] or {}).get("driver")
+    found, shown = {"without": [name for name in asked["without"] if name in drivers["containers"]], "flags": asked["flags"], "authorities": authorities(), "certificates": added(CERTIFICATES)}, (drivers["published"] or {}).get("driver")
     if shown and shown not in found["without"]:
         found[shown] = reached(root, {option.removeprefix(f"{shown}."): its for option, its in asked["given"].items() if option.startswith(f"{shown}.")})
     json.dump({"options": found, "flags": docker_stack.stack("status")["options"].get("flags") or []}, sys.stdout)
@@ -344,23 +335,19 @@ def client(flag: str) -> dict:
     return {field: os.environ[name] for field, name in CLIENT.items()}
 
 
-# --- the stack (STK-06, STK-13, STK-28) ------------------------------------------------------------------------
+# --- the stack (STK-06, STK-28) ------------------------------------------------------------------------
 
 def up(root: Path) -> None:
     docker_stack.stack("up", json.load(sys.stdin))
-    ok("the containers (claude-sandbox-stack.service)")
-    try:
-        tidy()
-    except PortError as e:
-        warn(COMPONENT, f"earlier images not removed: {e}; they are tried again the next time")
+    ok("the containers")
 
 
 def ready(root: Path) -> None:
     until = time.monotonic() + READY
     while left := [name for name, c in docker_stack.stack("status")["containers"].items() if not c["ready"]]:
         if time.monotonic() >= until:
-            raise Die(f"not every container of the sandbox's is ready within {READY} s:" + "".join(
-                f"\n   {name}: see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{name}" for name in left))
+            raise Die(f"not every container of the sandbox's is ready within {READY} s (sudo docker compose -f {docker_stack.root_stack.FILE} ps --all):" + "".join(
+                f"\n   {name}: see sudo journalctl -t claude-sandbox-{name}" for name in left))
         time.sleep(LOOK)
     ok("every container is ready")
 
@@ -393,18 +380,6 @@ def export(_) -> None:
 
 def import_(_) -> None:
     json.dump(handed("import", {"what": json.load(sys.stdin)}, list), sys.stdout)
-
-
-def tidy() -> None:
-    """STK-13, INST-135: the user's earlier ones of the stack's images removed, which no container uses: the runtime keeps one that is used."""
-    port, mine, old = runtime.Runtime(), str(os.getuid()), []
-    images = [i for i in port.ask("image.list", {"built": True}) if HOST_LABEL in i["labels"] and i["labels"].get(OWNER, mine) == mine]
-    for name in {i["labels"][HOST_LABEL] for i in images}:
-        its = [i for i in images if i["labels"][HOST_LABEL] == name]
-        if now := named(its, name):
-            old += [i["id"] for i in its if i["id"] != now["id"]]
-    if old:
-        port.ask("image.remove", {"ids": old})
 
 
 def main(argv: list[str]) -> int:

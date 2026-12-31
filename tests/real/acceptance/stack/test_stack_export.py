@@ -107,7 +107,7 @@ def test_SEC_137_SEC_136_an_export_leaves_no_copy_on_the_host_or_in_a_container(
     try:
         found = on_the_host(stack, {"the token": [TOKEN.encode(), b64(TOKEN).rstrip("=").encode()], "the key": [KEY.encode(), json.dumps(KEY)[1:-1].encode(), b64(KEY).encode()]})
         assert found.pop(file, None) == ["the token", "the key"], f"the check itself: FILE is not found: {found}"
-        found = {at: its for at, its in found.items() if not at.startswith((f"{SETTINGS}/", f"{stack.checkout}/", "/run/claude-sandbox-stack/credentials/"))}  # where this test laid them, its own sources, and the place at which root's program has the stack's volume mounted for the credentials service
+        found = {at: its for at, its in found.items() if not at.startswith((f"{SETTINGS}/", f"{stack.checkout}/"))}  # where this test laid them, and its own sources
         assert not found, f"SEC-137: also in {found}"
         assert TOKEN not in stack.sh("journalctl --no-pager -o cat; true") + done.said, "SEC-137: the token is in the journal, or printed"
         there = [n for n in names(stack) if stack.run(f"docker exec {n} grep -rqsF -- {TOKEN} /tmp /run").status == 0]

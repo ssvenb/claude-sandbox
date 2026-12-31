@@ -13,7 +13,6 @@ from acceptance.stack_host import DATA, GID, HOME_DATA, HOME_STATE, HOME_WORKSPA
 from real.acceptance.stack.stack_runs import Runs, inside, lay_out, mounted, project
 from real.acceptance.stack.test_stack_docker_restart import MARKS, holds
 
-UNIT = "claude-sandbox-stack.service"
 MIRROR = {"name": "mirror", "title": "mirror", "scope": "project", "priority": 60}
 MIRRORS = "def register(api):\n    api.on_start(lambda run: run.workspace_mirror())\n"
 
@@ -55,23 +54,23 @@ def at_home(host) -> set:
 # --- STK-21 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_21_a_first_installation_starts_with_an_empty_volume_and_keeps_nothing_in_the_home(stack):
-    """STK-21: after both installers on a machine that had no sandbox: there is one Docker volume of the sandbox's, `claude-sandbox-<uid>`, with the three directories, NAME's alone; no mirror and no project's data is in it, and neither the service key nor a token; in the home there is nothing of what the
+    """STK-21: after both installers on a machine that had no sandbox: there is one Docker volume of the sandbox's, `claude-sandbox-<uid>`, with its directories, NAME's alone; no mirror and no project's data is in it, and neither the service key nor a token; in the home there is nothing of what the
     sandbox keeps."""
     assert stack.ids()
     assert [v for v in stack.docker("volume", "ls", "--quiet").split() if "claude" in v] == [VOLUME], "STK-21: not one volume of that name"
     assert json.loads(stack.docker("volume", "inspect", VOLUME))[0]["Mountpoint"] == KEPT, "the check itself: the tests look for the volume elsewhere"
-    assert stack.sh(f"stat -c '%u %a' {' '.join(f'{KEPT}/{part}' for part in PARTS.values())}").splitlines() == [f"{UID} 700"] * 3, "STK-21: the three directories in the volume are not NAME's alone"
+    assert stack.sh(f"stat -c '%u %a' {' '.join(f'{KEPT}/{part}' for part in PARTS.values())}").splitlines() == [f"{UID} 700"] * len(PARTS), "STK-21: the directories in the volume are not NAME's alone"
     wrong = [path for path in stack.first if not path.startswith(f"{KEPT}/state/") or path.endswith((".key", ".token"))]
     assert stack.first and not wrong, f"STK-21: in the volume of a first installation there is {wrong or 'nothing at all'}"
     assert not at_home(stack), f"STK-21: in the home there is {sorted(at_home(stack))}"
 
 
 def test_STK_21_SEC_109_what_lies_in_the_home_at_these_paths_is_nothing_to_the_stack(stack):
-    """STK-21, SEC-109, SEC-128: NAME has directories with files in the home at the paths by which the sandbox called its own there, and then links to root's in their place: `stack.up`, a service made anew and root's unit mind neither: the services have the volume's, with what they kept there, and nothing of the home comes into it."""
+    """STK-21, SEC-109, SEC-128: NAME has directories with files in the home at the paths by which the sandbox called its own there, and then links to root's in their place: `stack.up`, a service made anew and the stack's command mind neither: the services have the volume's, with what they kept there, and nothing of the home comes into it."""
     stack.sh(f"install -d -o {UID} -g {GID} -m 700 {kept(DATA)}/data {kept(DATA)}/data/new && echo of-a-run >{kept(DATA)}/data/new/file && chown {UID}:{GID} {kept(DATA)}/data/new/file; mkdir -m 755 /srv/trap && echo of-roots >/srv/trap/of-roots")
     stack.sh(f"mkdir -p {HOME_DATA}/data/new {HOME_WORKSPACES} {HOME_STATE}/plugin-data && touch {HOME_DATA}/data/new/of-the-home {HOME_WORKSPACES}/of-the-home {HOME_STATE}/plugin-data/of-the-home", user=NAME)
     ways = {"stack.up": lambda: stack.ask("stack.up").get("error"), "a restart": lambda: stack.ask("stack.restart", container="sandbox").get("error"),
-            "root's unit": lambda: done.said if (done := stack.run(f"systemctl restart {UNIT}")).status else ""}
+            "the stack's command": lambda: done.said if (done := stack.stack_up("--force-recreate")).status else ""}
     try:
         for links in (False, True):
             if links:
@@ -100,7 +99,7 @@ def anew(host) -> None:
 
 
 def killed(host) -> None:
-    host.sh("systemctl kill --signal KILL docker.service; systemctl reset-failed docker.service; systemctl start docker.socket docker.service && systemctl restart " + UNIT)
+    host.sh("systemctl kill --signal KILL docker.service; systemctl reset-failed docker.service; systemctl start docker.socket docker.service")
 
 
 EVENTS = {"install.sh run again": lambda h: h.install(), "install-host.sh run again": lambda h: h.install_host(), "a new template of the stack": anew, "Docker killed": killed, "the machine restarted": lambda h: h.reboot(),
@@ -114,7 +113,7 @@ def test_STK_22_the_volume_outlives_what_happens_to_the_stack(stack, event):
         stack.sh(f"mkdir -p {kept(file).rpartition('/')[0]} && echo of-before >{kept(file)} && chown -R {UID} {kept(file).rpartition('/')[0]}")
     try:
         EVENTS[event](stack)
-        assert stack.until(lambda: set(stack.ids()) == set(stack.services), 90), f"STK-03: after {event} there run {sorted(stack.ids())}"
+        assert stack.until(lambda: set(stack.ids()) == set(stack.services), 90), f"STK-46: after {event} there run {sorted(stack.ids())}"
         answering(stack, 90)
         holds(stack, event)
     finally:

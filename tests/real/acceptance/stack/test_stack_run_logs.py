@@ -114,7 +114,7 @@ def test_SBX_60_the_end_of_the_logs_is_kept_with_the_session(host, one, after):
     if after == "the sandbox service was made anew":
         assert "result" in host.ask("stack.restart", container="sandbox")
     elif after == "Docker was restarted":
-        host.sh("systemctl restart docker claude-sandbox-stack.service", timeout=300)
+        host.restart_docker()
     elif after == "the machine booted":
         host.reboot()
     answering(host, 120)

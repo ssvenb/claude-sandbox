@@ -1,5 +1,5 @@
 ; The CI model: one CI run of the repository, a push's or a pull request event's, and which
-; tests and checks it runs, and whether it pushes an image, as clauses "condition over situation variables → outcome values".
+; tests and checks it runs, whether it pushes an image and whether it makes a release, as clauses "condition over situation variables → outcome values".
 ; FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is one event (a push to a branch, the default branch included, or a pull request being
@@ -61,6 +61,13 @@
 (declare-const image-fails Bool)    ; building the image, pushing it or moving its tag `main` fails, where CI comes to it
 (declare-const still-head Bool)     ; the pushed commit is still the default branch's head once its image is pushed
 
+; The release (CI-49, CI-50, CI-56, CI-62), once the four images are done.
+(declare-const others-ok Bool)       ; each of the three other images was pushed and its tag `main` moved, or needed neither
+(declare-const v-by-hand Bool)       ; there is no last release, or VERSION is ahead of it
+(declare-const v-shared Bool)        ; a file of CI-63 differs between the last release's commit and this one
+(declare-const v-differs Bool)       ; an image that `main` names is not the one at the last release's tag X.Y, or the host's part differs
+(declare-const release-fails Bool)   ; a step of the release fails, or an image cannot be fetched without a login
+
 ; The pull request p the auto-merge looks at.
 (declare-const p-into-trunk Bool)         ; its base is the default branch
 (declare-const p-ready Bool)              ; it is open and not a draft
@@ -93,8 +100,11 @@
 
 (assert (=> draft pr))
 (assert (=> to-trunk push))
-(define-fun image-due () Bool (or (and to-trunk (not (= inputs i-same))) (and weekly units-ok newer-packages)))  ; CI comes to build it and to push it
+(define-fun image-due () Bool (or (and to-trunk (not (= inputs i-same))) (and weekly units-ok (or newer-packages (not (= inputs i-same))))))  ; CI comes to build it and to push it
 (assert (=> units-ok weekly))
+(define-fun release-ready () Bool (and (or to-trunk (and weekly units-ok)) (not (and image-due (or image-fails foreign))) others-ok still-head))
+(define-fun release-worth () Bool (or v-by-hand v-shared v-differs))
+(assert (=> (and release-ready image-due (not v-by-hand)) v-differs))   ; `main` has moved to an image that no release has
 (assert (=> p-waits (and p-qualifies (not p-refused))))   ; GitHub is not asked yet
 (assert (=> weekly (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code arch-broken))))
 (assert (=> lookup-fails (and branch-push (not (or c-code a-kept acc-other o-code t-code harness conftest pins other-nocomp m-changed mermaid-wf ci-code only-apart c-spec root-spec check-code)))))
@@ -135,6 +145,9 @@
 (outcome image (pushed none) (not (and image-due image-fails (not foreign))))  ; the image under its commit; open where a step fails: the push may be done by then
 (outcome main-tag (moved stays) true)              ; the registry's tag `main`
 (outcome image-check (failed) (and image-due (or image-fails foreign)))
+(outcome release (made none) (not (and release-ready release-worth release-fails)))   ; open where a step fails: the GitHub release may be there by then
+(outcome version (by-hand minor bugfix) (and release-ready release-worth))              ; the next release's: VERSION's, the last one's next minor, its next bugfix
+(outcome release-check (failed) (and release-ready release-worth release-fails))
 (outcome model-check (runs none) (not weekly))     ; the model check of c's spec/
 (outcome spec-tests (runs none) (not weekly))      ; the model check's own tests
 (outcome spec-result (failed) (and spec-due spec-bad))
@@ -193,8 +206,8 @@
 (clause SPEC-11@6da651391831 (and spec-due spec-bad) (spec-result failed))
 (not-modelled CI-19@9dff16a5b402 "which of two runs goes on: the model is one run, its event's outcomes hold for the run left going")
 
-; A push to the default branch: nothing but the images and the archive.
-(clause CI-57@12caf30ec496 to-trunk (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none)
+; A push to the default branch: nothing but the images and the release.
+(clause CI-57@8dc08f8a9fbc to-trunk (c-unit none) (cross-unit none) (c-integration none) (a-acceptance none) (x-integration none) (cross-integration none)
   (lint none) (trace none) (arch-check none) (model-check none) (spec-tests none) (m-parse none) (merge-run none))
 
 ; An image for the container registry.
@@ -205,16 +218,21 @@
 (clause CI-33@a77006f0b789 (and image-due (not image-fails) (not foreign) still-head) (main-tag moved))
 (clause CI-33@a77006f0b789 (and image-due (not image-fails) (not foreign) (not still-head)) (main-tag stays))
 (clause CI-35@1e8dc2ec0662 (and to-trunk image-due image-fails) (main-tag stays) (image-check failed))
-(clause CI-36@4c3021fc3bed (not (or to-trunk weekly)) (image none) (main-tag stays))
+(clause CI-36@79fe2ada3927 (not (or to-trunk weekly)) (image none) (main-tag stays) (release none))
 (not-modelled CI-37@67becdae8d00 "which images are never pushed: a standalone fact, the model's image is one of the four that are")
 (not-modelled CI-46@48f959df5d9b "the web server's image goes by the same rules, by itself: the model's image, its inputs and its tag stand for any of the four")
-(clause CI-47@51b80e3f4f32 weekly (c-unit runs) (cross-unit runs))
-(clause CI-47@51b80e3f4f32 (and weekly image-due (not image-fails) (not foreign)) (image pushed))
-(clause CI-47@51b80e3f4f32 (and weekly (not image-due)) (image none) (main-tag stays))
+(clause CI-47@386042262a6e weekly (c-unit runs) (cross-unit runs))
+(clause CI-47@386042262a6e (and weekly image-due (not image-fails) (not foreign)) (image pushed))
+(clause CI-47@386042262a6e (and weekly (not image-due)) (image none) (main-tag stays))
 (clause CI-48@b08fc1dd0088 (and weekly image-due image-fails) (main-tag stays) (image-check failed))
-(not-modelled CI-49@159688c01f79 "when the archive is made and what it holds: it follows the tags, whose outcomes are above")
-(not-modelled CI-56@63a8c3a5c64b "when no archive is put on the release: the one there stays, no outcome of an image or its tag")
-(not-modelled CI-50@f2a5d6d9f7ad "a failing archive: the one there stays, no outcome of an image or its tag")
+(clause CI-49@247babb6b3e3 (and release-ready release-worth (not release-fails)) (release made))
+(clause CI-56@7ad4b2223fde (and (or to-trunk weekly) (not release-ready)) (release none))
+(clause CI-50@2b972f213b69 (and release-ready release-worth release-fails) (release-check failed))
+(clause CI-62@4ef0b4eaf9cd (and release-ready v-by-hand) (version by-hand))
+(clause CI-62@4ef0b4eaf9cd (and release-ready (not v-by-hand) v-shared) (version minor))
+(clause CI-62@4ef0b4eaf9cd (and release-ready (not v-by-hand) (not v-shared) v-differs) (version bugfix))
+(clause CI-62@4ef0b4eaf9cd (and release-ready (not release-worth)) (release none))
+(not-modelled CI-63@171d705024ae "which files the host and the containers share: the situation's v-shared, no outcome")
 (clause CI-43@aceb1483ade2 (and image-due foreign) (image none) (main-tag stays) (image-check failed))
 
 ; The auto-merge.

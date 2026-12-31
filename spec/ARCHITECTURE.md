@@ -237,8 +237,8 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
 ```
  HOST, as the user                              HOST, as root
  run.sh, while a command of it runs             claude-sandbox-broker (socket-activated)
- install.sh, while it runs                      claude-sandbox-stack.service
-   │                                              └─ stack.py: the compose file's containers, up at boot
+ install.sh, while it runs                        └─ stack.py: the compose file, by the options
+   │                                            docker compose up -d, by hand: the stack's command
    │ TLS to 127.0.0.1:17810,                    /var/lib/claude-sandbox/<uid>: the keys, the options, the environment file
    │ the sandbox service's published port          ▲
    │ ─── stack.token, stack.up ───────────────────►│ /run/claude-sandbox-host/stack.sock
@@ -258,7 +258,7 @@ layer 4's or above. A service reaches code of a higher layer only as a job it na
    containers beside it        a demo · an editor                                   theirs
 ```
 
-No systemd unit is the user's any more: no user unit, no timer, no lingering (INST-158). The sweep's container sweeps once an hour and as `run.sh --sweep-runs` asks (`sweep_deleted_runs`: for each project a kept run
+The Docker broker's socket and its service are the only systemd units of the sandbox's, the system's and the user's alike: none for the stack and no timer (INST-158); whether NAME has lingering is nothing to the sandbox, which leaves it as it is. Docker itself starts the stack's containers at a boot (STK-46). The sweep's container sweeps once an hour and as `run.sh --sweep-runs` asks (`sweep_deleted_runs`: for each project a kept run
 names, poll's refresh; each kept run with no open item on its branch and no kept child forgotten on every service; a project whose refresh failed skipped). A client never starts a service (SVC-08).
 
 **One step.** The sandbox service is the one service that starts processes for a run: in a container it can start none on the host. So it, the holders, the runs' processes, their executors and the networks all of these
@@ -267,22 +267,26 @@ meet on moved together, in the second step of part 4.3b2: a run's container coul
 <a id="the-stack"></a>
 ### The stack
 
-One compose project, `claude-sandbox`, from `/etc/claude-sandbox/compose.yml` (root's, 0644), which install-host.sh renders
+One compose project, `claude-sandbox`, from `/etc/claude-sandbox/compose.yml` (root's, 0600: a proxy's address in it may hold a password), made
 from its template (`src/broker/compose.yml`, beside root's `stack.py`) and the `containers`, `networks` and `published` of the drivers' manifests (CMP-14) for the one user whom the broker serves.
+It is **one file**, with [the options](#the-stacks-options) in it, so that whoever runs Docker Compose on it gets the same stack: root's `stack.py` writes it, as install-host.sh runs and whenever install.sh hands over other options, each time from the template as install-host.sh rendered it, which stays beside `stack.py` (STK-02).
+It names no variable, and a `$` in an option's value is written so that Compose takes it as it is.
 `SANDBOX_COMPOSE_DIR` has install-host.sh write it to another directory, for the installers' tests alone: neither the broker nor `stack.py` goes by it (SEC-108).
 
-The template has a line of its own, `x-claude-sandbox-version: <integer>`, which the rendered file keeps: its version, 11 with stage 6, raised with each change of
-the template or of what a driver's manifest declares there (STK-09); `tests/unit/test_architecture.py` holds each container of the rendered file to a list of keys and values, so that whatever is not listed fails (STK-14). The file's containers are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), those of the drivers' manifests (STK-30), `sweep` and `jobs`, each runs [the image of its trust boundary](#the-sandboxs-images), and all
-are on its network `services`; but `web-server` and `sign-in` run images of their own and are on none but the web UI's networks. What the user may say about it, [the options](#the-stacks-options), root's program writes into a second file beside it, `/run/claude-sandbox-stack/options.yml`.
+The template has a line of its own, `x-claude-sandbox-version: <integer>`, which the rendered file keeps: its version, raised by hand with each change of
+the template or of what a driver's manifest declares there, by which a clone's install.sh knows that install-host.sh is due (STK-09); `tests/unit/test_architecture.py` holds each container of the rendered file to a list of keys and values, so that whatever is not listed fails (STK-14). The file's containers are keyed by their names of SVC-71 (`agent`, `plugin-data`, …), those of the drivers' manifests (STK-30), `sweep` and `jobs`, each runs [the image of its trust boundary](#the-sandboxs-images), and all
+are on its network `services`; but `web-server` and `sign-in` run images of their own and are on none but the web UI's networks.
 
 | | |
 |---|---|
-| **Starts** | `claude-sandbox-stack.service` (`Type=oneshot`, `RemainAfterExit`) runs root's own copy, `python3 -I <broker dir>/stack.py up` (`/usr/local/lib/claude-sandbox`), once Docker runs, at each boot, without a login (lab/035). It needs Docker's compose plugin, which install-host.sh installs where it is missing (the package `docker-compose-plugin`, INST-08, INST-11). `restart: unless-stopped` brings back one that crashed |
-| **Restart and update without the `docker` group** | `./install.sh` takes the images' digests from the archive it was unpacked with (STK-05), or in a clone builds the images through the broker as the user (STK-39), then asks the broker for `stack.up`; `stack.restart` makes one container anew. Both run root's `stack.py` on root's file and take a container's name and [the stack's options](#the-stacks-options) at most (SEC-108), on a socket of their own that no container has (SEC-123) |
-| **A change of the stack itself** (a service, a mount, a network) | needs `sudo ./install-host.sh --user NAME` again: `./install.sh` compares the template's version with `stack.status` and says so (STK-09) |
-| **Image** | [three of the sandbox's own](#the-sandboxs-images) (STK-38): the services run `claude-sandbox-services`; the stack's executor (`jobs`) and a run's own containers `claude-sandbox-runs`; the drivers and the sweep `claude-sandbox-drivers`. Nothing mounts the checkout, so an edit takes effect with the next `./install.sh` (STK-07). The web server's is another, `claude-sandbox-web-server`, and the sign-in's is oauth2-proxy's official one, named by its digest in its driver's manifest. What the machine does not have of the images that a digest is given of, and the sign-in's, `stack.py` fetches in `stack.up` before anything changes, never at a boot or a restart |
-| **Order** | the other services `depends_on` the sandbox service's container: whenever the stack is brought up it starts first, so that it can connect the others to the open runs' networks (NET-06) well within the 90 s they keep a run that nobody holds (SVC-37). The stack's unit comes after `claude-sandbox-broker.socket`, whose directory the sandbox service has mounted |
-| **What makes a container anew** (STK-06) | its image's ID, its definition, or one of the two labels `stack.py` fills in: the log level that the environment file asks for (`claude-sandbox.log`, SVC-07), and a digest of what the container has mounted, each secret's digest and each directory's or file's inode (`claude-sandbox.mounted`). Compose compares them with those the container was made with. So a new service key or a replaced directory takes effect with the next `up` whichever attempt mounted it, also after one that failed or a `restart` between; the digest gives nothing of the key away. And a container that was down as a network of its went, a run's that is over, could never start again, since Docker looks for the network: `up` looks for such and has Compose make them anew |
+| **Starts** | by Docker alone: `restart: unless-stopped` brings each container back after a crash, a boot and a restart of Docker, without a login and with nothing fetched (STK-04, STK-46, lab/042), since all that it mounts lies on disk, but for the directory of the broker's socket, which the socket unit makes before Docker starts. One that somebody stopped by hand stays stopped. The first time `./install.sh` brings the stack up, since there are no options before (STK-27). Docker's compose plugin install-host.sh installs where it is missing (the package `docker-compose-plugin`, INST-08, INST-11) |
+| **An update to a bugfix** | the stack's command, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d` (STK-47): the file says `pull_policy: always`, so it asks the registry what the tag `X.Y` names by now, fetches that and makes anew the containers whose image is another, with the open runs going on (lab/065). Without the registry it ends with an error and touches nothing; `--pull missing` behind it does without. Nothing else fetches a bugfix: no boot, no restart, no `./install.sh` |
+| **An update to a minor or a major** | the newest archive's `sudo ./install-host.sh --user NAME`: the broker, the compose file with the new `X.Y` and the options there are, and as its last step the same command (INST-165). Every container is made anew, and the open runs go on (lab/066). Where the command fails install-host.sh says what to do and does not try again (INST-166) |
+| **Restart and options without the `docker` group** | `./install.sh`, in a clone after it has built the images through the broker as the user (STK-39), asks the broker for `stack.up`; `stack.restart` makes one container anew. Both run root's `stack.py` on root's file, for a release with `--pull missing`, so that a changed option is no update (STK-06), and in a clone without, since it would override the file's `never` and have Docker Hub asked for a missing image (STK-05), and take a container's name and [the stack's options](#the-stacks-options) at most (SEC-108), on a socket of their own that no container has (SEC-123) |
+| **A change of the stack itself** (a service, a mount, a network) | is a minor. In a clone `./install.sh` compares the template's version with `stack.status` and asks for `sudo ./install-host.sh --user NAME` (STK-09); an archive's does not look, so that an older folder's goes on working with a newer stack |
+| **Image** | [three of the sandbox's own](#the-sandboxs-images) (STK-38): the services run `claude-sandbox-services`; the stack's executor (`jobs`) and a run's own containers `claude-sandbox-runs`; the drivers and the sweep `claude-sandbox-drivers`. Nothing mounts the checkout, so an edit in a clone takes effect with the next `./install.sh` (STK-07). The web server's is another, `claude-sandbox-web-server`, and the sign-in's is oauth2-proxy's official one, named by its digest in its driver's manifest. That one alone is `pull_policy: missing`. Whatever is to be fetched Compose fetches before it changes a container. A run's own containers are of the image that `jobs` runs (STK-07) |
+| **Order** | the other services `depends_on` the sandbox service's container: whenever the stack is brought up it starts first, so that it can connect the others to the open runs' networks (NET-06) well within the 90 s they keep a run that nobody holds (SVC-37). At a boot all start at once, when no run is open. The container that is published to the user `depends_on` every other that this installation has, as `service_started` and not `service_healthy`, which would let a stack that is partly down hold up its own repair: so where its address is not there or its port is taken, Compose fails at the last one, and that one alone is down (STK-31, lab/051). Nothing looks for the address: the stack's command starts it once it is there |
+| **What makes a container anew** (STK-06) | its image's ID, its definition, or one of the two labels that `stack.py` writes into the file: the log level that the environment file asks for (`claude-sandbox.log`, SVC-07), and a digest of the files of root's that the container has mounted (`claude-sandbox.mounted`), since Compose does not look into them. So a new service key takes effect with the next `up`, also after one that failed; the digest gives nothing of the key away |
 | **Ready** | each container has a health check of its own, which `stack.status` hands on: a service pings itself, a driver and the stack's executor say whether they are connected to every service they use. `web-server`'s asks itself for `/`. The sign-in's image has no program for a check, so root's `stack.py` asks its published port for `/ping`. install.sh waits for it (STK-06), since it reaches one service's port alone |
 | **Which container is which service's** | for root's program Docker Compose's labels and the container's name; for the sandbox service the label `claude-sandbox.service: <name>`, by which it finds and watches them (NET-06). [Nobody else's container has any of them](../src/broker/spec/ARCHITECTURE.md#whose-a-container-is) (SEC-119, SEC-121) |
 | **Each container** | the user's uid and gid, no capability, `no-new-privileges`, a read-only root file system with a `/tmp`, an init process (SEC-110); from the sandbox's own images `HOME` is `/home/sandbox`, and root hands each an `/etc/passwd` and the host's certificate authorities (STK-40, STK-16); `ip_forward=0` and `rp_filter=1` (SEC-107) |
@@ -293,35 +297,35 @@ are on its network `services`; but `web-server` and `sign-in` run images of thei
 |---|---|---|
 | each from the sandbox's own images | below | read-only: `/etc/passwd`; the certificate authorities, at `/etc/ssl/certs/ca-certificates.crt`, unless the host has none |
 | each service's | below | read-only: the service key |
-| sandbox | `sessions/`, `runs/`, `volumes/` and `agent/homes/` of the state; the mirrors; the projects' data and plugins' volumes | read-only `/run/claude-sandbox`, the directory of the broker's socket and not the socket, which is another file after the socket unit's restart |
-| agent, credentials, plugin-data, credproxy, delegation | its own directory of the state | |
+| sandbox | `sessions/`, `runs/`, `volumes/` and `homes/` of the state; the mirrors; the projects' data and plugins' volumes | read-only `/run/claude-sandbox`, the directory of the broker's socket and not the socket, which is another file after the socket unit's restart |
+| agent | its own directory of the state, and `homes/` | |
+| credentials, plugin-data, credproxy, delegation | its own directory of the state | |
 | poll | nothing | |
 | web, orchestrator, sweep | nothing | read-only: the driver's token, the environment file |
 | web-server | nothing | nothing |
 | sign-in | nothing | read-only: its settings with its secrets, the certificate authorities; in its environment the proxy variables |
 | jobs | nothing | read-only: its token, at `/run/stack/executor.token`, the environment file, at `/run/stack/environment`, and the certificates that were added to the host by hand, at `/run/stack/certificates` (STK-37) |
 
-The compose file names no path of the user's, and none of the volume's. A container could leave a link in place of a directory that it has of the volume, and Docker,
-as root, would follow it. So `stack.py` opens each source as the broker opens a mount's (no link on the way, SEC-109), bind-mounts what it opened under
-`/run/claude-sandbox-stack/`, and the file names those places, with `create_host_path: false`. `/run/claude-sandbox` alone is named as it is: it is root's, and `stack.py` checks that it is and that nobody else can write on the way to it.
-A directory of the volume that is missing `stack.py` makes, as NAME's (0700). After a boot, Docker's own restart of the containers therefore fails until the unit has run;
-the unit then starts them.
+The compose file names no path of the user's. What is root's it names where it lies, in `/var/lib/claude-sandbox/<uid>`, with `create_host_path: false`, and `/run/claude-sandbox`, the directory of the broker's socket: nobody else can write on the way to either (SEC-109).
+A directory of the stack's volume it names by its place in the volume (`volume.subpath`), which Docker looks up each time a container starts. A container could leave a link in place of a directory that it has: one that leads out of the volume Docker refuses, but one to another place in it it follows.
+So no container's mount lies inside a directory that a container can write to (lab/041), which `tests/unit/test_architecture.py` holds the file to (STK-48). That is why the agents' home copies are `state/homes` and not in the agent service's `state/agent`: in both containers they are where they always were, at `agent/homes/` of the state.
+A directory of the volume that is missing `stack.py` makes, as NAME's (0700) and following no link, before it writes the file.
 
 <a id="the-stacks-volume"></a>
-**The stack's volume** (STK-21, STK-22, SEC-128). One Docker volume, `claude-sandbox-<uid>`, made by `stack.py` with the owner's label and never named to Compose, so that no command of Compose's can remove it. In it, NAME's own (0700):
+**The stack's volume** (STK-21, STK-22, SEC-128). One Docker volume, `claude-sandbox-<uid>`, made by `stack.py` with the owner's label and `external` in the compose file, so that no command of Compose's removes it. In it, NAME's own (0700):
 
 | In the volume | In the containers that have of it, at | Holds |
 |---|---|---|
-| `state/` | `~/.local/state/claude-sandbox` | [what each service keeps](../src/orchestration/spec/ARCHITECTURE.md#what-each-service-keeps), the home copies, the runs' secrets, the volumes' labels |
+| `state/` | `~/.local/state/claude-sandbox` | [what each service keeps](../src/orchestration/spec/ARCHITECTURE.md#what-each-service-keeps), the runs' secrets, the volumes' labels |
+| `state/homes/` | `~/.local/state/claude-sandbox/agent/homes` | the agents' home copies |
 | `workspaces/` | `~/.agent-workspaces` | the mirrors of `/workspace` |
 | `data/` | `~/.local/share/claude-sandbox` | the projects' data (`/data`), the plugins' volumes |
 
-`~` is the containers' home here, `/home/sandbox` (STK-40). Below it the paths are those the code always had, so the file backend, the Docker adapter and the services stay as they are; only who opens a mount's source for Docker (`stack.py`, the broker) looks in the volume, at the place
-`docker volume inspect` gives. The user cannot open it on the host: nobody but root puts a file into a project's `/data` or takes one out, and none is meant to. A backup of the home no longer has the sandbox's state. As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>`
+`~` is the containers' home here, `/home/sandbox` (STK-40). Below it the paths are those the code always had, so the file backend, the Docker adapter and the services stay as they are; only the compose file and the broker, which opens a run's mounts for Docker, name the places in the volume. The user cannot open it on the host: nobody but root puts a file into a project's `/data` or takes one out, and none is meant to. A backup of the home no longer has the sandbox's state. As root, `docker volume inspect -f '{{.Mountpoint}}' claude-sandbox-<uid>`
 says where it lies. A later backend of the storage port (a database) takes `state/` over without any of this.
 
 <a id="the-stacks-options"></a>
-**The stack's options** (STK-28, SEC-122). All that install.sh may say about the stack, seven options, handed over together with `stack.up` as JSON. `stack.py` checks each and keeps them in `/var/lib/claude-sandbox/<uid>/options.json`, so that a boot brings up the same:
+**The stack's options** (STK-28, SEC-122). All that install.sh may say about the stack, six options, handed over together with `stack.up` as JSON. `stack.py` checks each and keeps them in `/var/lib/claude-sandbox/<uid>/options.json`, writes the compose file by them, and does so again when install-host.sh brings another template:
 
 | Option | From | Becomes |
 |---|---|---|
@@ -329,11 +333,8 @@ says where it lies. A later backend of the storage port (a database) takes `stat
 | one called after the driver that is published (`published` in its manifest): `{address, port, names, demo_ports}` or `{sign_in: {…}}` | that driver's flags, as its manifest maps them | the published ports, of its published container or of its sign-in; the arguments of the one that is told how it is reached; the sign-in's settings, networks and that it is there at all |
 | `certificates`: `{path: base64}`, 512 KiB at most | each file below the host's `/usr/local/share/ca-certificates`, by its path there (STK-37) | the directory `certificates`, which the stack's executor has mounted, for the plans of the runs that ask for them. One in which something changed is another directory, so that the container is made anew |
 | `environment`: the environment file's text | INST-88 | the secret `environment` |
-| `images`: `{image: digest}` | `images.json` of the archive; none in a clone, whose images were built here | each image, fetched by its digest where the machine does not have it, from the one registry that the template names (`x-claude-sandbox-registry`), and then given its name, by which the compose file, the sandbox service and the broker have it (STK-05). An image that is none of the stack's, or what is no digest, is refused |
 | `authorities`: a bundle, 4 MiB at most | the host's system store as install.sh runs, the first there is of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/ssl/cert.pem`; empty where it has none (STK-16) | the file `authorities.crt`, mounted in place of Debian's bundle; an empty one is not mounted, and Debian's holds. The sign-in's authorities too |
 | `flags`: `[[flag, value]]` | the flags of this `./install.sh` that hold for as long as they are given, `--skip` among them, as they were typed (INST-161) | nothing of the stack. `stack.status` gives them back to the next `./install.sh`, and the driver that is published is started with them, for the update command that it shows. Each is a name and one line of text: a file's path, a variable's name, never what the file holds or the secret. No other container has them, a run's and an agent's least of all |
-
-**An address that is not there at a boot** (STK-31): `up` leaves the web server out and notes it; the broker, which runs as long as the sandbox service is connected to it, looks every 20 s and, once the address is there, has that one container started and no other touched. While install-host.sh has the stack's containers out of the way (INST-151) it starts nothing.
 
 The options go over a socket of their own, `/run/claude-sandbox-host/stack.sock`, which no container has: with the operations of the stack on the broker's socket, whoever took over the sandbox service could have a port published or everything that the user has entered exported (SEC-123).
 
@@ -351,7 +352,7 @@ The options go over a socket of their own, `/run/claude-sandbox-host/stack.sock`
 | `sign-in/`: oauth2-proxy's settings file, which `stack.py` writes from the options, the client's three values in it; the TLS certificate and key; the certificate authorities, those of the option `authorities` | sign-in |
 
 **One user of a machine** (STK-18). Before 4.3a a second user could move the ports by hand (`CLAUDE_SANDBOX_SERVICES`) and use the `docker` group. Now root's part is there once: the ports
-of the manifests, the broker's socket and units, `/etc/claude-sandbox/compose.yml`, the project `claude-sandbox`, `/run/claude-sandbox-stack`, the services' block of addresses (the last of the range),
+of the manifests, the broker's socket and units, `/etc/claude-sandbox/compose.yml`, the project `claude-sandbox`, the services' block of addresses (the last of the range),
 the journal's identifiers and the images' names, each of which leads to one image at a time, though an image holds nothing of any user (STK-40). Ports made from the uid would lift one of these alone, so that was not done:
 of the ports only the sandbox service's and the web UI's are left with stage 5, and each of the others needs the user's name or uid in it before two can share a machine. The user decided that this is no part of stage 5. The volume and the secrets have the uid in their names, so that a second NAME does not find the first one's.
 
@@ -372,7 +373,7 @@ anybody through to the web UI. Neither reaches a service, a run or the stack's v
 ### The sandbox's images
 
 `claude-sandbox-services`, `claude-sandbox-runs` and `claude-sandbox-drivers`, [one for each trust boundary](#one-image-for-each-trust-boundary) (STK-38), are three targets of one recipe, `src/orchestration/host/images.Dockerfile`: Debian trixie, pinned by digest,
-with every package in its newest version. The machine fetches them from the registry by digest (STK-05); in a clone install.sh builds them, by the same code, through the runtime port (STK-39, lab/021). `image.build` takes a context directory with its own
+with every package in its newest version. The machine fetches them from the registry by the tag `X.Y` (STK-05); in a clone install.sh builds them, by the same code, through the runtime port (STK-39, lab/021). `image.build` takes a context directory with its own
 Dockerfile, so `stack.py` of the runtime port lays one out for each image: the recipe, what the image holds of the checkout, `pyproject.toml` with `uv.lock`, the commit and the host's certificates.
 
 | In it | Where, and why |
@@ -469,14 +470,15 @@ networks of its own runs that are not open (NET-07) and none of another installa
 ### Stage 6: components on their own, the user's files in the sandbox, images from the registry
 
 Three pull requests, with their requirements in [REQUIREMENTS.md](REQUIREMENTS.md#stage-6-of-the-restructuring-in-three-steps): 6.1, then 6.2, and after it 6.3. All three are built: the compose file's template is at version 11 (6.2 took 10, 6.3 took 11), and nothing of the sandbox is tied to the host but
-root's layer 1 (Docker, Sysbox, the broker, the compose file, the stack's unit) and `run.sh`. Each part of the documents lies where [the move](#the-move) of 6.1 put it.
+root's layer 1 (Docker, Sysbox, the broker, the compose file) and `run.sh`. Each part of the documents lies where [the move](#the-move) of 6.1 put it.
 
 ```mermaid
 flowchart LR
   subgraph host["host"]
-    arc["the archive: installers, run.sh, broker, compose template, images.json"]
+    arc["the archive: installers, run.sh, broker, compose template, its version"]
     rs["run.sh"]
     bk["Docker broker, root's program"]
+    cf["the compose file: images by the tag X.Y"]
   end
   reg[("registry: services, runs, drivers, web-server")]
   subgraph stack["the stack"]
@@ -486,9 +488,10 @@ flowchart LR
     vol[("the stack's volume")]
   end
   goo["Google: a workload identity pool that knows the public key"]
-  arc -. "digests" .-> bk
-  reg -- "pulled by digest" --> bk
-  bk -. "starts" .-> stack
+  arc -- "install-host.sh" --> bk
+  bk -- "writes" --> cf
+  reg -- "fetched by docker compose up" --> stack
+  cf -. "says what runs" .-> stack
   rs -- "token, export, import" --> bk
   rs -- "127.0.0.1:17810" --> svc
   drv --> svc
@@ -742,13 +745,16 @@ If 1 or 2 fails for a reason that no command puts right, or the organisation ref
 - **Nobody's user** (STK-40). In the images the user is `sandbox`, 1000. Compose and the broker start each container with NAME's uid, and mount over `/etc/passwd` a file of root's with that uid as `sandbox`, since `ssh` starts for no uid without an entry; `/home/sandbox` is open to every uid to pass through, and what lies in it is mounted and NAME's own. No path in a container has the user's name any more, so none can be the user's.
 - **The host's certificates** go to root's program with `stack.up` and from there into each container, in place of the bundle that the image had; an image without a host's certificates is one for everybody. An image that install.sh builds from a clone has none either: they lie in the build's context, each step that fetches something has them mounted for itself alone, as the page build has since stage 5, and they are left out of the digest of the inputs (STK-39).
 
-**From the registry** (STK-05, STK-39). install.sh hands over digests; root's program knows the registry and the names from its own template, and pulls. So NAME can have the stack run any image that was ever pushed under these names and, as today, one built on the machine from a clone (the broker builds for NAME), and no image of another registry.
+**From the registry** (STK-05, STK-39). Each release has [a version](REQUIREMENTS.md#installation-and-running), and each of the four images two tags of it: `X.Y.Z`, which stays, and `X.Y`, which is moved to the newest bugfix and which the compose file names. NAME says nothing about the images: which registry and which names there are is the template's, which version the archive's; a clone's file has the bare names of the images built on the machine (the broker builds for NAME) and asks no registry.
+There is no digest in the file, since beside one no bugfix would arrive. **The price, which the user accepted**: whoever can write to the registry gets the sandbox and its secrets at the next update, but not the host, since root's file still confines the containers (SEC-148). A second file of root's with each image's `X.Y.Z` and digest, named beside the first at each command, holds a machine to them for a while; install-host.sh and install.sh do not name it.
 
 | | |
 |---|---|
-| **The archive** | `claude-sandbox.tar.gz` on the GitHub release with the tag `archive`, titled `main` (a tag named like the branch would have `git fetch origin main` fetch the tag). In its one top folder, `claude-sandbox-<commit>`: the host's part, and `images.json` with the digest of each image. It names which images go together, also where they were built for different commits; the commit without an image of its own needs no rule. |
-| **Install and update** | download, unpack, `sudo ./install-host.sh --user NAME`, `./install.sh`; the second only where the template changed (STK-09) |
-| **Debian's security updates** | the weekly build, which takes every package's newest version; the machine has them with its next `./install.sh`, for which the General sheet shows the commands (WEB-335) |
+| **The archive** | `claude-sandbox.tar.gz` on the GitHub release `X.Y.Z`, one for each version, the newest at `releases/latest`. In its one top folder, `claude-sandbox-X.Y.Z`: the host's part, and the file `release` with the version, by whose absence the installers know a clone. A file `VERSION` of the repository's is another thing: the least that the next release is to be |
+| **Install and update** | download, unpack, `sudo ./install-host.sh --user NAME`, `./install.sh`. Then [by the version](REQUIREMENTS.md#installation-and-running): a bugfix by the stack's command, a minor or a major by the newest archive's `install-host.sh`, and its `./install.sh` for whoever uses `run.sh` |
+| **Who learns of it** | whoever has GitHub mail them the repository's releases. Once `X.Y+1` is out `X.Y` gets no fixes any more, and the stack's command does not say so |
+| **Old images** | stay until somebody removes them: `docker image prune` those that lost their tag to a bugfix; a minor's keep theirs, for which it takes `docker image prune -a --filter label=claude-sandbox.host-image` |
+| **Debian's security updates** | the weekly build, which takes every package's newest version and makes a bugfix; the machine has them with the stack's command, which the General sheet shows (WEB-335) |
 | **An ARM machine** | builds from a clone, as whoever develops the sandbox does: the registry has `linux/amd64` alone |
 | **What is still built on the machine** | a session's image and what a plugin builds (VS Code's holds Microsoft's server, which is not ours to pass on) |
 
@@ -776,8 +782,8 @@ files are in [What stays out of the port](../src/orchestration/spec/ARCHITECTURE
 
 **The rule.** The product holds no migration code: install.sh, install-host.sh, the stack, the services and the drivers know a fresh installation and an update from one version of the stack to the next. Where a change needs more (a unit to remove, a session to end, a file to move or to write anew in another form), then:
 
-- One script at the repository's root does all of it, and nothing else does any. Its head names the version it migrates from and the one it migrates to. The user runs it by hand, once; running it twice does no harm; it says what it did and what it left, and until it is through the version before still works.
-- The product's part is a refusal that names the script, before anything changes, where an installation was not migrated. It tells by one thing, which the script removes last.
+- One script at the repository's root does all of it, and nothing else does any. Its head names the version it migrates from and the one it migrates to. The user runs it by hand, once; running it twice does no harm; it says what it did and what it left. The version before may be down from its first change on until it is through; run again after it was cut short between two of its steps, it finishes what is left, and nothing of the user's is lost.
+- The product's part is a refusal that names the script, before anything changes, where an installation was not migrated. It tells by one thing, which the script removes once the product's own part can no longer do harm; what is left to do then the script finds by itself when it is run again.
 - The script has a section of requirements of its own (area `MIG`), and tests in files of their own. Once the user says that the migration is done, one change deletes all of it, the refusals too. An ID of it is never used again.
 
 ## How a run boots

@@ -1,6 +1,6 @@
 """Acceptance tests of the sandbox's images, one for each trust boundary, which CI pushes to GitHub's container registry (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35 to CI-37, CI-40 to CI-43, CI-46, CI-57, STK-33, STK-39;
-.github/spec/SECURITY.md, "Tests in CI": CI-38, CI-39), through the one job of tests.yml that may write packages, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
-of them, the services'; that each is taken by itself, by each. The web server's, a driver's own, and what it holds: test_ci_web_image.py; the weekly build: test_ci_weekly.py; the archive: test_ci_archive.py; that a push to the default branch runs nothing else: test_ci_default_branch.py. The
+.github/spec/SECURITY.md, "Tests in CI": CI-38, CI-39), through the job of tests.yml that pushes them, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
+of them, the services'; that each is taken by itself, by each. The web server's, a driver's own, and what it holds: test_ci_web_image.py; the weekly build: test_ci_weekly.py; the releases: test_ci_release.py; that a push to the default branch runs nothing else: test_ci_default_branch.py. The
 last two tests are on a real Docker and a registry of their own on this machine."""
 import json
 import os
@@ -11,7 +11,7 @@ import pytest
 from acceptance import real_docker
 from test_ci_auto_merge import code, section
 from test_ci_pull_request import jobs, mapping, scalar, steps
-from ci_registry import (ACTOR, DRIVERS, EVERY, IMAGE, LABEL, OF_ITS_COMPONENTS, OWN, OWNER, RUNS, SERVICES, SHARED, SOURCE, TOKEN, WORKFLOWS, Real, append, archiving_job, digest, event, every_job, installs,
+from ci_registry import (ACTOR, DRIVERS, EVERY, IMAGE, LABEL, OF_ITS_COMPONENTS, OWN, OWNER, RUNS, SERVICES, SHARED, SOURCE, TOKEN, WORKFLOWS, Real, append, releasing_job, digest, event, every_job, installs,
                                                     permissions, planted, pushing_job, recipe_of, registry, starts, template, whole_run)
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
@@ -242,7 +242,7 @@ def test_CI_43_the_image_looked_at_is_the_one_that_is_pushed(registry):
 def test_CI_57_CI_47_the_images_wait_for_no_test_on_a_push_and_for_every_other_job_once_a_week():
     """CI-57: on a push every other job but the one that says which images there are is skipped, and the pushing job runs. CI-47: it waits for each other job, and once a week it runs for no one's failure or cancellation (a job past its time is cancelled)."""
     job = pushing_job()
-    others = set(jobs(job.text)) - {job.key, archiving_job().key}
+    others = set(jobs(job.text)) - {job.key, releasing_job().key}
     assert {"unit", "tests", "web", "installers", "image", "lint", "trace", "architecture", "spec", "changes"} <= others, f"the tests and checks run in no job beside it: {others}"
     assert starts(results={key: "skipped" for key in others - {"changes"}}), "CI-57: a job that a push to the default branch does not run keeps the image back"
     assert set(job.needs) == others, f"CI-47: it does not wait for {others - set(job.needs)}"
@@ -275,11 +275,11 @@ def test_CI_36_CI_47_only_a_push_to_the_default_branch_and_the_weekly_build_push
     assert starts(), "CI-32: a push to the default branch does not start it"
     assert starts(event("schedule")), "CI-47: the weekly run does not start it"
     assert not starts(github), "CI-36"
-    assert not starts(github, job=archiving_job()), "CI-36, CI-51: an archive is made"
+    assert not starts(github, job=releasing_job()), "CI-36, CI-51: a release is made"
 
 
 def test_CI_36_CI_37_nothing_else_in_ci_pushes_an_image(registry):
-    """CI-36, CI-37: no other job names a registry or pushes; and the job itself pushes the image alone whose turn it is."""
+    """CI-36, CI-37: no other job but the release's (test_ci_release.py) names a registry or pushes, and that one only by its program; and the job itself pushes the image alone whose turn it is."""
     job = pushing_job()
     pushes = re.compile(r"docker push|push:\s*true|--push|imagetools create|ghcr\.io|docker/login-action|docker login|type=registry")
     found = [f"{name}: {key}: {line.strip()}" for name, key, lines in every_job() if (name, key) != (job.workflow, job.key) for line in lines if pushes.search(line)]
@@ -289,10 +289,10 @@ def test_CI_36_CI_37_nothing_else_in_ci_pushes_an_image(registry):
 
 # --- what it holds --------------------------------------------------------------------------------------------------------
 
-def test_CI_38_no_other_job_may_write_packages_and_the_pushing_one_has_the_runs_own_token_alone(registry):
-    """CI-38. A workflow without `permissions:` would have the repository's default ones, whatever these are."""
+def test_CI_38_no_other_job_but_the_releases_may_write_packages_and_the_pushing_one_has_the_runs_own_token_alone(registry):
+    """CI-38; the release's: test_ci_release.py. A workflow without `permissions:` would have the repository's default ones, whatever these are."""
     job = pushing_job()
-    assert [(name, key) for name, key, lines in every_job() if isinstance(p := permissions(lines), dict) and p.get("packages") == "write"] == [(job.workflow, job.key)], "CI-38: a job of another workflow may write packages"
+    assert [(name, key) for name, key, lines in every_job() if isinstance(p := permissions(lines), dict) and p.get("packages") == "write"] == [(job.workflow, job.key), (job.workflow, releasing_job().key)], "CI-38: another job may write packages"
     for file in sorted(WORKFLOWS.glob("*.y*ml")):
         given = permissions(code(file.read_text()).splitlines())
         assert given == "{}" or isinstance(given, dict) and given.get("packages", "none") != "write", f"CI-38: {file.name}'s jobs have the permissions {given}"

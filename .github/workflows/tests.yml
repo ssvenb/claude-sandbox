@@ -7,7 +7,7 @@ name: tests
 # built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
 # the root (CI-54); of one that changes .github/ alone, this file too, or examples/ alone, that one's own tests and no others (CI-05); a draft runs none of them until it is marked ready for review (CI-11). On each of these events:
 # the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say. A push to the default branch runs none of all this,
-# only the images and then the archive (CI-57). Once a week, on the default branch's head:
+# only the images and then the release (CI-57). Once a week, on the default branch's head:
 # every unit test, then every image built anew for Debian's updates (CI-47).
 on:
   pull_request:
@@ -408,13 +408,15 @@ jobs:
 
   # On a push to the default branch and once a week alone (CI-36), once every other job of the run has succeeded or was skipped: on a push every
   # one but `changes` is (CI-57), once a week the unit tests and the checks run first (CI-47: a new job goes into `needs`): the sandbox's images and the drivers' own, each built and pushed to GitHub's container registry where what it is built from has changed, and once a
-  # week where a package of it has a newer version (.github/images.py: CI-32 to CI-48), by itself, so that none waits for another or falls with it. The only job that may write packages (CI-38).
+  # week where a package of it has a newer version (.github/images.py: CI-32 to CI-48), by itself, so that none waits for another or falls with it. No other job but the release's may write packages (CI-38).
   images:
     name: ${{ matrix.image }} to the registry
     needs: [changes, lint, trace, unit-commands, architecture, unit, tests, web, installers, image, spec, ready]
     if: >-
       !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && (github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
+    concurrency:  # a push's run and the weekly one side by side: one after the other, or the older commit's might move the tag `main` back that the newer one's has just moved
+      group: image-${{ matrix.image }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -432,22 +434,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # After them, whatever became of each: the host's part as this commit has it, with the digests that the images' tags name now, on the release `main` (its tag: `archive`), where it is another than the one
-  # there and each image is of this commit's inputs: not where one of them has changed and was not pushed (.github/archive.py: CI-49, CI-50, CI-56). Not where the job above was skipped, as once a week where a unit test has failed (CI-47). The only job beside the auto-merge's that may write the repository's contents (CI-51).
-  archive:
-    name: The host's part to the release
+  # After them, once every one has succeeded: a release X.Y.Z of this commit, where something is new since the last one (.github/release.py: CI-49, CI-50, CI-56, CI-62, CI-63): the four images' tags X.Y.Z, the GitHub release with
+  # the host's part, the images' tags X.Y. One at a time; what a run that was cut short left, the next one makes good. It builds nothing; beside the auto-merge it alone may write the repository's contents, and
+  # beside the job above it alone may write packages (CI-38, CI-51).
+  release:
+    name: The release
     needs: [images]
     if: >-
-      !cancelled() && needs.images.result != 'skipped'
+      !cancelled() && needs.images.result == 'success'
       && (github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
+    concurrency:
+      group: release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: python3 -I .github/archive.py publish
+          fetch-depth: 0  # the last release's tag and what has changed since
+      - run: python3 -I .github/release.py make
         env:
           GH_TOKEN: ${{ github.token }}

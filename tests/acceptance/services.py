@@ -95,8 +95,8 @@ WATCHES = ("watch", "user-files")  # the worker by which the stack's executor te
 
 
 def where_to_look(name: str) -> list[str]:
-    """The commands an error message names that say more of the service `name` (SVC-08): the stack's unit and the service's own lines in the host's journal (STK-11)."""
-    return ["systemctl status claude-sandbox-stack.service", f"sudo journalctl -t claude-sandbox-{name}"]
+    """The commands an error message names that say more of the service `name` (SVC-08): what Docker Compose says of the stack's containers, and the service's own lines in the host's journal (STK-11)."""
+    return ["sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all", f"sudo journalctl -t claude-sandbox-{name}"]
 
 
 # --- the services' addresses -------------------------------------------------------------------------

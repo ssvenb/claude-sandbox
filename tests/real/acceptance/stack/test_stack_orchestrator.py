@@ -122,12 +122,12 @@ def test_STK_04_STK_11_it_starts_again_after_a_crash_and_its_lines_are_in_the_jo
 
 
 def test_INST_26_INST_54_skipped_it_is_not_there_until_a_run_that_does_not_skip_it(stack):
-    """INST-26, INST-54, STK-28: `--skip orchestrator`: its container is gone and no other is made anew; `stack.up` and root's unit bring none up; the next run without it does."""
+    """INST-26, INST-54, STK-28: `--skip orchestrator`: its container is gone and no other is made anew; `stack.up` and the stack's command (STK-47) bring none up; the next run without it does."""
     before = stack.ids()
     try:
         done = stack.install("--skip", "orchestrator", "--env", "MY_SECRET", env={"MY_SECRET": "of-nina-alone"})
         assert done.status == 0, done.said[-2500:]
-        for how in (lambda: None, lambda: stack.ask("stack.up"), lambda: stack.sh("systemctl restart claude-sandbox-stack.service")):
+        for how in (lambda: None, lambda: stack.ask("stack.up"), lambda: stack.stack_up()):
             how()
             assert stack.ids() == {n: i for n, i in before.items() if n != "orchestrator"} and set(PORTS) <= set(stack.ids()), f"INST-54: {sorted(stack.ids())}"
     finally:

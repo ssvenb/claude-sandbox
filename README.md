@@ -15,7 +15,7 @@ Everything inside the container is the agent's, and only what crosses to the hos
 ## Quick start
 
 ```bash
-curl -fLO https://github.com/ssvenb/claude-sandbox/releases/download/archive/claude-sandbox.tar.gz   # the host's part, and which images belong to it
+curl -fLO https://github.com/ssvenb/claude-sandbox/releases/latest/download/claude-sandbox.tar.gz   # the host's part of the newest version
 tar -xzf claude-sandbox.tar.gz && cd claude-sandbox-*/
 sudo ./install-host.sh --user "$(id -un)"   # once, as root: Docker, Sysbox and root's part of the sandbox
 ./install.sh                                # once: checks the host, creates the uv environment, links the drivers' commands into
@@ -23,8 +23,46 @@ sudo ./install-host.sh --user "$(id -un)"   # once, as root: Docker, Sysbox and 
                                             # (./install.sh --help: its flags, and each driver's)
 ```
 
-An update is the same with the newest archive, and `install-host.sh` only where `install.sh` asks for it. The folder has to stay: the commands lead into it.
-Whoever works on the sandbox, or has an ARM machine, runs both out of a clone of this repository: there `install.sh` builds the images itself.
+The folder has to stay: the commands lead into it. Whoever works on the sandbox, or has an ARM machine, runs both out of a clone of this repository: there `install.sh` builds the images itself, and `git pull` and `./install.sh` are the update.
+
+### Updates
+
+A version is `<major>.<minor>.<bugfix>`. GitHub mails you the new ones if you watch this repository's releases; nothing on the machine says so, and nothing is updated by itself.
+
+- **A bugfix**, Debian's security updates among them, is this one command, and the runs that are open go on. It brings the newest one of your minor version alone: one that is not the newest any more gets none.
+
+  ```bash
+  sudo docker compose -f /etc/claude-sandbox/compose.yml up -d
+  ```
+
+- **A new minor or major version** is the newest archive, fetched and unpacked as above, and its `sudo ./install-host.sh --user NAME`; its `./install.sh` too, with your flags, if you use `run.sh`.
+
+**Where a container does not come up**, the command says why; give it again once that is mended. If the web UI's address was not there (a VPN's, after a boot), the web UI alone is down, and the command starts it once the address is.
+Where Docker still cannot start one of the containers: `sudo docker rm -f <container>`, and then the command. Nothing is lost with a container.
+
+**Where the command was killed** while it made containers anew, or `install-host.sh` or the migration script while it ran, some containers may be left under another name, `<id>_claude-sandbox-<name>-1`. The next run of the command takes them for right,
+the sandbox does not: it says of them that they do not run, and may start no run. Nothing removes them by itself. `sudo docker ps --all --filter name=_claude-sandbox-` shows them; `sudo docker rm -f <container>` removes each; then give the command again.
+
+Old images stay: `docker image prune` removes those that a bugfix replaced, `docker image prune -a --filter label=claude-sandbox.host-image` those of older minor versions too.
+
+**Whoever can write to the registry of the images** (`ghcr.io/ssvenb`) has their own code in the sandbox's containers with your next update, and with it all that these hold: the service key, the authentications with their secrets, the agents' logins.
+Not root on this machine, for what a container may do is in root's file. To hold the machine to exact images, write a second file, root's own, with each image's version and digest,
+and give it at each run of the command. `install-host.sh` does not name it, and has the newest bugfix brought up; `./install.sh` does not either.
+
+```yaml
+# /etc/claude-sandbox-images.yml: each service that `docker compose -f /etc/claude-sandbox/compose.yml config --services` names, with its image's version and digest
+services:
+  sandbox: {image: "ghcr.io/ssvenb/claude-sandbox-services:0.1.0@sha256:…"}
+  jobs: {image: "ghcr.io/ssvenb/claude-sandbox-runs:0.1.0@sha256:…"}
+```
+
+```bash
+sudo docker compose -f /etc/claude-sandbox/compose.yml -f /etc/claude-sandbox-images.yml up -d
+```
+
+**From the version before 0.1.0** (which had a systemd unit for its containers) run, once, out of the new archive's folder or the updated clone, `sudo ./migrate-to-0.1.py --user NAME`. It runs `install-host.sh` itself; open runs go on. It is safe to run again, also if it was cut short between two of its steps;
+killed while it made containers anew, it ends with an error until those under another name are removed, as above.
+In a clone run `./install.sh` after it.
 
 Then set it up in the web UI, whose address its driver's README says:
 
@@ -45,10 +83,9 @@ with the command. The containers' networks get their addresses from `10.213.0.0/
 host lies in it, `install-host.sh` says so and stops: give it another range with `--network-range CIDR`.
 
 The sandbox runs in containers, from three images, one for each trust boundary: `claude-sandbox-services`, `claude-sandbox-runs` (what runs the plugins' and the agents' code) and `claude-sandbox-drivers`. Those of
-the archive are fetched from `ghcr.io/ssvenb` by their digests, and built anew each week with Debian's updates; a clone's are built on the machine. Either way another version takes effect with the next
-`./install.sh`. What the containers are is root's to say, in `/etc/claude-sandbox/compose.yml`,
-which `install-host.sh` writes from the template and the drivers' manifests; where an update changes that, `install.sh` says so and stops until `install-host.sh` was run again. They
-come up at boot without a login (`systemctl status claude-sandbox-stack.service`), and each one's lines are in the
+a release are fetched from `ghcr.io/ssvenb`, and built anew each week with Debian's updates; a clone's are built on the machine. What the containers are is root's to say, in `/etc/claude-sandbox/compose.yml`,
+which is written from the template, the drivers' manifests and what `./install.sh` was given; where a `git pull` changes the first two, a clone's `install.sh` says so and stops until `install-host.sh` was run again. Docker starts them
+at boot, without a login and with nothing fetched (`sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all`), and each one's lines are in the
 journal: `sudo journalctl -t claude-sandbox-<name>`, `<name>` the container's: a service's ([src/services](src/services)), a driver's (its README), `jobs`, which executes the plugins' and the agents' code that runs
 without a run (a project's view, a sign-in), and `sweep`, which once an hour deletes for good the runs that nothing keeps any more. A run's own processes run in containers
 of their own, `claude-sandbox-run-<session>`, `claude-sandbox-executor-<session>` (what executes its plugins' and its agent's code) and one for each process that a plugin leaves running: what these print is in Docker's own log of each
@@ -75,7 +112,8 @@ Who can act by that identity:
 **The sandbox's environment.** `./install.sh --env NAME` (repeatable) hands the sandbox the variable NAME as your shell has it: a proxy (`HTTPS_PROXY`), what a setting names as `${VAR}`. The web UI's
 runs are started with that environment; a run you start in a terminal takes that terminal's. A proxy that listens on this machine's
 loopback is refused: no container reaches it. `--env` is not remembered: give it with each `./install.sh`. The variables are in no
-container's definition, for `--env` may name one that holds a secret; but for a proxy's in the definition of a sign-in that you asked for.
+container's definition, for `--env` may name one that holds a secret; but for a proxy's in the definition of a sign-in that you asked for: whoever may look at that,
+which takes root or the `docker` group, reads there a password that the proxy's address holds.
 
 **What the sandbox keeps** (what you have entered, the sessions with their conversations, the runs' records, the copies of `/workspace`, the projects' data) is in one Docker volume,
 `claude-sandbox-<NAME's uid>`, which outlives every update and restart; nothing of the sandbox's removes it, and a backup of the home does not have it. On the host root alone gets at it.
@@ -122,7 +160,7 @@ Until the secrets exist and the app may write, nothing is merged: the log of the
 missing secret, and without the write permission its `Merge` job fails.
 
 The images' packages (`claude-sandbox-services`, `-runs`, `-drivers` and those of the drivers' own) are private when CI has first pushed them: the owner makes each public, once, on its page under
-Packages (Package settings > Change visibility). Until then no archive is put on the release, and CI's job for it fails, naming the image.
+Packages (Package settings > Change visibility). Until then CI makes no release, and its job for it fails, naming the image.
 
 ## Release notes
 
@@ -146,7 +184,7 @@ Packages (Package settings > Change visibility). Until then no archive is put on
   Servers are checked against the certificates of the host's system store as `./install.sh` last found it, whatever `SSL_CERT_FILE` says.
 - **Demos are reached through the web UI alone**: no port of a demo's container is published on this machine any more. Opened at `localhost`, the web UI links a demo at `http://<RUN_ID>-<port>.localhost:<the web UI's port>/`; behind the
   sign-in as before; with `--bind HOST` at one of the ports 17840 to 17871. Behind a proxy of your own, a demo is `<RUN_ID>-<port>.` before the web UI's name, which the proxy has to pass on.
-- **An update is made in a terminal**, no longer by a button of the web UI, and needs no clone: the host's part comes as an archive, the images from a registry (see [Quick start](#quick-start)). In a clone, `./install.sh` builds them itself.
+- **An update is made in a terminal**, no longer by a button of the web UI, and needs no clone: the host's part comes as an archive, the images from a registry (see [Updates](#updates)). In a clone, `./install.sh` builds them itself.
 - **Where the logs are**: the containers' in the journal, `sudo journalctl -t claude-sandbox-<name>`; those of a run's own containers with the session, `run.sh --log <id>`.
 - **The repo, the branch prefix and who orchestrates are the sandbox's own settings now** (#438), and
   nothing reads or migrates the old keys: **edit your files by hand**. In each project's file, move

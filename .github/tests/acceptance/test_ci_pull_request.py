@@ -636,7 +636,7 @@ def test_ci_26_a_ready_pr_has_a_job_that_says_every_test_has_run_whatever_it_cha
     changes a plugin's spec/ alone, which leaves each job of the tests nothing to do."""
     event = Event(tmp_path, [f"{PLUGIN}/spec/REQUIREMENTS.md"])
     needs = re.findall(r"[\w-]+", scalar(*needs_line(event.jobs["ready"])))
-    assert set(needs) == set(event.jobs) - {"ready", "images", "archive"}, "a job it does not wait for"
+    assert set(needs) == set(event.jobs) - {"ready", "images", "release"}, "a job it does not wait for"
     for one, wanted in (("skipped", True), ("success", True), ("failure", False)):
         context = event.context()
         context["needs"] |= {n: {"result": "success", "outputs": {}} for n in needs} | {"tests": {"result": one, "outputs": {}}}

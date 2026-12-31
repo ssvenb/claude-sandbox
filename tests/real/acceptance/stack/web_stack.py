@@ -303,10 +303,9 @@ def answered(host, path: str, name: str | None = None, but=(0, 502, 503), within
     return last[-1]
 
 
-def settled(host) -> None:
-    """Root's unit is through with what it does at a boot: a container that Docker itself started again may be made anew until then."""
-    state = lambda: host.sh("systemctl show --property ActiveState --value claude-sandbox-stack.service").strip()  # noqa: E731
-    assert host.until(lambda: state() not in ("activating", "deactivating", "reloading"), 180), f"STK-03: root's unit is still {state()}"
+def settled(host, but=()) -> None:
+    """After a boot: each container of the stack, but these, runs and is ready (STK-46)."""
+    stack_host.all_run(host, 180, but)
 
 
 def without_runs(host) -> None:

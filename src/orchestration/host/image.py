@@ -42,7 +42,7 @@ FILE_LABEL = "claude-sandbox.file"  # a project's: its file's absolute path, whe
 # The sandbox's own, one for each trust boundary (STK-38): what is in each says image-contents.json.
 OF_THE_SANDBOX = SERVICES, RUNS, DRIVERS = "claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers"
 WEB_SERVER_REPOSITORY = "claude-sandbox-web-server"  # a driver's own, which its manifest has a recipe of (CMP-14)
-HOST_LABEL = "claude-sandbox.host-image"  # on each image of the stack's that is built for it, its name: so an earlier one is known once it has lost that (STK-13)
+HOST_LABEL = "claude-sandbox.host-image"  # on each image of the stack's that is built for it, its name: so an earlier one is known once it has lost that
 
 
 def copied(dockerfile: Path) -> list[str]:

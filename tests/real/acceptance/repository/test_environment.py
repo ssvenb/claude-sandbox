@@ -201,12 +201,12 @@ def test_inst_94_an_unsafe_file_stops_each_service_naming_it(home, service, how)
 # --- INST-95 ---------------------------------------------------------------------------------------
 
 def test_inst_95_neither_a_unit_nor_the_compose_file_reads_the_environment_file(host):
-    """INST-95: the units install-host.sh writes (the broker's, the stack's) do not have systemd read it, nor does the compose file name it as `env_file`."""
+    """INST-95: the units install-host.sh writes (the Docker broker's two) do not have systemd read it, nor does the compose file name it as `env_file`."""
     host.root()
     system = host.install_host()
     assert system.returncode == 0, system.stdout + system.stderr
     units = [p for p in host.units.rglob("*") if p.is_file()]
-    assert {p.name for p in units} >= {"claude-sandbox-broker.service", "claude-sandbox-stack.service"}
+    assert {p.name for p in units} == {"claude-sandbox-broker.service", "claude-sandbox-broker.socket"}, f"INST-158: {units}"
     assert [p for p in units if "EnvironmentFile" in p.read_text()] == []
     compose = host.compose / "compose.yml"
     assert compose.is_file(), f"STK-02: install-host.sh wrote no {compose}"

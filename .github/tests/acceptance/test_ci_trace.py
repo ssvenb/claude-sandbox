@@ -78,7 +78,7 @@ def check(tmp_path, files: dict, event="push", draft=False, branch="feature", re
     workflow, job = the_job()
     root = tmp_path / "repo"
     root.mkdir()
-    shutil.copytree(REPO / ".github", root / ".github")
+    shutil.copytree(REPO / ".github", root / ".github", ignore=shutil.ignore_patterns("spec"))  # whose requirements cite experiments of this repository's
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)

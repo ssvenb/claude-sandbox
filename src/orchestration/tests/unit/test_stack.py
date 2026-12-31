@@ -1,5 +1,5 @@
 """src/orchestration/host/stack.py: install.sh's and run.sh's part of the services' stack over the runtime port, the broker stood in for: what the images are made
-of (STK-38, STK-39), when each is built and which go (STK-13), and what stops it (STK-09, STK-15)."""
+of (STK-38, STK-39), when each is built, and what stops it (STK-09, STK-15)."""
 import base64
 import io
 import json
@@ -44,18 +44,14 @@ def root(tmp_path):
 
 
 class Port:
-    """The runtime port: `.images` as image.list answers them, `.built` each image.build with the files of its context, `.removed` ids, `.status` a build's."""
+    """The runtime port: `.images` as image.list answers them, `.built` each image.build with the files of its context, `.status` a build's."""
 
     def __init__(self):
-        self.images, self.built, self.removed, self.status, self.fails = [], [], [], 0, None
+        self.images, self.built, self.status = [], [], 0
 
     def ask(self, op, args):
-        if self.fails:
-            raise self.fails
-        if op == "image.list":
-            return [i for i in self.images if "name" not in args or any(n.startswith(args["name"] + ":") for n in i["names"])]
-        assert op == "image.remove"
-        self.removed += args["ids"]
+        assert op == "image.list"
+        return [i for i in self.images if any(n.startswith(args["name"] + ":") for n in i["names"])]
 
     def attached(self, op, args):
         context = Path(args["context"])
@@ -140,6 +136,13 @@ def test_STK_39_in_a_clone_each_image_is_built_but_that_of_a_driver_left_out(roo
         assert [b["name"] for b in port.built] == [*image.OF_THE_SANDBOX, *more]
 
 
+def test_STK_05_out_of_an_archive_none_is_built(root, port, monkeypatch):
+    (root / "release").write_text("0.1.3\n")
+    handed_over(monkeypatch, {"without": []})
+    stack.build_all(root)
+    assert port.built == []
+
+
 def test_STK_34_the_web_servers_image_is_made_of_the_pages_sources_and_what_they_import_and_nothing_of_the_users(root, port, monkeypatch):
     monkeypatch.setattr(stack, "certificates", lambda into: None)  # the next test's
     build = lambda: stack.build(root, image.WEB_SERVER_REPOSITORY)  # noqa: E731
@@ -188,15 +191,6 @@ def test_a_manifests_packages_that_are_none_are_refused_naming_it(root, packages
         stack.packages(root)
 
 
-def test_STK_13_INST_135_the_users_earlier_images_of_the_stacks_go_and_no_other(port):
-    def one(name, of=None, owner=ME):
-        return {"id": name, "names": [f"{name}:latest"] if name == of else [], "labels": {image.LABEL: "x", **({image.OWNER: owner} if owner else {}), **({image.HOST_LABEL: of} if of else {})}}
-    port.images = [one("old", RUNS), one("fetched", RUNS, owner=None), one(RUNS, RUNS), one("an agents"), one("anothers", RUNS, owner="0"), one("old web", image.WEB_SERVER_REPOSITORY), one(image.WEB_SERVER_REPOSITORY, image.WEB_SERVER_REPOSITORY),
-                   one(SERVICES, SERVICES), one("lost its name", DRIVERS)]  # of the last there is none by its name: none is known to be the stack's
-    stack.tidy()
-    assert sorted(port.removed) == ["fetched", "old", "old web"]
-
-
 @pytest.fixture
 def broker(monkeypatch):
     """The broker: `.said` what `stack.status` or `stack.token` answers, or raises (of a list, the next); `.ops` what it was asked, `.options` what each `stack.up` was handed."""
@@ -231,6 +225,9 @@ def test_STK_09_without_a_broker_a_file_or_this_versions_it_says_what_root_is_to
         assert f"sudo '{root}/install-host.sh' --user " in str(e.value)
     broker.said = {"template": VERSION, "docker": "28.0.4"}
     stack.check(root)
+    (root / "release").write_text("0.1.3\n")  # an archive's: another minor's stack is no matter to its folder
+    broker.said = {"template": VERSION + 1, "docker": "28.0.4"}
+    stack.check(root)
 
 
 @pytest.mark.parametrize("version, old", [("27.5.1", True), ("20.10.24", True), ("", True), ("28.0.0", False), ("28.0.0-rc.1", False), ("29.1", False), ("100.0.0", False)])
@@ -243,16 +240,14 @@ def test_STK_15_the_engine_is_28_0_or_later(root, broker, version, old):
         stack.check(root)
 
 
-def test_STK_21_the_stack_is_brought_up_and_nothing_is_made_in_the_home(root, broker, port, tmp_path, monkeypatch, capsys):
+def test_STK_21_the_stack_is_brought_up_and_nothing_is_made_in_the_home(root, broker, tmp_path, monkeypatch):
     """The directories the stack mounts lie in its volume, which is root's program's to make."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    port.fails = Failed("Docker is busy")
     handed_over(monkeypatch)
     stack.up(root)
     assert broker.ops == ["up"] and broker.options == [{"environment": "A=1\n"}] and not list(home.iterdir())
-    assert "earlier images not removed: Docker is busy" in capsys.readouterr().err
 
 
 def test_what_fails_is_said_as_install_shs(root, broker, capsys):
@@ -340,7 +335,7 @@ def test_STK_06_it_is_waited_for_until_every_container_is_ready_and_those_that_a
     broker.said = of(agent=True, sweep=False)
     with pytest.raises(Die) as e:
         stack.ready(root)
-    assert "sudo journalctl -t claude-sandbox-sweep" in str(e.value) and "systemctl status claude-sandbox-stack.service" in str(e.value) and "-t claude-sandbox-agent" not in str(e.value)
+    assert "sudo journalctl -t claude-sandbox-sweep" in str(e.value) and "sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all" in str(e.value) and "-t claude-sandbox-agent" not in str(e.value)
 
 
 # --- what the drivers' flags say about the stack (STK-28) ----------------------------------------------
@@ -375,15 +370,7 @@ def test_SEC_146_a_manifest_that_roots_program_refuses_ends_it_with_what_that_sa
         stack.options(root)
 
 
-ALWAYS = {"flags": [["--at", "h"]], "certificates": {"a.crt": "eA=="}, "images": {}, "authorities": "the host's\n"}  # in a clone
-
-
-def test_STK_05_STK_28_out_of_the_archive_the_digests_of_its_list_are_among_the_options(asked, root):
-    (root / "images.json").write_text(json.dumps({RUNS: "sha256:" + "0" * 64}))
-    assert asked()["options"]["images"] == {RUNS: "sha256:" + "0" * 64}
-    (root / "images.json").write_text("{")
-    with pytest.raises(Die, match="images.json, the archive's list of its images, cannot be read"):
-        asked()
+ALWAYS = {"flags": [["--at", "h"]], "certificates": {"a.crt": "eA=="}, "authorities": "the host's\n"}
 
 
 def test_STK_16_the_hosts_store_is_the_first_there_is_and_nothing_where_there_is_none(monkeypatch, tmp_path):

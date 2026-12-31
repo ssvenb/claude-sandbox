@@ -1,7 +1,7 @@
-"""What the acceptance tests of CI's images and of its archive share (REQUIREMENTS.md, "Tests in CI": CI-32 to CI-51): the jobs of .github/workflows/tests.yml that build and push the images and that put the
-archive on the release, run as GitHub runs them: a job's `if:` for an event and for how the run's other jobs ended, then its steps, their scripts run for real in a checkout of a repository of their own (this one's
-code). `docker` and `gh` are stand-ins (Registry): a registry that is private, as one is before its owner says otherwise (`.public`), and GitHub's answers to which commit the branch's head is and what is on its
-releases. What a built image holds the stand-in says too (inside.json), as files that Docker would export. Real: a real Docker and a registry of the test's own on this machine, under the name ghcr.io to the job
+"""What the acceptance tests of CI's images and of its releases share (REQUIREMENTS.md, "Tests in CI": CI-32 to CI-63): the jobs of .github/workflows/tests.yml that build and push the images and that make a
+release, run as GitHub runs them: a job's `if:` for an event and for how the run's other jobs ended, then its steps, their scripts run for real in a checkout of a repository of their own (this one's
+code). `docker` and `gh` are stand-ins (Registry): a registry that is private, as one is before its owner says otherwise (`.public`), and GitHub's answers to which commit the branch's head is and which
+releases there are. What a built image holds the stand-in says too (inside.json), as files that Docker would export. Real: a real Docker and a registry of the test's own on this machine, under the name ghcr.io to the job
 alone. None reaches GitHub's.
 
 The images are built by the product's own code, as `./install.sh` builds them in a clone (STK-39): `build(ROOT, IMAGE)` of src/orchestration/host/stack.py, which asks the runtime port alone (`image.list`, then
@@ -41,9 +41,9 @@ SOURCE = OWN[SERVICES]
 
 # docker and gh, by the name they are called under. HERE holds: registry.json {ref: image}, local.json {ref: image}, faults.json (what
 # fails: a pattern of its command line, and what it says), head (the default branch's), inside.json (what the next image that is built holds, of which `export` makes its files), public.json (the images that
-# anybody may fetch), releases.json (GitHub's, each asset's bytes in assets/<id>), calls.jsonl (what was asked for, with its environment).
+# anybody may fetch), releases.json (GitHub's, the newest last, each asset's bytes in assets/<id>; the tag of one is made in the checkout, as if it were fetched again), calls.jsonl (what was asked for, with its environment).
 STAND_IN = r'''#!@PYTHON@ -I
-import hashlib, json, os, re, sys
+import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 HERE, argv = Path("@HERE@"), sys.argv[1:]
 read = lambda name: json.loads((HERE / name).read_text())
@@ -90,49 +90,30 @@ if tool == "gh":
     if os.environ.get("GH_TOKEN") != "@TOKEN@":
         end(1, "gh: no token")
     releases = read("releases.json")
-    asset = lambda number: next(a for r in releases for a in r["assets"] if a["id"] == int(number))
-    def put(release, file):
-        number = 1 + max([a["id"] for r in releases for a in r["assets"]], default=100)
-        release["assets"] = [*release["assets"], {"id": number, "name": Path(file).name, "size": Path(file).stat().st_size}]
-        (HERE / "assets" / str(number)).write_bytes(Path(file).read_bytes())
     if argv[:1] == ["api"]:
         given, [path] = options([{"-f": "--raw-field", "-H": "--header"}.get(a, a) for a in argv[1:]], set())
         path, method = path.removeprefix("repos/An-Owner/r/"), given.get("--method", ["GET"])[0]
         if path == "git/ref/heads/main":
             end(0, (HERE / "head").read_text())
+        if path == "releases/latest":
+            latest = [r for r in releases if r["latest"] and not r["draft"]]
+            end(0, latest[0]["tag_name"]) if latest else end(1, "gh: Not Found (HTTP 404)")
         if path.startswith("releases?"):
-            end(0, json.dumps([{k: v for k, v in r.items() if k != "assets"} for r in releases]))
-        if (m := re.fullmatch(r"releases/(\d+)/assets\?.*", path)):
-            end(0, json.dumps(next(r for r in releases if r["id"] == int(m[1]))["assets"]))
+            end(0, json.dumps([{k: v for k, v in r.items() if k != "assets"} for r in reversed(releases)]))
         if (m := re.fullmatch(r"releases/(\d+)", path)) and method == "DELETE":
             write("releases.json", [r for r in releases if r["id"] != int(m[1])])
             end()
-        if (m := re.fullmatch(r"releases/assets/(\d+)", path)):
-            if method == "GET":
-                sys.stdout.buffer.write((HERE / "assets" / m[1]).read_bytes())
-                sys.stdout.flush()
-                end_quietly()
-            if method == "PATCH":
-                name = given["--raw-field"][0].removeprefix("name=")
-                if any(a["name"] == name for r in releases for a in r["assets"]):
-                    end(1, "gh: Validation Failed: already_exists (HTTP 422)")
-                asset(m[1])["name"] = name
-            elif method == "DELETE":
-                for r in releases:
-                    r["assets"] = [a for a in r["assets"] if a["id"] != int(m[1])]
-            write("releases.json", releases)
-            end()
-    if argv[:2] in (["release", "create"], ["release", "upload"]):
-        given, [tag, *files] = options(argv[2:], {"--clobber", "--prerelease"})
-        release = next((r for r in releases if r["tag_name"] == tag), None)
-        if (release is None) != (argv[1] == "create"):
-            end(1, f"gh: release {tag}: {'not found' if release is None else 'already exists'}")
-        if release is None:
-            release = {"id": 7, "tag_name": tag, "name": given["--title"][0], "draft": False, "assets": []}
-            releases.append(release)
+    if argv[:2] == ["release", "create"]:
+        given, [tag, *files] = options(argv[2:], {"--latest", "--draft", "--prerelease"})
+        if any(r["tag_name"] == tag for r in releases):
+            end(1, f"gh: a release with the same tag name already exists: {tag}")
+        made = {"id": 1 + max([r["id"] for r in releases], default=6), "tag_name": tag, "name": given["--title"][0], "draft": False, "latest": "--latest" in given, "commit": given["--target"][0], "assets": []}
         for file in files:
-            put(release, file)
-        write("releases.json", releases)
+            number = 1 + max([a["id"] for r in [*releases, made] for a in r["assets"]], default=100)
+            made["assets"].append({"id": number, "name": Path(file).name, "size": Path(file).stat().st_size})
+            (HERE / "assets" / str(number)).write_bytes(Path(file).read_bytes())
+        subprocess.run(["git", "-C", HERE.parent / "checkout", "tag", tag, made["commit"]], check=True)
+        write("releases.json", [*({**r, "latest": r["latest"] and not made["latest"]} for r in releases), made])
         end()
     end(1, f"gh: unexpected call: {line}")
 if argv[0] == "login":
@@ -150,6 +131,14 @@ if argv[:3] == ["buildx", "imagetools", "inspect"]:
         end(0, json.dumps({"schemaVersion": 2, "digest": digest_of(its), "size": 1}))
     assert given["--format"] == ["{{json .Image}}"], given
     end(0, json.dumps({"architecture": "amd64", "os": "linux", "config": its["config"]}))
+if argv[:3] == ["buildx", "imagetools", "create"]:
+    given, [source] = options(argv[3:], set())
+    if not signed_in:
+        end(1, "denied")
+    [ref] = given["--tag"]
+    assert "@" in source and given["--prefer-index"] == ["false"], line  # else buildx makes a list of the one image, which has another digest
+    write("registry.json", {**read("registry.json"), ref: in_the_registry(source)})
+    end()
 if argv[0] == "pull":
     given, [ref] = options(argv[1:], {"--quiet"})
     write("local.json", {**read("local.json"), ref: in_the_registry(ref)})
@@ -232,9 +221,10 @@ def every_job() -> list:
     return [(file.name, key, code(job).splitlines()[1:]) for file in sorted(WORKFLOWS.glob("*.y*ml")) for key, job in jobs(code(file.read_text())).items()]
 
 
-def job_that_may_write(what: str) -> SimpleNamespace:
-    """The one job of tests.yml's that this permission lets write `what`."""
+def job_that_may_write(what: str, but: str = "") -> SimpleNamespace:
+    """The one job of tests.yml's that this permission lets write `what`, and not `but`."""
     found = [(name, key, lines) for name, key, lines in every_job() if name == "tests.yml" and isinstance(p := permissions(lines), dict) and p.get(what) == "write"]
+    found = [its for its in found if permissions(its[2]).get(but, "none") != "write"]
     assert len(found) == 1, f"CI-38, CI-51: the jobs that may write {what}: {[(name, key) for name, key, _ in found]}, not one"
     name, key, lines = found[0]
     keys, text = mapping(lines), code((WORKFLOWS / name).read_text())
@@ -244,11 +234,11 @@ def job_that_may_write(what: str) -> SimpleNamespace:
 
 def pushing_job() -> SimpleNamespace:
     """The job that pushes the images."""
-    return job_that_may_write("packages")
+    return job_that_may_write("packages", but="contents")
 
 
-def archiving_job() -> SimpleNamespace:
-    """The job that puts the archive on the release (CI-49)."""
+def releasing_job() -> SimpleNamespace:
+    """The job that makes a release (CI-49), which may write packages too, for the images' tags (CI-38)."""
     return job_that_may_write("contents")
 
 
@@ -337,6 +327,7 @@ def template(tmp_path_factory) -> Path:
         if os.path.lexists(ROOT / file):
             (root / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, root / file, follow_symlinks=False)
+    (root / "VERSION").write_text("0.1\n")  # CI-62; the tests say what it says
     git(root, "init", "-q", "-b", "main")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "base")
@@ -414,9 +405,9 @@ class Registry:
         assert not done.failed, done.said
         return done
 
-    def archives(self, weekly: bool = False) -> SimpleNamespace:
-        """The same of the job that puts the archive on the release."""
-        return self._steps(archiving_job(), weekly, {})
+    def releases_it(self, weekly: bool = False) -> SimpleNamespace:
+        """The same of the job that makes a release."""
+        return self._steps(releasing_job(), weekly, {})
 
     def _steps(self, job, weekly: bool, matrix: dict) -> SimpleNamespace:
         github = event("schedule" if weekly else "push", sha=self.commit)

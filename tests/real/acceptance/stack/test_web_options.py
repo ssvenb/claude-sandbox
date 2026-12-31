@@ -1,4 +1,4 @@
-"""What install.sh hands root's program about the web UI and the orchestrator driver, for steps 5.8 and 5.9 of stage 5 (REQUIREMENTS.md › Services › The services' containers: STK-13, STK-28, STK-32, STK-34; › Installation and running: INST-08, INST-26, INST-29, INST-54, INST-109, INST-161;
+"""What install.sh hands root's program about the web UI and the orchestrator driver, for steps 5.8 and 5.9 of stage 5 (REQUIREMENTS.md › Services › The services' containers: STK-28, STK-32, STK-34; › Installation and running: INST-08, INST-26, INST-29, INST-54, INST-109, INST-161;
 › Web UI: WEB-02, WEB-07, WEB-336; SECURITY.md: INST-30, INST-93, INST-102, WEB-144), over a host of stand-ins (web_installing.py) with this repository's own drivers: the options `web` and `without` of `stack.up` (ARCHITECTURE.md, The stack's options), and the web server's image as it has it built through
 the runtime port. With the sign-in: test_web_options_sign_in.py. What root's program makes of them, on a real Docker: test_stack_web*.py."""
 # ruff: noqa: F811  `own` is a fixture that comes from web_installing.py
@@ -174,7 +174,7 @@ def test_INST_161_a_run_that_did_not_bring_the_stack_up_does_not_count(own, addr
     assert set(said) == {"--port"} and "9123" in said["--port"][0], f"INST-161: {said}"
 
 
-# --- the web server's image: STK-34, STK-13, WEB-07, INST-08 -------------------------------------------------------------------------------------------------------------------
+# --- the web server's image: STK-34, INST-135, WEB-07, INST-08 -------------------------------------------------------------------------------------------------------------------
 
 def the_web_servers(user) -> dict:
     found = built(user, WEB_SERVER_IMAGE)
@@ -259,28 +259,16 @@ def test_STK_34_a_build_that_fails_stops_it_and_leaves_the_stack(own):
     assert "image.build" in own.stack.ops()
 
 
-def test_STK_13_INST_135_earlier_images_of_the_web_servers_go_but_one_that_is_used(own):
-    """STK-13, INST-135: a new image of the web server's was built: the one of before is gone, and the sandbox's own are there still; one that a container of the user's uses stays."""
-    def now(name: str) -> str:
-        found = next((i["id"] for i in own.stack.images if f"{name}:latest" in i["tags"]), None)
-        assert found, f"STK-39: there is no image {name}"
-        return found
-
-    def another():
-        with (own.root_ / "web/index.html").open("a") as f:
-            f.write("\n")
-        ok(own.go())
-        return now(WEB_SERVER_IMAGE)
+def test_INST_135_earlier_images_of_the_web_servers_stay(own):
+    """INST-135: a new image of the web server's was built: the one of before is there still, and so is every other: install.sh removes none."""
     by_hand = own.stack.image(None, **{"claude-sandbox.inputs": "hand"})
     ok(own.go())
-    first, others = now(WEB_SERVER_IMAGE), {now(image) for image in OF_THE_SANDBOX}
-    second = another()
     there = {i["id"] for i in own.stack.images}
-    assert second != first and first not in there, "STK-13: the web server's image of before is there still"
-    assert {*others, by_hand} <= there, "INST-135: another image is gone"
-    own.stack.containers.append({"id": "c1", "name": "x", "image": second})
-    third = another()
-    assert third != second and second in {i["id"] for i in own.stack.images}, "STK-13: an image that a container uses was removed"
+    with (own.root_ / "web/index.html").open("a") as f:
+        f.write("\n")
+    ok(own.go())
+    now = {i["id"] for i in own.stack.images}
+    assert built(own, WEB_SERVER_IMAGE) and {*there, by_hand} < now and "image.remove" not in own.stack.ops(), f"INST-135: gone: {there - now}"
 
 
 def test_WEB_07_INST_08_install_sh_needs_and_installs_no_Node(own):

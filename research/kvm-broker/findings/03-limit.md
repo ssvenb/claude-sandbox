@@ -67,7 +67,7 @@ QEMU's documentation says its worst-case memory use "should be considered effect
 no memory limit on any container (`create_body`). Two bounds need no change to the core:
 
 - `RLIMIT_AS` for the QEMU process, the guest's memory plus 2 GiB, **with `MALLOC_ARENA_MAX=1` in QEMU's environment**. **Never the one without the other.** With the limit alone QEMU ended in 3 of 4 starts on an emulated host, and with KVM on a real CPU in 2 of 13 starts
-  and in the one run under load, after 83 s (ASM-91, refuted; [063](../../../lab/063-qemu-address-limit/README.md)): most likely glibc's malloc reserves address space for each of QEMU's threads (inference).
+  (ASM-91, refuted; [063](../../../lab/063-qemu-address-limit/README.md)): most likely glibc's malloc reserves address space for each of QEMU's threads (inference). Under load one VM ended after 177 s by the limit, as QEMU said itself, and another after 83 s for a reason that was not recorded.
   With both, on the real CPU, it started 10 of 10 times and then held for 622 s of load, at most 4.86 of the 6 GiB in use with 70 threads (ASM-103, confirmed; [073](../../../lab/073-qemu-limit-one-arena/README.md)); on the emulated host it was refused 3 GiB more (063).
   That was nested KVM, with one disk and one kind of load; what is counted is address space, which does not depend on the layer below. A limit that is hit ends the VM with the agent's work in it, so the VM's log must say why.
   A memory limit on the container (cgroup) would measure the right thing, but changes the Docker broker.

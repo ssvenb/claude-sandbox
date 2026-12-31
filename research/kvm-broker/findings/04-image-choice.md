@@ -1,4 +1,4 @@
-**Feasibility:** doable
+**Feasibility:** open
 
 # How the agent says which image the VM boots
 
@@ -73,11 +73,12 @@ Logins with KVM on a real CPU, in a VM with nested KVM, one layer deeper than a 
 
 | | Limit | Kernel started directly | Through GRUB, with `-device VGA` |
 |---|---|---|---|
-| a streamed image, after its last byte ([059](../../../lab/059-streamed-image/README.md)) | 120 s | **25 s** | 145 s, missed |
-| two VMs at once from the default image, after the container's start ([061](../../../lab/061-default-image-overlay/README.md)) | 60 s | **43 and 45 s** | 158 s both, missed |
+| a streamed image, after its last byte ([059](../../../lab/059-streamed-image/README.md)) | 120 s | 25 s, but with a kernel that was not the streamed file's (below) | **145 s, missed**; 131 s without a serial port; under UEFI 209 and 165 s |
+| two VMs at once from the default image, after the container's start ([061](../../../lab/061-default-image-overlay/README.md)) | 60 s | **43 and 45 s**; again 37 and 32 s | 158 s both, missed |
 
 - **The default image: start its kernel directly** (recommendation). We choose the image, so its recipe can take the kernel out, and it is the faster way.
-- **An agent's own image has to go through its boot loader**, since the broker cannot know its kernel. So it gets the graphics card. **How long that takes on a bare host is unmeasured.**
+- **An agent's own image has to go through its boot loader**, since the broker cannot know its kernel. So it gets the graphics card.
+  The 25 s do not stand for it: QEMU started a kernel and initrd that the lab had put into the VM container's image beforehand, taken from its own copy of the Debian image. **How long a boot through its own boot loader takes on a bare host is unmeasured.**
   A hint only: the lab's machine, one layer less deep, had SSH up 23.7 s after QEMU's start through GRUB, with six CPUs and another Debian image ([log](../../../lab/kvm-host/results/one-level-up.log)).
   Until it is measured, `kvm up` should wait longer than 120 s for such an image, and say that it still waits (inference).
 
@@ -122,6 +123,6 @@ always needs becomes its default, cached for everyone.
 
 | ID | Status | |
 |---|---|---|
-| ASM-89, a streamed image boots, in time | doable | it arrives unchanged; login 25 s after the last byte against 120, **with its kernel started directly**, nested KVM on a real CPU; through GRUB 145 s ([059](../../../lab/059-streamed-image/README.md)) |
+| ASM-89, a streamed image boots, in time | inconclusive | it arrives unchanged and boots; through its own boot loader the login took 131 to 209 s against 120 in four settings, one layer deeper than on the user's host, which decides nothing about a host. The 25 s of the other run used a kernel put there beforehand ([059](../../../lab/059-streamed-image/README.md)) |
 | ASM-90, hostile images are refused or bounded | doable | for 15 crafted images, in the engineer's sandbox ([060](../../../lab/060-hostile-images/README.md)) |
 | ASM-93, the default image from a layer with an overlay on the volume | doable | two VMs at once, base unchanged, about 30 MB each; logins after 43 and 45 s against 60, **with the kernel started directly**, nested KVM on a real CPU; through GRUB 158 s ([061](../../../lab/061-default-image-overlay/README.md)) |

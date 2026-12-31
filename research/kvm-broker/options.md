@@ -26,7 +26,7 @@ What keeps it at medium: nothing ran on a bare host, the cause of the emulated h
   - An escape from QEMU leaves Sysbox's user namespace behind and lands in the host's, unprivileged. The user accepts this.
   - One new kind of network in the core.
   - The guest no longer shares the sandbox's VPN and proxy routes.
-- **What would change our mind.** A guest hangs or brings the machine down on the user's host, which did not happen in 97 VM starts on a real CPU: then no container of the sandbox's can hold the device this way, and the ACL or gcp-vm are what is left. (ASM-87, the new network, is confirmed, so P is not needed for that.)
+- **What would change our mind.** A guest hangs or brings the machine down on the user's host, which did not happen in 103 VM starts on a real CPU: then no container of the sandbox's can hold the device this way, and the ACL or gcp-vm are what is left. (ASM-87, the new network, is confirmed, so P is not needed for that.)
 - **Until it is built**, a run with both switches should say at its start that KVM cannot be opened. Today it says nothing (issue). That is a small change in the plugin alone.
 
 The work under way on OpenShell (PR #573, PR #590) expects `sudo` and KVM to leave the agent's container. V goes the same way. If OpenShell replaces our runtime port,

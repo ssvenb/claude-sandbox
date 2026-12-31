@@ -1,0 +1,14 @@
+# 2026-12-31T14:33:24Z: the machine with KVM (9216 MiB) was killed for want of memory at about 14:32:40 UTC, while 058's session ran in it. The engineer's sandbox has a limit of 11.5 GiB, which was never reached (memory.events: max 0, oom 0), so it was the whole machine, shared with others, that ran out:
+/sys/fs/cgroup/memory.max:12301742080
+/sys/fs/cgroup/memory.peak:11561259008
+/sys/fs/cgroup/memory.events:oom_kill 1
+/proc/vmstat:oom_kill 3
+some avg10=2.78 avg60=19.13 avg300=7.70 total=342217733
+full avg10=1.51 avg60=11.98 avg300=4.89 total=206122872
+/sys/fs/cgroup/memory.events, all:
+low 0
+high 0
+max 0
+oom 0
+oom_kill 1
+oom_group_kill 0

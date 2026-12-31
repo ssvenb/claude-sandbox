@@ -5,7 +5,8 @@
     user_key, host_key, host_pub     the agent's public key; the VM's host key, private and public
     user_data  the agent's own cloud-config, or null; memory, cpus, disk_gb; limit_as: bytes of address space for QEMU, or null
     arenas     glibc's MALLOC_ARENA_MAX for QEMU, or null
-    direct     the image's own kernel started by QEMU and not by its boot loader: on the emulated host alone, whose SVM GRUB does not survive
+    cpu        QEMU's -cpu, or null: host
+    direct     the image's own kernel started by QEMU, quietly, and not by its boot loader; else there is a VGA device, without which Debian's GRUB resets the machine (grub-vga.sh)
 CHECK is the text of 060's check.py. The standard library alone."""
 import hashlib
 import ipaddress
@@ -95,10 +96,10 @@ def limits():
         resource.setrlimit(resource.RLIMIT_AS, (s["limit_as"],) * 2)
 
 
-qemu = subprocess.Popen(["qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-smp", str(s["cpus"]), "-m", str(s["memory"]), "-nodefaults", "-display", "none", "-serial", "file:/tmp/console", "-qmp", "unix:/tmp/qmp,server,nowait",
+qemu = subprocess.Popen(["qemu-system-x86_64", "-accel", "kvm", "-cpu", s.get("cpu") or "host", "-smp", str(s["cpus"]), "-m", str(s["memory"]), "-nodefaults", *([] if s.get("direct") else ["-device", "VGA"]), "-display", "none", "-serial", "file:/tmp/console", "-qmp", "unix:/tmp/qmp,server,nowait",
                          "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny", "-blockdev", json.dumps(drive), "-device", "virtio-blk-pci,drive=disk",
                          "-drive", "file=/tmp/seed.iso,format=raw,media=cdrom,readonly=on", "-netdev", f"user,id=n,hostfwd=tcp:{at}:2222-:22", "-device", "virtio-net-pci,netdev=n", "-device", "virtio-rng-pci",
-                         *(["-kernel", "/direct/vmlinuz", "-initrd", "/direct/initrd", "-append", "root=/dev/vda1 ro console=ttyS0"] if s.get("direct") else [])], preexec_fn=limits,
+                         *(["-kernel", "/direct/vmlinuz", "-initrd", "/direct/initrd", "-append", "root=/dev/vda1 ro quiet console=ttyS0"] if s.get("direct") else [])], preexec_fn=limits,
                         env={**os.environ, **({"MALLOC_ARENA_MAX": str(s["arenas"])} if s.get("arenas") else {})})
 say("qemu", pid=qemu.pid)
 sys.exit(qemu.wait())

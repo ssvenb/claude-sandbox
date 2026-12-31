@@ -18,7 +18,7 @@ try:
         took = g.login(60 * SLOW)
         if not verdict(took is not None, f"VM {g.n}: SSH login, strict host key checking, {took and round(took, 1)} s after its container's start"):
             g.why()
-        verdict(took is not None and took <= 60, f"VM {g.n}: within 60 s") if SLOW == 1 else say(f"      (60 s is not measured here: this machine is emulated, LAB_SLOW={SLOW:g})")
+        verdict(took is not None and took <= 60, f"VM {g.n}: within 60 s") if SLOW == 1 else say(f"      (within 60 s: {'yes' if took and took <= 60 else 'NO'}; no verdict, as this machine is slower than a host: LAB_SLOW={SLOW:g})")
     for g in guests:
         said = g.ssh(f"echo vm-{g.n} | sudo tee /etc/mark; sync; systemd-detect-virt; df -h / | tail -1; sudo cloud-init status")[1]
         say(f"VM {g.n}:", " | ".join(said.splitlines()))

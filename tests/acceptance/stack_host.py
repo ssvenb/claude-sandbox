@@ -163,12 +163,13 @@ class Host:
     # Of the compose file's containers those that install.sh's flags leave out: `.install()` skips the driver that hands out the pages (INST-26); web_stack.py's hosts have it.
     left_out: tuple[str, ...] = tuple(c for its in (OF_DRIVERS, WITH_THE_SIGN_IN) for c in its[OF_THE_PAGES])
 
-    def __init__(self, of: str | None = None):
+    def __init__(self, of: str | None = None, more: tuple[str, ...] = ()):
+        """`more`: of `docker run`, what the host has besides (a device of the test's, say)."""
         tar, self.of = earlier(of) if of else None, of
         cleared()
         self.id = f"cs-test-host-{secrets.token_hex(4)}"
         docker("run", "--detach", "--privileged", "--cgroupns", "private", "--name", self.id, "--hostname", "box", "--label", f"{LABEL}={os.getpid()}",
-               "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--volume", "/var/lib/docker", image())
+               "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--volume", "/var/lib/docker", *more, image())
         try:
             self._booted()
             self._checkout(tar)

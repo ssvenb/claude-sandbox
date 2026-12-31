@@ -162,3 +162,20 @@ are used on other branches of origin.
 
 Two claims corrected against their sources. KubeVirt's pod runs as root with `NET_ADMIN`, so it is no precedent for opening `/dev/kvm` by group; QEMU's documentation, which names that way, is cited
 instead. gcp-vm's broker does handle bytes of the VM (it relays SSH and reads its probe's output); what sets it apart from P is that it runs no guest and opens no image. The recommendation stands.
+
+## [2026-12-30] verdict | kvm-broker ASM-85..ASM-93
+
+PR #602 (lab/056 to lab/064, lab/kvm-host). `doable`: ASM-86, -87, -88, -90. `not doable`: ASM-91. `inconclusive`: ASM-85, -89, -92, -93. New page kvm-broker/lab-verdicts.md; 03-limit is flagged `not doable`, the
+other pages with assumptions stay `open`. Changes to the plan: `MALLOC_ARENA_MAX=1` (new ASM-103, since it held in one run only), no qcow2 with snapshots, a streamed image's disk is enlarged. Recorded the user's
+decisions on the image, Sysbox, nested KVM and the limit. Corrected 05-changes: SEC-107 does not cover the VM's container, so a new requirement is needed; E1 shows that such a container has `ip_forward` 1 and
+cannot change it, so "no change to the Docker broker" holds for the device alone. ASM-94..ASM-102 are used on other branches of origin.
+
+## [2026-12-31] query | kvm-broker: the commands' names, and the rerun with hardware KVM
+
+The user decided: this broker's command is `kvm` with `ssh kvm`, and gcp-vm's becomes `gcp` with `ssh gcp` (05-changes, options). The PoC engineer reruns ASM-85, -86, -87, -89, -91 and -93 with hardware KVM, now that
+the sandboxes have it. No status changed: they are those of #602, and the new verdicts follow. ASM-103, not yet merged, now asks for hardware KVM instead of a real host.
+
+## [2026-12-31] lint | kvm-broker: review round 1 of #603
+
+Two findings, both taken. The entry above and lab-verdicts.md gave the user a decision against a run on a bare host that they had not made; such a run is neither planned nor ruled out. `-cpu host,vmx=off` was cited to the kernel's
+page on nesting; its form is in QEMU's documentation (qemu-cpu), and that it takes `/dev/kvm` from the guest is marked as an inference, not tried.

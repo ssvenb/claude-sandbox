@@ -1,5 +1,5 @@
 """The two containers of the stack that are no service's, on a real Docker under a real systemd (stack_host.py, stack_runs.py): the stack's executor, `jobs`, which has nothing of the user's home, with what root's program makes of the stack's options, and the sweep, for step 6.2 of stage 6 (REQUIREMENTS.md › Services ›
-The services' containers: STK-06, STK-27, STK-28, STK-30, STK-37; › Jobs: JOB-03, JOB-06; › A run's plan: USR-01, USR-10; › Service daemons: SVC-61, SVC-65; › The sandbox service: SBX-55; › The runs' networks: NET-09; › Installation and running: INST-88, INST-90, INST-93, INST-95; SECURITY.md: SEC-108 to SEC-110, SEC-122,
+The services' containers: STK-06, STK-27, STK-28, STK-30, STK-37, STK-46; › Jobs: JOB-03, JOB-06; › A run's plan: USR-01, USR-10; › Service daemons: SVC-61, SVC-65; › The sandbox service: SBX-55; › The runs' networks: NET-09; › Installation and running: INST-88, INST-90, INST-93, INST-95; SECURITY.md: SEC-108 to SEC-110, SEC-122,
 SEC-129). What install.sh works out and hands over is seen in test_stack_options.py; an agent's sign-in: test_stack_sign_in.py; the export and the import: test_stack_export.py.
 
 One host for the file, on which install.sh has run once; each test leaves the stack as it found it."""
@@ -35,8 +35,7 @@ def host():
     try:
         prepared = h.install_host()
         assert prepared.status == 0, prepared.said
-        # As a boot between the two installers would (STK-27).
-        h.early = h.run("systemctl start claude-sandbox-stack.service", timeout=180), h.docker("ps", "--all", "--format", "{{.Names}}").split(), h.sh("journalctl --no-pager -o cat -u claude-sandbox-stack.service")
+        h.early = prepared, h.docker("ps", "--all", "--format", "{{.Names}}").split()
         lay_out(h)
         h.sh(f"""umask 077; mkdir -p {HOME}/.ssh {HOME}/.copilot {HOME}/.config/gcloud {HOME}/.claude
 for at in .ssh/id notes.txt .config/other .claude.json .claude/.credentials.json .copilot/config.json .config/gcloud/application_default_credentials.json; do echo of-the-home >{HOME}/$at; done""", user=NAME)
@@ -82,7 +81,7 @@ def running(host) -> list:
 
 
 def its_mounts(host, name: str) -> dict:
-    return {m["Destination"]: m["RW"] for m in json.loads(host.docker("inspect", name))[0]["Mounts"] if m["Type"] == "bind" and (at := m["Destination"]) and (at == "/usr/local/share/ca-certificates" or not stack_host.of_itself(at))}
+    return {m["Destination"]: m["RW"] for m in json.loads(host.docker("inspect", name))[0]["Mounts"] if m["Type"] != "tmpfs" and (at := m["Destination"]) and (at == "/usr/local/share/ca-certificates" or not stack_host.of_itself(at))}
 
 
 def run_in(host, name: str, *command, **more):
@@ -98,11 +97,11 @@ def runs(host):
 
 # --- STK-27: before there are options -------------------------------------------------------------------------------------------------------------------------
 
-def test_STK_27_before_the_first_install_sh_roots_unit_starts_no_container_and_names_it(host):
-    """STK-27, STK-03: install-host.sh has run and ./install.sh never: root's unit, started as a boot does, fails, there is no container, running or not, and its message in the journal names ./install.sh, which then brings the stack up all the same."""
-    done, containers, said = host.early
-    assert done.status != 0 and not containers, f"STK-27: exit status {done.status}, and there are {containers}: {said[-1500:]}"
-    assert "install.sh" in said.replace("install-host.sh", ""), f"STK-27: ./install.sh is not named: {said[-1500:]}"
+def test_STK_27_before_the_first_install_sh_install_host_starts_no_container_and_names_it(host):
+    """STK-27, INST-165: install-host.sh has run and ./install.sh never: it started no container of the stack, said that ./install.sh brings it up, and went on, exit status 0; ./install.sh then brings the stack up."""
+    done, containers = host.early
+    assert done.status == 0 and not containers, f"STK-27: exit status {done.status}, and there are {containers}: {done.said[-1500:]}"
+    assert "./install.sh" in done.said, f"STK-27: ./install.sh is not named: {done.said[-1500:]}"
     assert host.installed.status == 0, f"STK-06: after it ./install.sh does not bring the stack up: {host.installed.said[-1500:]}"
     assert {"jobs", "sweep"} <= set(running(host)), f"STK-30: there run {running(host)}"
 
@@ -203,7 +202,7 @@ def test_INST_93_INST_95_SEC_122_the_environment_file_is_its_readers_alone_and_i
         definition = json.dumps(json.loads(stack.docker("inspect", name)))
         assert "MY_SECRET" not in definition and "of-nina-alone" not in definition, f"INST-95: the variable is in the definition of {name}"
     assert "of-nina-alone" not in json.dumps(stack.ask("stack.status")), "STK-08: `stack.status` says a secret"
-    kept = stack.sh("grep -rl of-nina-alone /var/lib/claude-sandbox /run/claude-sandbox-stack /etc/claude-sandbox 2>/dev/null; true").splitlines()
+    kept = stack.sh("grep -rl of-nina-alone /var/lib/claude-sandbox /etc/claude-sandbox 2>/dev/null; true").splitlines()
     assert [k for k in kept if k.startswith("/var/lib/claude-sandbox/")], f"STK-28: root keeps it nowhere: {kept}"
     for path in kept:
         for who in (NAME, OTTO):
@@ -401,15 +400,15 @@ def test_SVC_61_SBX_55_run_sh_has_the_sweeps_container_sweep(stack, runs):
     assert done.status == 0 and another in done.said, f"SVC-61: exit status {done.status}: {done.said[-1500:]}"
 
 
-# --- STK-03, STK-28: a boot ----------------------------------------------------------------------------------------------------------------------------------------------------------------
+# --- STK-46, STK-28: a boot ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-def test_STK_28_STK_03_after_a_boot_the_stack_goes_by_the_options_it_was_handed(stack):
-    """STK-28, STK-03, STK-30: the machine boots anew and NAME logs in nowhere: the executor and the sweep run, with the certificates and the environment file as install.sh handed them over before."""
+def test_STK_28_STK_46_after_a_boot_the_stack_goes_by_the_options_it_was_handed(stack):
+    """STK-28, STK-46, STK-30: the machine boots anew and NAME logs in nowhere: the executor and the sweep run, with the certificates and the environment file as install.sh handed them over before."""
     had, mounts = options(stack), its_mounts(stack, EXECUTOR)
     stack.sh(f"rm -f /var/lib/systemd/linger/{NAME}")
     try:
         stack_host.docker("restart", "--time", "60", stack.id, timeout=180)
-        assert stack.until(lambda: stack.run("systemctl is-active claude-sandbox-stack.service").said.strip() == "active", 120), "STK-03: root's unit does not come up"
+        assert stack.until(lambda: stack.run("docker version").status == 0, 120), "the check itself: Docker does not run"
         assert NAME not in stack.run("loginctl list-users --no-legend").said, "the check itself: NAME is logged in"
         assert stack.until(lambda: {"jobs", "sweep"} <= set(running(stack)), 90), f"STK-30: there run {running(stack)}"
         assert options(stack) == had and its_mounts(stack, EXECUTOR) == mounts, "STK-28: other options after the boot"

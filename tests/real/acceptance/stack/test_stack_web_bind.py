@@ -1,11 +1,10 @@
-"""The web UI at an address off loopback without a login, as `./install.sh --bind HOST` has the stack publish it (step 5.9 of stage 5; REQUIREMENTS.md › Services › The services' containers: STK-10, STK-17, STK-31, STK-32; › Web UI: WEB-05, WEB-242, WEB-331, WEB-335, WEB-336, WEB-341; › Installation and running: INST-29,
+"""The web UI at an address off loopback without a login, as `./install.sh --bind HOST` has the stack publish it (step 5.9 of stage 5; REQUIREMENTS.md › Services › The services' containers: STK-10, STK-31, STK-32; › Web UI: WEB-05, WEB-242, WEB-331, WEB-335, WEB-336, WEB-341; › Installation and running: INST-29,
 INST-102, INST-161; SECURITY.md: INST-30, SEC-122, SEC-127). On a host of the test's own with a real Docker (web_stack.py), one for the file; HOST is a name that leads to an address the host has beside its first (a VPN's, say), which is gone after a boot until it is given again.
 
 It shows what step 5.9 rests on (ARCHITECTURE.md, To be shown first in stage 5): an address that is not there at a boot; 32 published ports; and, at one of them, a demo's page and its WebSocket."""
 import json
 import re
 import shlex
-import time
 
 import pytest
 
@@ -106,7 +105,7 @@ def test_SEC_122_STK_28_the_flags_reach_no_container_but_the_web_uis(stack):
         c = container(stack, name)
         pid = c["State"]["Pid"]
         its = json.dumps(c) + stack.sh(f"tr '\\0' '\\n' </proc/{pid}/environ; tr '\\0' '\\n' </proc/{pid}/cmdline")
-        there = [m["Destination"] for m in c["Mounts"] if m["Type"] == "bind" and stack.run(f"grep -rqsF -- {OTHER} /proc/{pid}/root{shlex.quote(m['Destination'])}").status == 0]
+        there = [m["Destination"] for m in c["Mounts"] if m["Type"] != "tmpfs" and stack.run(f"grep -rqsF -- {OTHER} /proc/{pid}/root{shlex.quote(m['Destination'])}").status == 0]
         if OTHER in its or there:
             found[name] = there or "its definition, environment or command line"
     assert not found, f"SEC-122: the flags are in {found}"
@@ -140,60 +139,43 @@ def test_SEC_122_a_web_option_that_is_not_to_be_is_refused_and_nothing_is_anothe
     assert its_options(stack) == had and stack.ids() == before, f"SEC-122: {which}: refused, and something is another"
 
 
-def test_STK_17_a_port_that_is_taken_there_stops_it_naming_the_port(stack):
-    """STK-17: another program has one of the ports at HOST's address while the web server is not there: `stack.up` fails, naming the port, and that program goes on; once it is gone the stack comes up."""
-    stack.docker("rm", "--force", SERVER)
+def test_STK_31_STK_06_where_a_port_is_taken_there_the_web_server_alone_stays_down(stack):
+    """STK-31, STK-06, STK-47: another program has one of the ports at HOST's address, and every container of the stack is to be made anew: `stack.up` fails with Docker's message, which has the port; every other container runs, whether or not it is ready, and that program goes on. Once it is gone the stack's command starts the web server and touches no other container."""
+    stack.docker("rm", "--force", *stack.ids().values())
     stack.sh(f"systemd-run --quiet --unit cs-taker python3 -I -m http.server --bind {ADDRESS} -d /srv {PORT}")
     try:
         assert stack.until(lambda: opens(stack, [(ADDRESS, PORT)]), 30), "the check itself: the port is not taken"
         said = stack.ask("stack.up")
-        assert "error" in said and not said.get("refused") and str(PORT) in said["error"], f"STK-17: {said}"
-        assert opens(stack, [(ADDRESS, PORT)]), "STK-17: the program that had it is gone"
+        assert "error" in said and not said.get("refused") and str(PORT) in said["error"], f"STK-06: {said}"
+        others = stack.ids()
+        assert set(others) == set(stack.services) - {"web-server"}, f"STK-31: there run {sorted(others)}"
+        assert opens(stack, [(ADDRESS, PORT)]), "STK-31: the program that had it is gone"
     finally:
         stack.sh("systemctl stop cs-taker")
-        assert "result" in stack.ask("stack.up"), "STK-17: it does not come up once the port is free"
+        done = stack.stack_up()
+    now = stack.ids()
+    assert done.status == 0 and set(now) == set(stack.services) and {n: now[n] for n in others} == others, f"STK-31, STK-47: exit status {done.status}: {done.said[-1500:]}"
+    stack_host.all_run(stack.h)
     assert MARK in at_host(stack).body
 
 
-def test_STK_31_at_a_boot_without_the_address_all_but_the_web_server_run_and_it_follows_the_address(stack):
-    """STK-31, STK-03: the machine boots and HOST's address is not there: every other container of the stack runs, the web driver among them, and the web server does not. The address comes up, and within 60 s the web server is there at it, asked for by nobody, and not at another;
-    and it alone was started: every other container is the one of before, the stack's executor among them, whose jobs would end with it."""
+def test_STK_31_STK_46_at_a_boot_without_the_address_all_but_the_web_server_run_until_the_stacks_command(stack):
+    """STK-31, STK-46, STK-47: the machine boots and HOST's address is not there: every other container of the stack runs and is ready, the web driver among them, and the web server does not run, at this address or another. The stack's command given then fails, and touches no other container; the address comes up, and the command starts the web server: every other container is
+    the one of before, the stack's executor among them, whose jobs would end with it."""
     without_runs(stack.h)
     stack.reboot()
     assert ADDRESS not in stack.sh("hostname -I"), "the check itself: the address is there after the boot"
-
-    def running():
-        return {n for n, c in stack.h.ask("stack.status").get("result", {}).get("containers", {}).items() if c["running"]}
-    everyone = set(stack.h.services)
-    assert stack.until(lambda: running() == everyone - {"web-server"}, 150), f"STK-31: there run {sorted(running())} of {sorted(everyone)}\n{stack.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-2000:]}"
+    settled(stack.h, but=("web-server",))
     assert opens(stack.h, [("127.0.0.1", PORT)]) == [], "STK-31: it is at another address"
-    settled(stack.h)
-    others = stack.h.ids()
+    since = lambda: {n: stack.h.service(n)["State"]["StartedAt"] for n in stack.h.ids() if n != "web-server"}  # noqa: E731
+    others, began = {n: i for n, i in stack.h.ids().items() if n != "web-server"}, since()
+    done = stack.stack_up()
+    assert done.status != 0 and ADDRESS in done.said, f"STK-31: without the address: exit status {done.status}: {done.said[-1500:]}"
     stack.sh(THERE)
-    began = time.monotonic()
-    assert stack.until(lambda: opens(stack.h, [(ADDRESS, PORT)]), 120, 1), f"STK-31: no web server {time.monotonic() - began:.0f} s after the address came up\n{stack.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-2000:]}"
-    assert stack.until(lambda: MARK in at_host(stack.h).body and at_host(stack.h, "/api/state").status == 200, 60) and running() == everyone, f"STK-31: {running()}"
+    assert (done := stack.stack_up()).status == 0, f"STK-31: {done.said[-1500:]}"
+    assert stack.until(lambda: MARK in at_host(stack.h).body and at_host(stack.h, "/api/state").status == 200, 60), "STK-31: no web server at its address"
     now = stack.h.ids()
-    assert not (anew := [n for n, i in others.items() if now.get(n) != i]), f"STK-31: with the web server, made anew: {anew}"
-
-
-def test_STK_31_INST_15_what_made_way_for_dockers_restart_stays_away_whatever_is_waited_for(stack):
-    """STK-31, INST-15, INST-151: HOST's address is gone and the web server with it; `install-host.sh` has the stack's containers make way, as before it installs Sysbox's package or restarts Docker. The address comes up meanwhile: no container of the stack is there until `install-host.sh` brings them back, and then each is. (The wait is of more than two of the looks at the address, of which nothing tells: too short a one would miss a fault, never see one that is none.)"""
-    program = f"python3 -I -B {shlex.quote(stack.checkout)}/src/broker/stack.py"
-    everyone = set(stack.h.services)
-    stack.sh(f"ip address del {ADDRESS}/32 dev eth0")
-    try:
-        stack.docker("rm", "--force", SERVER)
-        assert "result" in stack.ask("stack.up") and set(stack.ids()) == everyone - {"web-server"}, f"STK-31: {sorted(stack.ids())}"
-        stack.sh(f"{program} make-way")
-        assert stack.ids() == {}, f"the check itself: {stack.ids()}"
-        stack.sh(THERE)
-        time.sleep(45)
-        assert (back := stack.ids()) == {}, f"INST-15: brought back while Docker is to be restarted: {sorted(back)}"
-    finally:
-        stack.sh(f"{THERE}; {program} back")
-        stack.ask("stack.up")
-    assert stack.until(lambda: set(stack.ids()) == everyone, 120), f"INST-151: {sorted(stack.ids())}"
+    assert set(now) == set(stack.h.services) and {n: now[n] for n in others} == others and since() == began, f"STK-31: with the web server, made or started anew: {[n for n in others if now.get(n) != others[n]]}"
 
 
 def test_INST_102_INST_161_WEB_336_the_next_run_goes_by_its_own_flags_alone(stack):

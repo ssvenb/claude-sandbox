@@ -1,6 +1,6 @@
 """A host of the test's own for the services' stack (REQUIREMENTS.md › Services › The services' containers; ARCHITECTURE.md › The stack, The host image): a
 container that boots systemd as its PID 1 and runs a Docker Engine with its compose plugin under it, on which this checkout's install-host.sh runs as root
-and its install.sh as an ordinary user, as they are. What root's unit, root's compose file and a real Docker do is seen there, and nothing of it reaches
+and its install.sh as an ordinary user, as they are. What root's program, root's compose file and a real Docker do is seen there, and nothing of it reaches
 the machine the tests run on: neither its Docker, nor its systemd, nor a stack its user really runs (as lab/035 did it).
 
     needed()                 skips the test where this machine has no Docker that can run such a container; in CI, whose runners can, fails instead
@@ -8,6 +8,8 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
       .sh(command, user=)    a shell command there, as root unless `user` says who: its output; `.run(…)` the same with its exit status, `.said`
       .install_host(*args)   sudo ./install-host.sh --user NAME …; `.install(*args)`  ./install.sh --yes --no-launchers --skip DRIVER … as NAME, without the driver that hands out the pages
       .enter()               what the directory SETTINGS on it holds (settings.json, projects/, auth.json …: entered.py, staged()) entered as a driver enters it; nothing before install.sh ran the first time, which does it
+      .stack_up(*options)    the stack's command (STK-47), as root: `docker compose -f /etc/claude-sandbox/compose.yml up -d`: its exit status, `.said`
+      .restart_docker()      Docker's service started anew, as root does it; what runs after it Docker has started
       .ask(op, **args)       one request on the broker's socket, one of the stack's (`stack.…`) on its own (or `at=`), as NAME (or `who=`), on its wire: {"result"} or {"error", "refused"?}
       .service(name)         Docker's own word on the service's container (None: there is none); `.containers()` every one there is, by its name
       .build(tag, recipe)    an image NAME has the broker build of that recipe, as any program of theirs may: the build's exit status
@@ -20,9 +22,11 @@ the machine the tests run on: neither its Docker, nor its systemd, nor a stack i
     pings(host, *names), answering(host)   what each service answers a driver's `ping` with; that every one does; Up(host) the host with its stack up, else the test's first use of it fails
 
 Its Docker has a runtime `sysbox-runc` (runc by that name) and the build cache install-host.sh would set, so that it finds nothing to download or to restart; and
-the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed (STK-13). Sysbox's own package can be installed there: what it
+the image store of an Engine that was updated to 29, where an image that has lost its name stays until it is removed. Sysbox's own package can be installed there: what it
 depends on is there, and `docker` where a package's scripts look for it.
 
+    only_the_brokers(host, when)   INST-158: no systemd unit, timer, mount, drop-in or link of the sandbox's is there, whoever's, but the Docker broker's two (our_units.py)
+    running(host), all_run(host)   the names of the stack's containers that run; waits until all of the compose file's do (`but`: these not)
     images(host)             {each image of STK-38: its ID} there; at_home(path) the place in NAME's home that goes by the same path as the sandbox's `path`
     kept(path)               where on the host what the sandbox calls `path`, one of STATE, WORKSPACES and DATA or below it, lies: in the stack's volume; places(host) what each directory and file there is called, by its device and inode
 
@@ -32,7 +36,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import secrets
 import shlex
 import subprocess
@@ -58,10 +61,12 @@ STATE = f"{INSIDE}/.local/state/claude-sandbox"
 VOLUME = f"claude-sandbox-{UID}"
 KEPT = f"/var/lib/docker/volumes/{VOLUME}/_data"
 WORKSPACES, DATA = f"{INSIDE}/.agent-workspaces", f"{INSIDE}/.local/share/claude-sandbox"
-PARTS = {STATE: "state", WORKSPACES: "workspaces", DATA: "data"}
+HOMES = f"{STATE}/agent/homes"  # the agents' home copies: in the volume beside what the agent service can write (STK-48)
+PARTS = {STATE: "state", HOMES: "state/homes", WORKSPACES: "workspaces", DATA: "data"}  # a place in another comes after it
 ROOTS = f"/var/lib/claude-sandbox/{UID}"  # what root's program keeps of the stack: the keys, the options, the environment file (STK-29)
 KEYS = {name: f"{ROOTS}/{name}" for name in ("service.key", "driver.token", "executor.token")}
 COMPOSE = "/etc/claude-sandbox/compose.yml"  # STK-01
+STACKS_COMMAND = f"docker compose -f {COMPOSE} up -d"  # STK-47
 SOCKET = "/run/claude-sandbox/broker.sock"
 STACKS = "/run/claude-sandbox-host/stack.sock"  # the stack's operations' own (SEC-123)
 SETTINGS = f"{HOME}/.config/claude-sandbox"  # where a test lays what NAME is to have entered: nothing of the product opens it (USR-01)
@@ -202,6 +207,12 @@ class Host:
     def install(self, *args, env: dict | None = None) -> Done:
         return self.up_first(self.run(f"{shlex.quote(self.checkout)}/install.sh --yes --no-launchers --skip {OF_THE_PAGES} {shlex.join(args)}", user=NAME, env=env, timeout=1200))
 
+    def stack_up(self, *options: str, timeout: int = 600) -> Done:
+        return self.run(shlex.join([*STACKS_COMMAND.split(), *options]), timeout=timeout)
+
+    def restart_docker(self) -> None:
+        self.sh("systemctl reset-failed docker.service; systemctl restart docker.service", timeout=300)
+
     # --- what NAME has entered --------------------------------------------------------------------------------
 
     entered = False
@@ -252,8 +263,7 @@ class Host:
     @property
     def services(self) -> list[str]:
         """The names of the containers of the compose file that root has there, a service's or one of STK-30, by which a test that is about none of them in particular knows whether the stack is up; which it has to have is STK-01's (test_stack.py)."""
-        text = self.sh(f"cat {COMPOSE}")
-        found = re.findall(r"^  ([a-z-]+):$", text.partition("\nservices:\n")[2].partition("\nnetworks:\n")[0], re.M)
+        found = self.sh(f"docker compose -f {COMPOSE} config --services 2>/dev/null").split()
         return [name for name in found if name not in self.left_out]
 
     def ids(self) -> dict:
@@ -342,7 +352,7 @@ HOME_STATE, HOME_WORKSPACES, HOME_DATA = map(at_home, (STATE, WORKSPACES, DATA))
 
 
 def kept(path: str) -> str:
-    [(of, part)] = [(of, part) for of, part in PARTS.items() if path == of or path.startswith(of + "/")]
+    of, part = [(of, part) for of, part in PARTS.items() if path == of or path.startswith(of + "/")][-1]
     return f"{KEPT}/{part}{path[len(of):]}"
 
 
@@ -403,6 +413,29 @@ def pings(host, *names) -> dict:
     """What each service answers a driver's `ping` with."""
     done = as_a_driver(host, CLIENT, *names)
     return json.loads(done.said) if done.status == 0 else dict.fromkeys(names, f"no driver's process runs: {done.said[-500:]}")
+
+
+def running(host) -> set[str]:
+    """The containers of the stack that run, by their names in the compose file, as Docker has them."""
+    return set(host.ids())
+
+
+def all_run(host, within: float = 120, but=()) -> None:
+    """STK-46: each container that the compose file has runs, and is ready."""
+    wanted = set(host.services) - set(but)
+    ready = lambda: {n for n, c in (host.ask("stack.status").get("result") or {"containers": {}})["containers"].items() if c["running"] and c["ready"]}  # noqa: E731
+    assert host.until(lambda: ready() == wanted, within, 1), f"STK-46: of {sorted(wanted)} there run and are ready {sorted(ready())}:\n{host.docker('ps', '--all')}"
+
+
+def units(host) -> dict:
+    return json.loads(host.sh("python3 -I -", input=(Path(__file__).parent / "our_units.py").read_text()))
+
+
+def only_the_brokers(host, when: str) -> None:
+    said = units(host)
+    assert said["looked"][0] > 100 and said["looked"][1] > 50, f"the check itself: it looked at {said['looked']} files and units"
+    assert not said["left"], f"INST-158: {when} there is, besides the Docker broker's two units:\n  " + "\n  ".join(said["left"])
+    assert said["brokers"] == ["claude-sandbox-broker.service", "claude-sandbox-broker.socket"], f"INST-158: {when} of the Docker broker's there are {said['brokers']}"
 
 
 def answering(host, within: float = 60) -> None:

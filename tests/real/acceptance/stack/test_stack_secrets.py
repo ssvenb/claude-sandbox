@@ -84,12 +84,13 @@ def test_STK_29_SEC_124_no_key_and_no_token_is_in_the_home_nor_anywhere_that_a_u
     assert not (its := of_processes(stack, secrets)), f"SEC-124: {its}"
 
 
-def test_SVC_29_STK_29_the_key_and_the_tokens_stay_through_an_install_a_restart_and_roots_unit(stack):
-    """SVC-29, STK-29, SEC-99: install-host.sh and ./install.sh run again, a container restarted and root's unit started anew: each file is byte for byte the one of before."""
+def test_SVC_29_STK_29_STK_47_the_key_and_the_tokens_stay_through_an_install_a_restart_and_the_stacks_command(stack):
+    """SVC-29, STK-29, SEC-99: install-host.sh and ./install.sh run again, a container restarted, the stack's command given and Docker started anew: each file is byte for byte the one of before."""
     before = {name: stack.sh(f"sha256sum {path}") for name, path in KEYS.items()}
     assert stack.install_host().status == 0 and stack.install_web("--env", "MY_SECRET", env={"MY_SECRET": SECRET}).status == 0
     assert "result" in stack.ask("stack.restart", container="poll")
-    stack.sh("systemctl restart claude-sandbox-stack.service")
+    assert stack.stack_up().status == 0
+    stack.restart_docker()
     assert {name: stack.sh(f"sha256sum {path}") for name, path in KEYS.items()} == before, "SVC-29: another key or token than before"
     answering(stack)
 

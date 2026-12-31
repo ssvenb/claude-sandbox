@@ -1,6 +1,6 @@
-"""The web UI behind the Google sign-in, oauth2-proxy from its own image in a container of its own, as `./install.sh --sign-in HOST` brings it up (step 5.10 of stage 5; REQUIREMENTS.md › Services › The services' containers: STK-10, STK-30, STK-35, STK-36; › Web UI › Google sign-in: WEB-15 to WEB-17, WEB-19, WEB-20, WEB-120, WEB-276,
+"""The web UI behind the Google sign-in, oauth2-proxy from its own image in a container of its own, as `./install.sh --sign-in HOST` brings it up (step 5.10 of stage 5; REQUIREMENTS.md › Services › The services' containers: STK-02, STK-06, STK-10, STK-30, STK-31, STK-35, STK-36, STK-46, STK-47; › Web UI › Google sign-in: WEB-15 to WEB-17, WEB-19, WEB-20, WEB-120, WEB-276,
 WEB-300, WEB-337, WEB-338; › The runs' networks: NET-09, NET-11; SECURITY.md: INST-95, INST-157, SEC-110, SEC-122, SEC-124, SEC-133, WEB-22). On a host of the test's own with a real Docker (web_stack.py), one for the file, with a session that has a demo and VS Code; Google is played there (web_google.py). What install.sh refuses of
-the flags: test_web_options_sign_in.py. The image is fetched from its own registry, as root's program fetches it.
+the flags: test_web_options_sign_in.py. The image is fetched from its own registry, as Docker Compose fetches it.
 
 It shows what step 5.10 rests on (ARCHITECTURE.md, To be shown first in stage 5): the web UI, WebSockets, a demo by its subdomain and an answer that begins late work through both programs, the demo and VS Code get no cookie of the sign-in's, and nothing gets past it."""
 import json
@@ -278,7 +278,7 @@ def test_SEC_124_WEB_338_SEC_110_its_secrets_are_its_own_and_in_no_definition(st
     secrets = [CLIENT["OAUTH2_PROXY_CLIENT_SECRET"], CLIENT["OAUTH2_PROXY_COOKIE_SECRET"], stack.sh(f"sed -n 2p {TLS[1]}", user=NAME).strip()]
     pids = {n: container(stack, n)["State"]["Pid"] for n in names(stack)}
     for secret in secrets:
-        found = stack.sh(f"grep -rlF -- '{secret}' /var/lib/claude-sandbox /run/claude-sandbox-stack /etc/claude-sandbox 2>/dev/null; true").splitlines()
+        found = stack.sh(f"grep -rlF -- '{secret}' /var/lib/claude-sandbox /etc/claude-sandbox 2>/dev/null; true").splitlines()
         assert found, "STK-29: root's program keeps it nowhere"
         for file in found:
             for who in (NAME, "otto"):
@@ -351,20 +351,64 @@ def test_WEB_338_STK_06_a_renewed_certificate_takes_effect_with_the_next_install
 
 # --- a boot, and without it --------------------------------------------------------------------------------------------------------------------------------------------------------
 
-def test_STK_35_STK_28_after_a_boot_it_is_there_and_without_its_image_the_others_are(stack):
-    """STK-35, STK-28, SEC-133: the machine boots: the sign-in is there, by the options and secrets it had, and no other way to the web UI. Its image gone, root's unit started as at a boot fetches nothing and starts every other container, and still publishes the web server nowhere."""
+def test_STK_46_STK_28_STK_31_after_a_boot_it_is_there_by_the_options_it_had(stack):
+    """STK-46, STK-28, STK-31, SEC-133: the machine boots: the sign-in is there, by the options and secrets it had, started by Docker alone, and there is no other way to the web UI. It is the container that is published, and the last of the stack: it waits for each other to have been started."""
     without_runs(stack.h)  # what a boot makes of a run is no matter here
+    before = stack.h.ids()
     stack.reboot()
     web_google.play(stack.h)
-    assert stack.until(lambda: at_sign_in(stack.h, "/ping").status == 200, 120), f"STK-28: no sign-in after the boot: {stack.h.sh('journalctl --no-pager -b -o cat -u claude-sandbox-stack.service')[-1500:]}"
+    assert stack.until(lambda: at_sign_in(stack.h, "/ping").status == 200, 120), f"STK-46: no sign-in after the boot: {stack.h.docker('ps', '--all')}"
     settled(stack.h)
-    assert opens(stack.h, [("127.0.0.1", 8787)]) == [], "INST-157"
-    image = container(stack.h, SIGN_IN)["Image"]
-    stack.h.sh(f"docker rm --force {SIGN_IN} && docker image rm --force {image} && systemctl restart claude-sandbox-stack.service")
-    everyone = set(stack.h.services) - {"sign-in"}
-    assert stack.until(lambda: set(stack.h.ids()) == everyone, 90), f"STK-35: there run {sorted(stack.h.ids())}"
-    assert image not in stack.h.docker("image", "ls", "--all", "--no-trunc", "--quiet"), "STK-35: the image was fetched at a boot"
-    assert published(stack.h, SERVER) == {}, f"INST-157: {published(stack.h, SERVER)}"
+    assert stack.h.ids() == before, "STK-46: other containers than before the boot"
+    assert opens(stack.h, [("127.0.0.1", 8787)]) == [] and published(stack.h, SERVER) == {}, f"INST-157: {published(stack.h, SERVER)}"
+    its = json.loads(stack.h.sh(f"docker compose -f {stack_host.COMPOSE} config --format json"))["services"]
+    after, left, how = set(), ["sign-in"], set()
+    while left:  # what it waits for, and what these wait for
+        for name, its_ in (its[left.pop()].get("depends_on") or {}).items():
+            how.add(its_["condition"])
+            if name not in after:
+                after.add(name)
+                left.append(name)
+    assert after == set(its) - {"sign-in"} and how == {"service_started"}, f"STK-31: it waits for {sorted(after)}, {how}"
+
+
+def test_STK_02_STK_47_INST_165_the_file_alone_says_all_whoever_uses_it(stack):
+    """STK-02, STK-47, STK-06, INST-165, INST-18, INST-95: with a sign-in, its secrets, a port of its own and a proxy whose password has a `$` and what else Compose or YAML would read: the stack's command, `./install.sh` with the same flags, install-host.sh and the command again each find the same stack: no container is another. The proxy is in the sign-in's
+    environment as it was given; the file has no value of a secret's."""
+    odd = {**ENV, "HTTPS_PROXY": web_google.PROXY, "no_proxy": "a$HOME$$b${PATH}.example,#c: 'd' \"e\""}
+    try:
+        done = stack.install_web(*FLAGS, env=odd)
+        assert done.status == 0, done.said[-2500:]
+        env = dict(e.split("=", 1) for e in container(stack, SIGN_IN)["Config"]["Env"])
+        assert env.get("no_proxy") == odd["no_proxy"], f"STK-02: {env.get('no_proxy')!r}"
+        ids = stack.ids()
+        assert "sign-in" in ids and set(ids) == set(stack.services)
+        for who, does in {"the stack's command": lambda: stack.stack_up(), "install.sh": lambda: stack.install_web(*FLAGS, env=odd), "install-host.sh": lambda: stack.install_host(), "the command once more": lambda: stack.stack_up("--remove-orphans")}.items():
+            done = does()
+            assert done.status == 0 and stack.ids() == ids, f"STK-02: {who} brings up another stack: {[n for n, i in stack.ids().items() if ids.get(n) != i]}\n{done.said[-1500:]}"
+        assert stack.sh(f"stat -c '%U %a' {stack_host.COMPOSE}").split() == ["root", "600"], "STK-02: the file"
+        text = stack.sh(f"cat {stack_host.COMPOSE}")
+        assert not [s for s in (CLIENT["OAUTH2_PROXY_CLIENT_SECRET"], CLIENT["OAUTH2_PROXY_COOKIE_SECRET"]) if s in text], "SEC-124: a secret is in the file"
+    finally:
+        assert stack.install_web(*FLAGS, env=ENV).status == 0
+
+
+def test_STK_06_STK_47_a_secret_that_is_another_counts_whoever_brings_the_stack_up(stack):
+    """STK-06, STK-02: the client's secret is another: `./install.sh` makes the sign-in's container anew, and no other, which has the new one; the stack's command after it makes none anew. A secret that root changed by hand, where it is kept: the next `stack.up` makes the containers that have it anew, and no other."""
+    before, secret = stack.ids(), "another-secret-of-nobodys"
+    try:
+        assert (done := stack.install_web(*FLAGS, env={**ENV, "OAUTH2_PROXY_CLIENT_SECRET": secret})).status == 0, done.said[-2000:]
+        now = stack.ids()
+        assert {n for n in now if now[n] != before.get(n)} == {"sign-in"}, f"STK-06: made anew: {[n for n in now if now[n] != before.get(n)]}"
+        pid = container(stack, SIGN_IN)["State"]["Pid"]
+        assert [at for at in mounts(stack, SIGN_IN) if stack.run(f"grep -rqF -- {secret} /proc/{pid}/root{at}").status == 0], "SEC-124: its container has the one of before"
+        assert stack.stack_up().status == 0 and stack.ids() == now, "STK-47: the command makes a container anew though nothing is another"
+        stack.sh(f"echo '# a line more' >>{stack_host.ROOTS}/environment")
+        assert "result" in stack.ask("stack.up")
+        anew = {n for n, i in stack.ids().items() if now.get(n) != i}
+        assert anew == {"jobs", "sweep", "web", "orchestrator"}, f"STK-06: a file of root's is another, and made anew were {sorted(anew)}"
+    finally:
+        assert stack.install_web(*FLAGS, env=ENV).status == 0
 
 
 def test_INST_161_WEB_19_without_tls_it_listens_over_http_and_without_the_flag_it_is_gone(stack):

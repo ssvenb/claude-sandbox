@@ -1,6 +1,6 @@
-"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01 to STK-11, STK-13, STK-16, STK-17, STK-28, STK-30, STK-33, STK-38 to STK-40; ›
+"""The services' stack on a real Docker under a real systemd (REQUIREMENTS.md › Services › The services' containers: STK-01, STK-02, STK-04, STK-06 to STK-11, STK-16, STK-28, STK-30, STK-33, STK-38 to STK-40, STK-46, STK-47; ›
 Service daemons: SVC-01, SVC-07, SVC-08, SVC-10, SVC-12, SVC-38, SVC-71; › The sandbox service: SBX-43; › The runs' networks: NET-09; › Logging: LOG-20; › install-host.sh: INST-10; SECURITY.md:
-SEC-28, SEC-96, SEC-107 to SEC-111, SEC-116, SEC-123), for stage 4, steps 5.3, 5.6, 5.7, 5.11 and 5.12 of stage 5 and step 6.3 of stage 6: the seven services in containers, and what the images have, which install.sh builds here, in a clone (out of the archive: test_stack_archive.py). The keys: test_stack_secrets.py. The runs beside them: test_stack_runs.py; the stack's executor and the options: test_stack_beside.py; the sweep: there too.
+SEC-96, SEC-107 to SEC-111, SEC-116, SEC-123), for stage 4, steps 5.3, 5.6, 5.7, 5.11 and 5.12 of stage 5 and step 6.3 of stage 6: the seven services in containers, and what the images have, which install.sh builds here, in a clone (out of the archive: test_stack_archive.py). The keys: test_stack_secrets.py. The runs beside them: test_stack_runs.py; the stack's executor and the options: test_stack_beside.py; the sweep: there too.
 
 On a host of the test's own (stack_host.py), where install-host.sh has run as root and install.sh as the user NAME, once for the module; each test leaves the stack
 as it found it: up, of this checkout. A boundary is tried as whoever it is to hold off would: NAME, who owns every file but root's and may ask the broker; and
@@ -14,17 +14,15 @@ import pytest
 from support.harness import REPO
 
 from acceptance import stack_host
-from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS
-from acceptance.services import PORTS
-from acceptance.stack_host import COMPOSE, DATA, HOME, INSIDE, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, answering, as_a_driver, at_home, confined, images, kept, of_itself, pings, places, service_key, token
+from acceptance.services import PORTS, where_to_look
+from acceptance.stack_host import COMPOSE, DATA, HOME, HOMES, INSIDE, KEPT, NAME, ROOTS, SOCKET, STACKS, STATE, UID, GID, WORKSPACES, Up, all_run, answering, as_a_driver, at_home, confined, images, kept, of_itself, only_the_brokers, pings, places, service_key, token
 from acceptance.stack_stub import DRIVERS_IMAGE, EVERY, IN_THE_STACK, OF_DRIVERS, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, image_of, template_version
 
 OTTO = "otto"
 HERE = [n for n in EVERY if n not in OF_DRIVERS["web"]]  # this file's host is installed without the web driver, whose containers are test_stack_web.py's
 # What each service has mounted to write to (SVC-10; ARCHITECTURE.md, The stack).
-KEEPING = {**{n: [f"{STATE}/{n}"] for n in ("agent", "credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
+KEEPING = {"agent": [f"{STATE}/agent", HOMES], **{n: [f"{STATE}/{n}"] for n in ("credentials", "plugin-data", "credproxy", "delegation")}, "poll": [],
            "sandbox": [*(f"{STATE}/{d}" for d in ("sessions", "runs", "volumes", "agent/homes")), WORKSPACES, DATA]}
-UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation has
 AUTHORITY = "stand-in authority of the host"  # a certificate authority that this host trusts, and nobody else (STK-16)
 
 @pytest.fixture(scope="module")
@@ -61,7 +59,7 @@ def stack(host):
         host.until(lambda: all(v == "pong" for v in pings(host, *PORTS).values()), 60, 1)
 
 
-# --- STK-02, STK-03, STK-09, INST-10: what root sets up ------------------------------------------------------------------------------------------
+# --- STK-02, STK-09, INST-10: what root sets up ------------------------------------------------------------------------------------------
 
 def test_INST_10_install_host_for_root_is_refused_and_changes_nothing(bare):
     """INST-10: `install-host.sh --user root`, and for another account whose uid is 0: refused with exit status 1, saying to name an ordinary user; no broker, no
@@ -76,28 +74,13 @@ def test_INST_10_install_host_for_root_is_refused_and_changes_nothing(bare):
     assert bare.sh(look + "; true") == before, "INST-10: the refused run changed something"
 
 
-def test_STK_02_the_compose_file_is_roots_alone_to_write(host):
-    """STK-02, SEC-108: /etc/claude-sandbox/compose.yml, a file, root's, 0644, in a directory only root can write: NAME reads it and can neither write nor replace it."""
+def test_STK_02_the_compose_file_is_roots_alone_to_read_and_to_write(host):
+    """STK-02, SEC-108: /etc/claude-sandbox/compose.yml, a file, root's, 0600, since a proxy's address in it may hold a password, in a directory only root can write; it is the one file there, before install.sh and after it: NAME neither reads, writes nor replaces it."""
     said = host.run(f"stat -c '%F %U:%G %a' {COMPOSE} /etc/claude-sandbox")
-    assert said.said.splitlines() == ["regular file root:root 644", "directory root:root 755"], f"STK-02: {said.said}"
-    for command in (f"echo >>{COMPOSE}", f"mv {COMPOSE} /tmp/x", "touch /etc/claude-sandbox/other.yml"):
+    assert said.said.splitlines() == ["regular file root:root 600", "directory root:root 755"], f"STK-02: {said.said}"
+    assert host.sh("ls -A /etc/claude-sandbox").split() == ["compose.yml"], f"STK-02: beside it there is {host.sh('ls -A /etc/claude-sandbox').split()}"
+    for command in (f"cat {COMPOSE}", f"echo >>{COMPOSE}", f"mv {COMPOSE} /tmp/x", "touch /etc/claude-sandbox/other.yml"):
         assert host.run(command, user=NAME).status != 0, f"STK-02: NAME may do `{command}`"
-
-
-def test_STK_03_roots_unit_is_enabled_and_runs_nothing_NAME_can_write(host):
-    """STK-03, SEC-28: claude-sandbox-stack.service is a system unit, enabled; every program its command names, and what lies beside it, is root's own and writable by nobody
-    else, on the whole way there."""
-    assert host.run("systemctl is-enabled claude-sandbox-stack.service").said.strip() == "enabled", "STK-03: the unit is not enabled"
-    command = host.sh("systemctl show -p ExecStart --value claude-sandbox-stack.service")
-    paths = [p for p in re.findall(r"/[^\s;]+", command) if p.startswith("/usr/local/")]
-    assert paths, f"STK-03: {command}"
-    for path in paths:
-        parts = path.strip("/").split("/")
-        way = ["/" + "/".join(parts[:n]) for n in range(1, len(parts) + 1)]
-        beside = host.sh(f"find {shlex.quote(way[-2])} -maxdepth 1 -name '*.py'").split()
-        for line in host.sh("stat -L -c '%u %a %n' " + " ".join(map(shlex.quote, way + beside))).splitlines():
-            uid, mode, name = line.split(" ", 2)
-            assert uid == "0" and not int(mode, 8) & 0o022, f"SEC-28: {name}, which root runs, is {uid}'s, mode {mode}"
 
 
 # --- STK-05, STK-06, STK-10, STK-30: what install.sh sets up ---------------------------------------------------------------------------------------
@@ -124,14 +107,9 @@ def test_STK_21_SVC_10_the_directories_the_stack_mounts_are_NAMEs_in_the_volume_
     assert not there, f"STK-21: in the home there is {sorted(there)}"
 
 
-def test_INST_158_there_is_no_unit_of_the_sandboxs_but_roots(stack):
-    """INST-158, STK-01, STK-30, JOB-03, SVC-63: a fresh installation has registered no systemd user unit, of a service's, a driver's, the stack's executor's or the sweep's, nor a timer; root's are the Docker broker's service with its sockets and the stack's, and no other."""
-    left = stack.sh("systemctl --user list-units --all --no-legend --plain 'claude-sandbox-*'; systemctl --user list-unit-files --no-legend 'claude-sandbox-*'; "
-                    f"find {HOME}/.config/systemd/user 2>/dev/null; true", user=NAME)
-    assert "claude-sandbox" not in left, f"INST-158: of NAME's there are, {[unit for unit in UNITS if unit in left]} among them:\n{left}"
-    roots = {line.split()[0] for line in stack.sh("systemctl list-unit-files --no-legend 'claude-sandbox*'; systemctl list-units --all --no-legend --plain 'claude-sandbox*'").splitlines() if line.strip()}
-    others = {unit for unit in roots if unit != "claude-sandbox-stack.service" and not re.fullmatch(r"claude-sandbox-broker[a-z-]*\.socket|claude-sandbox-broker(@.*)?\.service", unit)}
-    assert {"claude-sandbox-stack.service", "claude-sandbox-broker.socket", "claude-sandbox-broker.service"} <= roots and not others, f"INST-158: of root's there are {sorted(roots)}"
+def test_INST_158_there_is_no_unit_of_the_sandboxs_but_the_docker_brokers_two(stack):
+    """INST-158, STK-01, STK-30, JOB-03, SVC-63: after both installers on a machine that had no sandbox: of every unit file, drop-in and link that systemd's managers go by, and of every unit that they have, whoever's, those of the sandbox's by name or by what is in them are the Docker broker's service and its socket: no other service, socket, timer or mount."""
+    only_the_brokers(stack, "after the installation")
 
 
 def test_INST_158_install_sh_leaves_lingering_as_it_is(host):
@@ -164,9 +142,9 @@ def test_INST_25_STK_05_STK_06_a_second_run_builds_no_image_and_makes_no_contain
     assert stack.ids() == ids and {n: stack.service(n)["State"]["StartedAt"] for n in ids} == since, "STK-06: a container was made anew or restarted though nothing changed"
 
 
-def test_STK_07_LOG_20_STK_13_a_change_of_the_checkout_takes_effect_with_the_next_install_and_the_old_image_goes(stack):
-    """STK-07, STK-39, STK-06, STK-13, LOG-20: a service's code changed and committed: the services run on with what their image has; `stack.restart` changes nothing of that; after the
-    next install.sh another image of the services is there, and the other two are those of before; each service's container is made anew from it, and no other container, and logs the new commit as it starts serving, and the image of before is gone."""
+def test_STK_07_LOG_20_STK_06_a_change_of_the_checkout_takes_effect_with_the_next_install(stack):
+    """STK-07, STK-39, STK-06, LOG-20: a service's code changed and committed: the services run on with what their image has; `stack.restart` changes nothing of that; after the
+    next install.sh another image of the services is there, and the other two are those of before; each service's container is made anew from it, and no other container, and logs the new commit as it starts serving."""
     file = f"{stack.checkout}/src/services/poll/host/daemon.py"
     before, ids, commit = images(stack), stack.ids(), stack.commit
     stack.sh(f"echo '# an edit' >>{shlex.quote(file)}", user=NAME)
@@ -189,7 +167,6 @@ def test_STK_07_LOG_20_STK_13_a_change_of_the_checkout_takes_effect_with_the_nex
     stack.until(lambda: new[:12] in (versions() or [""])[-1], 20)  # Docker hands the journal a line a moment after the service wrote it
     lines = versions()
     assert new[:12] in lines[-1] and commit[:12] in lines[0], f"LOG-20: the versions the polling service said: {lines}"
-    assert before[SERVICES_IMAGE] not in stack.docker("image", "ls", "--all", "--no-trunc", "--quiet"), "STK-13: the image of before, which no container uses, is there still"
 
 
 def address(host, name: str) -> str:
@@ -521,7 +498,7 @@ def test_SEC_111_SEC_116_SVC_50_a_services_container_has_its_own_directories_the
     """ARCHITECTURE.md's list of mounts (STK-14), SEC-111, SVC-33, INST-95, SVC-07: what is mounted is the service key, read-only (not the environment file, which may hold a secret that `--env` names), and the service's own directories of the stack's volume (SEC-128, by their devices and inodes),
     each at its place in the home: no socket but the Docker broker's in the sandbox service's alone, whose directory it has read-only, and never Docker's; no driver's or executor's token (SEC-116), no settings, no other service's directory, nothing else of NAME's; its environment has no token."""
     c = there(stack, name)
-    mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] == "bind" and not (of_itself(m["Destination"]) and not m["RW"])}
+    mounts = {m["Destination"]: m["RW"] for m in c["Mounts"] if m["Type"] != "tmpfs" and not (of_itself(m["Destination"]) and not m["RW"])}
     wanted = {f"{STATE}/service.key": False, **dict.fromkeys(KEEPING[name], True), **({BROKER: False} if name == "sandbox" else {})}
     assert mounts == wanted, f"STK-14: {name} has mounted {mounts}"
     from_, its = places(stack), json.loads(inside(stack, name, "python3", "-I", "-c", "import json, os, sys; print(json.dumps({at: '%d:%d' % (os.stat(at).st_dev, os.stat(at).st_ino) for at in sys.argv[1:]}))", *KEEPING[name]))
@@ -534,15 +511,14 @@ def test_SEC_111_SEC_116_SVC_50_a_services_container_has_its_own_directories_the
 
 
 def test_SEC_96_SVC_33_another_user_of_the_machine_reads_no_key_no_token_and_opens_no_broker(stack):
-    """SVC-33, SVC-29, SEC-99, SEC-111, STK-21: OTTO, a user of the machine, can read neither the service key nor a token, nor look into the stack's volume (NAME cannot either), nor what root's program staged of NAME's (SEC-109), nor open the broker's
+    """SVC-33, SVC-29, SEC-99, SEC-111, STK-21: OTTO, a user of the machine, can read neither the service key nor a token, nor look into the stack's volume (NAME cannot either), nor open the broker's
     socket; what OTTO can do is connect to a published port, which answers nothing without a key (SEC-97)."""
     for path in stack.sh(f"find {ROOTS} -type f").split():
         assert stack.run(f"cat {path}", user=OTTO).status != 0, f"SVC-33: OTTO reads {path}"
     for who in (OTTO, NAME):
         assert stack.sh(f"ls {KEPT}/state") and stack.run(f"ls {KEPT}/state", user=who).status != 0, f"STK-21: {who} looks into the stack's volume"
-    keys = stack.sh("mount | grep -c claude-sandbox-stack; find / -xdev -name service.key 2>/dev/null; find /run -name '*key*' 2>/dev/null; true").splitlines()
-    for path in [k for k in keys if k.startswith("/")]:
-        assert stack.run(f"cat {shlex.quote(path)}", user=OTTO).status != 0, f"SEC-109: OTTO reads {path}, NAME's key where root staged it"
+    for path in stack.sh("find / -xdev -name service.key 2>/dev/null; find /run -name '*key*' 2>/dev/null; true").splitlines():
+        assert stack.run(f"cat {shlex.quote(path)}", user=OTTO).status != 0, f"SEC-99: OTTO reads {path}"
     assert stack.ask("stack.status", who=OTTO).get("unreached") is True and stack.ask("host.info", who=OTTO).get("unreached") is True, "SEC-111, STK-08, SEC-123: OTTO is answered by NAME's broker"
     said = stack.run(f"exec 3<>/dev/tcp/127.0.0.1/{PORTS['sandbox']}; echo '{{\"v\":2,\"op\":\"hello\",\"args\":{{}}}}' >&3; timeout 12 cat <&3", user=OTTO)
     assert "ok" not in said.said, f"SVC-75: {said.said}"
@@ -722,6 +698,53 @@ def test_SEC_108_the_stack_operations_take_nothing_but_the_name_of_a_container_o
     assert stack.ids() == before, f"SEC-108: {op} {args} changed the stack"
 
 
+def test_SEC_109_what_a_container_has_mounted_of_the_host_is_roots_alone_and_the_rest_its_own_places_of_the_volume(stack):
+    """SEC-109, STK-48: as the compose file has it and as Docker made it: each mount of a container is a directory of the stack's volume by its place there, or of the host a file of root's directory of STK-29 or the directory of the broker's socket, each read-only, root's own and nobody else's to write, on the whole way there; none lies inside another directory of the volume that
+    a container can write to; nothing is mounted under /run besides, for root's program or anybody."""
+    places_, wrong = {}, []
+    config = json.loads(stack.sh(f"docker compose -f {COMPOSE} config --format json"))
+    for name, its in config["services"].items():
+        for m in its.get("volumes") or []:
+            if m["type"] == "volume":
+                places_[(name, m["volume"]["subpath"])] = bool(m.get("read_only"))
+            elif m["type"] == "bind":
+                source = m["source"]
+                if not (m.get("read_only") and (source == BROKER or source.startswith(f"{ROOTS}/"))):
+                    wrong.append(f"{name}: {m}")
+                way = ["/" + "/".join(source.strip("/").split("/")[:n]) for n in range(1, len(source.strip("/").split("/")) + 1)]
+                for line in stack.sh("stat -c '%u %a %n' " + " ".join(map(shlex.quote, way))).splitlines():
+                    uid, mode, path = line.split(" ", 2)
+                    if uid != "0" and path != source or int(mode, 8) & 0o022:  # the token's file is NAME's to read, in a directory that is root's alone
+                        wrong.append(f"{name}: {source}: on the way {line}")
+    inside_ = [(one, at, other, of) for (one, at) in places_ for (other, of), readonly in places_.items() if not readonly and at.startswith(f"{of}/")]
+    assert places_ and not wrong and not inside_, f"SEC-109: {wrong}; STK-48: {inside_}"
+    assert "claude-sandbox-stack" not in stack.sh("cat /proc/self/mountinfo; ls /run"), "SEC-109: something is staged for the stack under /run"
+
+
+@pytest.mark.parametrize("way", ["stack.restart", "the stack's command", "Docker's restart"])
+def test_SEC_109_STK_48_a_link_that_a_container_left_in_its_directorys_place_leads_nowhere(stack, way):
+    """SEC-109 (PoC: lab/041), as a service that has been taken over would try it: in the agent service's own directory of the volume it leaves, where the home copies are in its container, a link to another service's directory and one out of the volume; and then the service's container is made anew, or Docker started: whatever comes up has none of another
+    service's files and nothing of the host's, at any place, and the home copies, which are not in that directory, are as they were."""
+    agent = kept(f"{STATE}/agent")
+    stack.sh(f"echo of-the-credentials-service >{kept(STATE)}/credentials/of-the-test; chown {UID}:{GID} {kept(STATE)}/credentials/of-the-test; echo of-roots >/root/of-the-test; "
+             f"install -d -o {UID} -g {GID} -m 700 {kept(HOMES)}/claude; echo a-home-copy >{kept(HOMES)}/claude/of-the-test; chown {UID} {kept(HOMES)}/claude/of-the-test")
+    try:
+        for leads in ("../credentials", "/root"):
+            stack.docker("stop", "claude-sandbox-agent-1")
+            stack.sh(f"rm -rf {agent}/homes; ln -s {leads} {agent}/homes; chown -h {UID}:{GID} {agent}/homes")
+            {"stack.restart": lambda: stack.ask("stack.restart", container="agent"), "the stack's command": lambda: stack.stack_up("--force-recreate"),
+             "Docker's restart": lambda: (stack.run("docker start claude-sandbox-agent-1"), stack.restart_docker())}[way]()
+            stack.until(lambda: "agent" in stack.ids(), 30)
+            seen = stack.run(f"docker exec claude-sandbox-agent-1 sh -c 'find {INSIDE} -name of-the-test -exec cat {{}} +'").said
+            assert "of-the-credentials-service" not in seen and "of-roots" not in seen, f"SEC-109: with a link to {leads}, after {way}, the agent service's container has {seen}"
+            assert stack.sh(f"cat {kept(HOMES)}/claude/of-the-test").strip() == "a-home-copy", "STK-48: the home copies are others"
+    finally:
+        stack.sh(f"rm -rf {agent}/homes {kept(STATE)}/credentials/of-the-test /root/of-the-test {kept(HOMES)}/claude")
+        stack.ask("stack.restart", container="agent")
+        stack.ask("stack.up")
+    answering(stack)
+
+
 # What NAME would have root run: the whole host, in a container that is root.
 EVIL = "services:\n  evil:\n    image: claude-sandbox-services\n    user: '0:0'\n    privileged: true\n    entrypoint: [sleep, '600']\n    volumes: ['/:/host']\n"
 
@@ -752,8 +775,8 @@ def test_SEC_108_a_compose_file_that_is_not_roots_alone_is_refused(stack, how):
     restarted, though the file says what it said."""
     folder = COMPOSE.rpartition("/")[0]
     change, back = {"the file NAME's": (f"chown {NAME} {COMPOSE}", f"chown root {COMPOSE}"),
-                    "the file writable by its group": (f"chmod 664 {COMPOSE}", f"chmod 644 {COMPOSE}"),
-                    "the file writable by others": (f"chmod 646 {COMPOSE}", f"chmod 644 {COMPOSE}"),
+                    "the file writable by its group": (f"chmod 660 {COMPOSE}", f"chmod 600 {COMPOSE}"),
+                    "the file writable by others": (f"chmod 606 {COMPOSE}", f"chmod 600 {COMPOSE}"),
                     "the directory NAME's": (f"chown {NAME} {folder}", f"chown root {folder}"),
                     "the directory writable by others": (f"chmod 757 {folder}", f"chmod 755 {folder}"),
                     "a link": (f"mv {COMPOSE} /root/compose.yml && ln -s /root/compose.yml {COMPOSE}", f"rm {COMPOSE} && mv /root/compose.yml {COMPOSE}"),
@@ -766,6 +789,22 @@ def test_SEC_108_a_compose_file_that_is_not_roots_alone_is_refused(stack, how):
             assert said.get("refused") is True and "unreached" not in said, f"SEC-108: {op} with {how}: {said}"
         assert stack.ids() == before, f"SEC-108: with {how} the stack was changed"
         assert stack.ask("stack.status").get("refused") is True, "SEC-108: `stack.status` reads it all the same"
+    finally:
+        stack.sh(back)
+
+
+@pytest.mark.parametrize("how", ["NAME's", "writable by others", "a link"])
+def test_SEC_108_a_template_that_is_not_roots_alone_is_refused(stack, how):
+    """SEC-108: the template that install-host.sh left with root's program, from which the compose file is written, is NAME's, or can be written by others, or is a link: `stack.up` with other options is refused, and the compose file and the containers are as they were."""
+    [file] = stack.sh("grep -ls '^services:' /usr/local/lib/claude-sandbox/*.yml; true").split() or [None]
+    assert file, "STK-02: no template lies beside root's stack.py"
+    change, back = {"NAME's": (f"chown {NAME} {file}", f"chown root {file}"), "writable by others": (f"chmod o+w {file}", f"chmod o-w {file}"), "a link": (f"mv {file} /root/template.yml && ln -s /root/template.yml {file}", f"rm {file} && mv /root/template.yml {file}")}[how]
+    before, was = stack.ids(), stack.sh(f"sha256sum {COMPOSE}")
+    stack.sh(change)
+    try:
+        said = stack.ask("stack.up", **stack.options_with(environment="SANDBOX_HOST_NAME=another\n"))
+        assert said.get("refused") is True and "unreached" not in said, f"SEC-108: {said}"
+        assert stack.ids() == before and stack.sh(f"sha256sum {COMPOSE}") == was, "SEC-108: refused, and something is another"
     finally:
         stack.sh(back)
 
@@ -794,29 +833,9 @@ def test_STK_29_SEC_109_what_NAME_puts_in_the_home_where_the_containers_have_the
         stack.sh(f"rm -rf {place}; if [ -e {place}.aside ]; then mv {place}.aside {place}; fi")
 
 
-@pytest.mark.parametrize("how", ["NAME's", "writable by its group", "writable by others", "a link"])
-def test_SEC_109_SEC_111_the_directory_of_the_brokers_socket_is_roots_alone_or_the_sandbox_service_is_not_started(stack, how):
-    """SEC-109, SEC-111: /run/claude-sandbox, which the sandbox service has mounted by its own path, is NAME's, or can be written by others than root, or is a link: `stack.restart` of the sandbox service and root's unit are refused, naming it, and no container of the sandbox service's is made; as it was again, the service comes
-    up."""
-    there(stack, "sandbox")
-    change, back = {"NAME's": (f"chown {NAME} {BROKER}", f"chown root {BROKER}"), "writable by its group": (f"chmod 775 {BROKER}", f"chmod 755 {BROKER}"), "writable by others": (f"chmod 757 {BROKER}", f"chmod 755 {BROKER}"),
-                    "a link": (f"mv {BROKER} /run/aside && ln -s /run/aside {BROKER}", f"rm {BROKER} && mv /run/aside {BROKER}")}[how]
-    before = stack.ids()["sandbox"]
-    stack.sh(change)
-    try:
-        said = stack.ask("stack.restart", container="sandbox")
-        assert "error" in said and BROKER in said["error"], f"SEC-109: with {BROKER} {how}: {said}"
-        assert stack.run("systemctl restart claude-sandbox-stack.service").status != 0, f"SEC-109: root's unit brings the stack up with {BROKER} {how}"
-        assert stack.ids().get("sandbox") in (before, None), "SEC-109: the sandbox service was started with it"
-    finally:
-        stack.sh(back)
-        stack.run("systemctl reset-failed claude-sandbox-stack.service; systemctl start claude-sandbox-stack.service")
-    assert "result" in stack.ask("stack.up"), "SEC-109: it does not come up once the directory is root's again"
-
-
-def test_STK_17_a_port_that_is_taken_is_named_with_its_service_and_what_has_it_goes_on(stack):
-    """STK-17: another program of the machine has the sandbox service's port of 127.0.0.1 as the stack is brought up: `stack.up` fails (no refusal), naming the port and the service; install.sh stops with that
-    message and exit status 1; what listens there goes on; it gone, the stack comes up. Another service's port, which the stack does not publish (STK-10), may be anybody's."""
+def test_STK_06_a_port_that_is_taken_fails_with_dockers_message_and_what_has_it_goes_on(stack):
+    """STK-06, STK-10: another program of the machine has the sandbox service's port of 127.0.0.1 as the stack is brought up: `stack.up` fails (no refusal) and install.sh stops with exit status 1, each with Docker's message, which has the port; what listens there goes on; it gone, the stack comes up, by root's own command as well. Another service's port, which the stack does not
+    publish, may be anybody's."""
     port, free = PORTS["sandbox"], PORTS["plugin-data"]
     taking = lambda unit, its: stack.sh(f"systemd-run --quiet --unit {unit} --uid {OTTO} python3 -c \"import socket, time; s = socket.create_server(('127.0.0.1', {its})); time.sleep(3600)\"")  # noqa: E731
     taken = lambda its: stack.until(lambda: stack.run(f"timeout 2 bash -c '</dev/tcp/127.0.0.1/{its}'").status == 0, 20)  # noqa: E731
@@ -825,12 +844,13 @@ def test_STK_17_a_port_that_is_taken_is_named_with_its_service_and_what_has_it_g
     try:
         assert taken(port)
         said = stack.ask("stack.up")
-        assert "error" in said and "refused" not in said and str(port) in said["error"] and "sandbox" in said["error"], f"STK-17: {said}"
+        assert "error" in said and "refused" not in said and str(port) in said["error"], f"STK-06: {said}"
         done = stack.install()
-        assert done.status == 1 and re.search(rf"❌ install\.sh: .*\b{port}\b", done.said), f"STK-17: exit status {done.status}\n{done.said[-1500:]}"
-        assert stack.sh("systemctl is-active cs-test-taken").strip() == "active", "STK-17: what had the port was ended"
+        assert done.status == 1 and re.search(rf"❌ install\.sh: .*\b{port}\b", done.said, re.S), f"STK-06: exit status {done.status}\n{done.said[-1500:]}"
+        assert stack.sh("systemctl is-active cs-test-taken").strip() == "active", "STK-06: what had the port was ended"
     finally:
         stack.run("systemctl stop cs-test-taken; systemctl reset-failed cs-test-taken")
+    assert stack.stack_up().status == 0, "STK-47: it does not come up once the port is free"
     stack.docker("rm", "--force", "claude-sandbox-plugin-data-1")
     taking("cs-test-beside", free)
     try:
@@ -866,7 +886,7 @@ def test_SVC_08_without_the_service_a_driver_is_told_where_to_look(stack):
     stack.docker("stop", there(stack, name)["Id"])
     try:
         said = pings(stack, name)[name]
-        assert f"{name}:{PORTS[name]}" in said and "systemctl status claude-sandbox-stack.service" in said and f"sudo journalctl -t claude-sandbox-{name}" in said and "--user" not in said, f"SVC-08: {said}"
+        assert f"{name}:{PORTS[name]}" in said and all(command in said for command in where_to_look(name)) and "systemctl" not in said, f"SVC-08: {said}"
     finally:
         assert "result" in stack.ask("stack.restart", container=name)
 
@@ -875,7 +895,7 @@ def test_SVC_08_without_the_service_a_driver_is_told_where_to_look(stack):
 
 @pytest.mark.parametrize("how", ["no compose file", "an older template", "no broker"])
 def test_STK_09_without_a_sound_broker_or_file_install_sh_stops_with_the_command_to_run(stack, how):
-    """STK-09: no compose file, one rendered from another version of the template, or no Docker broker: install.sh stops with exit status 1 and names `sudo DIR/install-host.sh --user NAME`, before
+    """STK-09: in a clone: no compose file, one rendered from another version of the template, or no Docker broker: install.sh stops with exit status 1 and names `sudo DIR/install-host.sh --user NAME`, before
     it builds an image or touches the stack."""
     change, back = {"no compose file": (f"mv {COMPOSE} /root/compose.yml", f"mv /root/compose.yml {COMPOSE}"),
                     "an older template": (f"sed -i.kept 's/^x-claude-sandbox-version:.*/x-claude-sandbox-version: 0/' {COMPOSE}", f"mv {COMPOSE}.kept {COMPOSE}"),
@@ -897,30 +917,48 @@ def test_STK_06_a_service_that_does_not_answer_within_60_s_is_named_with_where_t
     try:
         stack.ask("stack.restart", container="agent")
         done = stack.install()
-        assert done.status == 1 and "sudo journalctl -t claude-sandbox-agent" in done.said and "systemctl status claude-sandbox-stack.service" in done.said, \
+        assert done.status == 1 and all(command in done.said for command in where_to_look("agent")), \
             f"STK-06: exit status {done.status}\n{done.said[-2500:]}"
     finally:
         stack.sh(f"chmod 700 {kept(STATE)}/agent")
         stack.ask("stack.up")
 
 
-# --- STK-03: a boot ---------------------------------------------------------------------------------------------------------------------------------------------------------
+# --- STK-46: a boot, and a restart of Docker ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-def test_STK_03_after_a_boot_the_services_run_without_a_login_of_NAME(stack):
-    """STK-03, STK-29, INST-158, SEC-109: the machine boots anew, lingering off, and NAME logs in nowhere (their user manager does not run): root's unit is active and each container of the stack runs, with NAME's directories
-    mounted in it, not what Docker would find at their staged places before the unit ran, and the key of before; run.sh works without a login."""
+def by_docker_alone(stack, before: dict, when: str) -> None:
+    """STK-46: the very containers of before run again, started by Docker, and are ready within 120 s."""
+    all_run(stack, 120)
+    assert stack.ids() == before, f"STK-46: {when} there are other containers than before: {[n for n, i in stack.ids().items() if before.get(n) != i]}"
+    answering(stack)
+    only_the_brokers(stack, when)
+
+
+def test_STK_46_INST_158_after_a_restart_of_docker_each_container_runs_again_as_it_was_made(stack):
+    """STK-46, INST-158: Docker's service is started anew: each container of the stack is the one of before and runs, ready within 120 s of it, but for one that somebody had stopped, which stays so until the stack's command (STK-47), which starts it and touches no other."""
+    stack.docker("stop", "claude-sandbox-sweep-1")  # which no other container asks, so that each is ready without it
+    before, stopped = stack.ids(), json.loads(stack.docker("inspect", "claude-sandbox-sweep-1"))[0]["Id"]
+    stack.restart_docker()
+    all_run(stack, 120, but=("sweep",))
+    assert stack.ids() == before, "STK-46: other containers than before, or one that somebody had stopped"
+    since = {n: stack.service(n)["State"]["StartedAt"] for n in before}
+    assert (done := stack.stack_up()).status == 0, f"STK-47: {done.said[-1500:]}"
+    by_docker_alone(stack, {**before, "sweep": stopped}, "after a restart of Docker")
+    assert {n: stack.service(n)["State"]["StartedAt"] for n in before} == since, "STK-47: the command touched a container that ran"
+
+
+def test_STK_46_INST_158_after_a_boot_the_services_run_without_a_login_of_NAME(stack):
+    """STK-46, STK-29, INST-158: the machine boots anew, lingering off, and NAME logs in nowhere (their user manager does not run): each container of the stack is the one of before and runs, ready within 120 s of Docker's start, with NAME's directories mounted in it and the key of before; run.sh works without a login; there is no unit but the Docker broker's two."""
     stack.sh(f"echo of-now >{kept(STATE)}/plugin-data/kept; chown {UID}:{GID} {kept(STATE)}/plugin-data/kept")
     stack.sh(f"rm -f /var/lib/systemd/linger/{NAME}")
-    before, key = stack.sh("cat /proc/sys/kernel/random/boot_id; stat -c %Y /proc/1").split()[-1], service_key(stack)
+    before, booted, key = stack.ids(), stack.sh("stat -c %Y /proc/1").strip(), service_key(stack)
     try:
         stack_host.docker("restart", "--time", "60", stack.id, timeout=180)
-        assert stack.until(lambda: stack.run("systemctl is-active claude-sandbox-stack.service").said.strip() == "active", 120), \
-            f"STK-03: {stack.run('systemctl status claude-sandbox-stack.service docker.service --no-pager; journalctl -b -u claude-sandbox-stack --no-pager').said[-2500:]}"
-        assert stack.sh("stat -c %Y /proc/1").strip() != before, "the check itself: it did not boot"
+        assert stack.until(lambda: stack.run("docker version").status == 0, 120), "the check itself: Docker does not run"
+        assert stack.sh("stat -c %Y /proc/1").strip() != booted, "the check itself: it did not boot"
         assert "nina" not in stack.run("loginctl list-users --no-legend").said, "the check itself: NAME is logged in"
-        running = lambda: {n for n in stack.ids() if stack.service(n)["State"]["Running"]}  # noqa: E731
-        assert stack.until(lambda: running() == set(stack.services), 60), f"STK-03: after the boot {running()} run"
-        assert inside(stack, "plugin-data", "cat", f"{STATE}/plugin-data/kept") == "of-now\n", "STK-03: the service has not its directory"
+        by_docker_alone(stack, before, "after a boot")
+        assert inside(stack, "plugin-data", "cat", f"{STATE}/plugin-data/kept") == "of-now\n", "STK-46: the service has not its directory"
         assert service_key(stack) == key, "SVC-29: the key is another after a boot"
         listed = lambda: stack.run(f"cd / && {shlex.quote(stack.checkout)}/run.sh --list", user=NAME)  # noqa: E731
         assert stack.until(lambda: listed().status == 0, 60), f"INST-158: without a user session of NAME's run.sh says: {listed().said[-1500:]}"

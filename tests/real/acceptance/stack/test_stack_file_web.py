@@ -14,7 +14,7 @@ from acceptance import architecture as arch
 from acceptance.stack_stub import TEMPLATE, template_version
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
-STAGED, STATE = "/run/claude-sandbox-stack/", ".local/state/claude-sandbox"  # where root's program mounts what it opened; the state, in the home
+KEPT, STATE = "/var/lib/claude-sandbox/1001/", ".local/state/claude-sandbox"  # what root's program keeps of the stack, where it lies (STK-29); the state, in the home
 DRIVERS, WEBS = ("web", "orchestrator"), ("web", "web-server", "sign-in")
 NEW = ("orchestrator", *WEBS)
 SIGN_IN_IMAGE = r"(?:[\w.-]+/)?oauth2-proxy/oauth2-proxy(?::[\w.-]+)?@sha256:[0-9a-f]{64}"  # oauth2-proxy's own official one, by its digest (STK-35)
@@ -22,11 +22,13 @@ SIGN_IN_IMAGE = r"(?:[\w.-]+/)?oauth2-proxy/oauth2-proxy(?::[\w.-]+)?@sha256:[0-
 
 @pytest.fixture
 def file(host) -> dict:
-    """The compose file install-host.sh writes for `svc`, uid and gid 1001, its anchors resolved; `docker compose` itself reads it in test_stack_file.py."""
+    """The template as install-host.sh rendered it for `svc`, uid and gid 1001, which stays beside root's stack.py (ARCHITECTURE.md, The stack), its anchors resolved: the sign-in is in it, which root's program has in the compose file with its option alone. That one `docker compose` itself reads, in test_stack_file.py."""
     host.root()
     done = host.install_host("--network-range", "10.77.0.0/16")
     assert done.returncode == 0, done.stdout + done.stderr
-    return yaml.safe_load((host.compose / "compose.yml").read_text())
+    [rendered] = [p for p in host.broker.glob("*.yml") if "\nservices:\n" in p.read_text()] or [None]
+    assert rendered, f"STK-02: beside stack.py there is no template as install-host.sh rendered it: {sorted(p.name for p in host.broker.iterdir())}"
+    return yaml.safe_load(rendered.read_text())
 
 
 def of(file: dict, name: str) -> dict:
@@ -48,7 +50,7 @@ def binds(its: dict) -> list[dict]:
 # --- STK-30, STK-35: which, and from which image ---------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_30_STK_34_STK_35_each_runs_the_image_that_is_its_own(file):
-    """STK-42, STK-30, STK-02, STK-34, STK-35: the web driver and the orchestrator driver run the drivers' image, by a program of their own under /opt/claude-sandbox; the web server `claude-sandbox-web-server`; the sign-in oauth2-proxy's official image, named by its digest. Compose builds and fetches none of them by itself."""
+    """STK-42, STK-30, STK-02, STK-34, STK-35: the web driver and the orchestrator driver run the drivers' image, by a program of their own under /opt/claude-sandbox; the web server `claude-sandbox-web-server`; the sign-in oauth2-proxy's official image, named by its digest. Compose builds none; from a clone it asks no registry for the first three, and for the sign-in's only where the machine does not have it (STK-05)."""
     for name in DRIVERS:
         its = of(file, name)
         words = [*(its.get("entrypoint") or []), *(its.get("command") or [])]
@@ -56,7 +58,7 @@ def test_STK_30_STK_34_STK_35_each_runs_the_image_that_is_its_own(file):
     assert re.search(r"(^|/)claude-sandbox-web-server(?=$|[:@])", of(file, "web-server")["image"]), f"STK-34: {file['services']['web-server']['image']}"
     assert re.fullmatch(SIGN_IN_IMAGE, of(file, "sign-in")["image"]), f"STK-35: {file['services']['sign-in']['image']}"
     for name in NEW:
-        assert "build" not in file["services"][name] and file["services"][name].get("pull_policy") == "never", f"STK-35: {name}: {file['services'][name].get('pull_policy')}"
+        assert "build" not in file["services"][name] and file["services"][name].get("pull_policy") == ("missing" if name == "sign-in" else "never"), f"STK-05, STK-35: {name}: {file['services'][name].get('pull_policy')}"
 
 
 @pytest.mark.parametrize("name", NEW)
@@ -79,7 +81,7 @@ def test_SEC_124_a_driver_has_the_drivers_token_and_the_environment_file_and_no_
     """SEC-124, SEC-129, STK-14 (ARCHITECTURE.md, The stack): read-only, from root's places: the driver's token and the environment file, each at its place in the home, and nothing else: no key, no directory of the home, no socket."""
     found = binds(of(file, name))
     assert {v["target"] for v in found} == {f"/home/sandbox/{STATE}/driver.token", "/home/sandbox/.config/claude-sandbox/environment"}, f"SEC-124: {name} mounts {[v['target'] for v in found]}"
-    assert all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(STAGED) and v["bind"]["create_host_path"] is False for v in found), f"SEC-109: {found}"
+    assert all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(KEPT) and v["bind"]["create_host_path"] is False for v in found), f"SEC-109: {found}"
     assert not (named := [v["source"] for v in found if re.search("key|executor", v["source"])]), f"SEC-124: {named}"
 
 
@@ -95,7 +97,7 @@ def test_SEC_124_the_sign_in_has_its_own_files_alone_and_no_value_in_the_file(fi
     """SEC-124, STK-36: what the sign-in has mounted is from root's places, read-only, and neither a token, the service key, the environment file nor anything at a place in the home; none of its settings that hold a secret is in the file, the client's, the cookie's or a TLS key's."""
     its = of(file, "sign-in")
     found = binds(its)
-    assert found and all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(STAGED) and v["bind"]["create_host_path"] is False for v in found), f"SEC-109: {found}"
+    assert found and all(v["type"] == "bind" and v.get("read_only") is True and v["source"].startswith(KEPT) and v["bind"]["create_host_path"] is False for v in found), f"SEC-109: {found}"
     wrong = [v for v in found if re.search(r"/(service\.key|\w+\.token|environment)$", v["source"]) or v["target"].startswith(str(host.svc_home))]
     assert not wrong, f"SEC-124: {wrong}"
     said = json.dumps([its.get("environment"), its.get("command"), its.get("entrypoint"), its.get("labels")])
@@ -184,7 +186,7 @@ def also(value):
 
 
 def staged(name: str, target: str) -> dict:
-    return {"type": "bind", "source": STAGED + name, "target": target, "read_only": True, "bind": {"create_host_path": False}}
+    return {"type": "bind", "source": f"/var/lib/claude-sandbox/@UID@/{name}", "target": target, "read_only": True, "bind": {"create_host_path": False}}
 
 
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}

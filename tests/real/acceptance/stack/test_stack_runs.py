@@ -10,7 +10,7 @@ import shlex
 import pytest
 
 from acceptance import stack_host
-from acceptance.services import ADDRESSES, PORTS, addresses
+from acceptance.services import ADDRESSES, PORTS, addresses, where_to_look
 from acceptance.stack_host import GID, HOME_STATE, INSIDE, NAME, STATE, UID, Up, confined, images, kept, token
 from acceptance.stack_stub import RUNS_IMAGE
 from real.acceptance.stack.stack_runs import TOKEN, Runs, container, inside, lay_out, names, secret_of, token_of
@@ -278,6 +278,6 @@ def test_SVC_08_a_client_in_a_runs_containers_waits_30_s_and_says_where_to_look(
         done = host.run(shlex.join(["docker", "exec", "-i", name, "/opt/venv/bin/python", "-", which]), input=AWAY)
         assert done.status == 0, done.said
         took, said = json.loads(done.said)
-        assert took >= 25 and f"poll:{PORTS['poll']}" in said and "systemctl status claude-sandbox-stack.service" in said and "sudo journalctl -t claude-sandbox-poll" in said, f"SVC-08: after {took:.0f} s: {said}"
+        assert took >= 25 and f"poll:{PORTS['poll']}" in said and all(command in said for command in where_to_look("poll")), f"SVC-08: after {took:.0f} s: {said}"
     finally:
         assert "result" in host.ask("stack.restart", container="poll")

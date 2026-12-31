@@ -5,7 +5,8 @@
 
 It fetches the new images (but in a clone, whose ./install.sh builds them afterwards), stops and disables that unit, stops the two containers that have the agents' home copies, moves these within the
 sandbox's Docker volume from state/agent/homes to state/homes, deletes the unit, runs the install-host.sh beside it, which brings the containers up as they were set up, and then takes away what is left
-under /run/claude-sandbox-stack and the stamp of a timer of an earlier version. Runs that are open go on; the web UI is away for some seconds. Safe to run again, also after it was cut short: it does what is left.
+under /run/claude-sandbox-stack and the stamp of a timer of an earlier version. Runs that are open go on; the web UI is away for some seconds. Safe to run again, also after it was cut short between two of these steps: it does
+what is left. Containers that it left half made, killed while Docker Compose was at work, it names and leaves to you (README, Updates).
 Exit status 0 once every container runs and no systemd unit of the sandbox's is left but claude-sandbox-broker.socket and claude-sandbox-broker.service.
 
 It is deleted once every installation is moved over (MIG-27)."""
@@ -118,7 +119,7 @@ def main():
     parser.add_argument("--user", required=True, metavar="NAME", help="whose sandbox it is")
     user = the_user(parser.parse_args().user)
     before = UNITS_FILE.exists()
-    said("docker", "version", fails="Docker does not run")
+    said("docker", "version", fails="Docker does not run: start it (sudo systemctl start docker) and run this again")
     if before:
         homes(user)
     for image in new_images(user):
@@ -152,10 +153,10 @@ def main():
     until = time.monotonic() + 30  # systemd is a moment behind the unmounting
     while (left := units(user)) and time.monotonic() < until and all(name.endswith(".mount") for name in left):
         time.sleep(0.5)
-    compose = ("docker", "compose", "-f", stack.FILE)
-    down = sorted({*said(*compose, "config", "--services").split()} - {*said(*compose, "ps", "--services", "--status", "running").split()}) if stack.Stack().options(user.pw_uid) else []
+    root = stack.Stack()  # it counts none that a killed `docker compose up` left under another name, which Compose does (STK-47)
+    down = sorted(name for name, its in root.status()["containers"].items() if not its["running"]) if root.options(user.pw_uid) else []
     if down:
-        print(f"❌ not every container runs: {', '.join(down)}. Bring them up again with: sudo {COMMAND}\n   Where Docker still cannot start one of them: sudo docker rm -f <container>, and then that command.", file=sys.stderr)
+        print(f"❌ not every container runs: {', '.join(down)}. Bring them up again with: sudo {COMMAND}\n   Where Docker still cannot start one of them: sudo docker rm -f <container>, and then that command.\n   One that was cut short may have left containers under another name: the README says how to remove them (Updates).", file=sys.stderr)
     if left:
         print("❌ of the sandbox's systemd units there are left, which are none of this version's:\n   " + "\n   ".join(left), file=sys.stderr)
     if down or left:
@@ -169,5 +170,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (Stop, stack.Refused, OSError) as e:
+    except (Stop, stack.Refused, stack.DockerFailed, OSError) as e:
         sys.exit(f"❌ migrate-to-0.1.py: {e}")

@@ -40,6 +40,9 @@ A version is `<major>.<minor>.<bugfix>`. GitHub mails you the new ones if you wa
 **Where a container does not come up**, the command says why; give it again once that is mended. If the web UI's address was not there (a VPN's, after a boot), the web UI alone is down, and the command starts it once the address is.
 Where Docker still cannot start one of the containers: `sudo docker rm -f <container>`, and then the command. Nothing is lost with a container.
 
+**Where the command was killed** while it made containers anew, or `install-host.sh` or the migration script while it ran, some containers may be left under another name, `<id>_claude-sandbox-<name>-1`. The next run of the command takes them for right,
+the sandbox does not: it says of them that they do not run, and may start no run. Nothing removes them by itself. `sudo docker ps --all --filter name=_claude-sandbox-` shows them; `sudo docker rm -f <container>` removes each; then give the command again.
+
 Old images stay: `docker image prune` removes those that a bugfix replaced, `docker image prune -a --filter label=claude-sandbox.host-image` those of older minor versions too.
 
 **Whoever can write to the registry of the images** (`ghcr.io/ssvenb`) has their own code in the sandbox's containers with your next update, and with it all that these hold: the service key, the authentications with their secrets, the agents' logins.
@@ -57,7 +60,8 @@ services:
 sudo docker compose -f /etc/claude-sandbox/compose.yml -f /etc/claude-sandbox-images.yml up -d
 ```
 
-**From the version before 0.1.0** (which had a systemd unit for its containers) run, once, out of the new archive's folder or the updated clone, `sudo ./migrate-to-0.1.py --user NAME`. It runs `install-host.sh` itself and can be run again if it was cut short; open runs go on.
+**From the version before 0.1.0** (which had a systemd unit for its containers) run, once, out of the new archive's folder or the updated clone, `sudo ./migrate-to-0.1.py --user NAME`. It runs `install-host.sh` itself; open runs go on. It is safe to run again, also if it was cut short between two of its steps;
+killed while it made containers anew, it ends with an error until those under another name are removed, as above.
 In a clone run `./install.sh` after it.
 
 Then set it up in the web UI, whose address its driver's README says:

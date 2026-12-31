@@ -281,6 +281,17 @@ def test_a_docker_that_does_not_answer_is_said_and_holds_nothing_up(host):
     assert done.returncode == 0 and "Docker does not say its version" in done.stderr, done.stdout + done.stderr
 
 
+@pytest.mark.parametrize("state, status", [("inactive", 1), ("failed", 0)])
+def test_INST_146_a_docker_that_somebody_stopped_is_said_and_stops_it_before_the_address_range_and_one_that_failed_does_not(host, state, status):
+    host.root()
+    host.stub("docker", '[ "$1" = compose ]\n')
+    host.stub("systemctl", f'case "$*" in "show -p ActiveState --value docker.service") echo {state} ;; esac\n')
+    done = host.install_host()
+    assert done.returncode == status, done.stdout + done.stderr
+    assert ("sudo systemctl start docker" in done.stderr) is (state == "inactive") is ("address range" not in done.stdout)
+    assert state == "failed" or not host.broker.exists() and not calls(done, "systemctl start", "systemctl restart")
+
+
 def test_a_new_broker_is_restarted_onto(host):
     host.root()
     assert host.install_host().returncode == 0

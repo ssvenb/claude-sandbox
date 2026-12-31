@@ -115,7 +115,9 @@ else
 fi
 # Nothing but packages is changed yet: what stops it here leaves the host as it was (INST-145, INST-146).
 engine=$(docker version --format '{{.Server.Version}}' 2>/dev/null) || engine=
-if ! [[ "$engine" =~ ^[0-9]+ ]]; then
+if [ -z "$engine" ] && [ "$(systemctl show -p ActiveState --value docker.service 2>/dev/null)" = inactive ]; then
+  die "Docker does not run, and systemd does not say that it failed: somebody stopped it, so it is left so. Start it (sudo systemctl start docker) and run this again."
+elif ! [[ "$engine" =~ ^[0-9]+ ]]; then
   warn "Docker does not say its version, so whether it is Engine 28.0 or later, which the sandboxes need, is not checked: is it running (systemctl status docker)?"
 elif [ "${BASH_REMATCH[0]}" -lt 28 ]; then
   die "Docker Engine $engine is too old: the sandboxes need 28.0 or later. Upgrade it (https://docs.docker.com/engine/install/) and run this again."

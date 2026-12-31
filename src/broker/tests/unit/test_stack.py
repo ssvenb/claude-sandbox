@@ -21,7 +21,7 @@ import stack  # noqa: E402
 from support.standins import A_DRIVER, A_PUBLISHED_DRIVER as SHOWN, DRIVERS  # noqa: E402
 
 ME = os.getuid()
-OTHERS = {"without": [SHOWN], "flags": [], "images": {}, "authorities": "the authorities\n"}  # the options that most tests are not about
+OTHERS = {"without": [SHOWN], "flags": [], "authorities": "the authorities\n"}  # the options that most tests are not about
 TEMPLATE = Path(stack.__file__).with_name("compose.yml").read_text()
 
 DOCKER = r'''#!%s
@@ -67,54 +67,50 @@ for key, (status, out, err) in said.items():
 
 
 class World:
-    """The user's home, the stack's volume and root's file; `.says[word]` (status, stdout, stderr) of a docker command with that word; `.config` what Compose reads in the file."""
+    """The user's home, the stack's volume and root's files, the template rendered for this user with the stand-in drivers; `.says[word]` (status, stdout, stderr) of a docker command with that word."""
 
     def __init__(self, tmp):
         self.tmp, self.home, self.docker = tmp, tmp / "home", tmp / "bin/docker"
-        self.state, self.volume = self.home / ".local/state/claude-sandbox", tmp / "volume/_data"
-        self.state.mkdir(parents=True)
-        self.settings = self.home / ".config/claude-sandbox"
-        self.settings.mkdir(parents=True)
+        self.volume = tmp / "volume/_data"
+        self.home.mkdir()
         self.kept = tmp / "lib" / str(ME)  # where root keeps the keys and the options
-        self.kept.mkdir(parents=True)
-        self.key = self.kept / "service.key"
-        self.key.write_text("key")
-        self.environment = self.kept / "environment"
-        self.environment.write_text("SANDBOX_HOST_NAME=box\n")
-        (self.kept / "options.json").write_text(json.dumps({"certificates": {}, **OTHERS}))
-        (self.kept / "certificates").mkdir()
-        self.file = tmp / "etc/claude-sandbox/compose.yml"
-        self.file.parent.mkdir(parents=True, mode=0o755)
-        self.file.write_text("".join(f"{m[0]}\n" for m in stack.HANDS.finditer(TEMPLATE)) + f"x-claude-sandbox-version: 8\nx-claude-sandbox-registry: ghcr.io/ssvenb\nx-claude-sandbox-drivers: {json.dumps(stack.of_the_drivers(stack.manifests(DRIVERS)))}\n")
-        self.file.chmod(0o644)
-        for folder in (tmp, tmp / "etc", self.file.parent, tmp / "lib", self.kept):
+        (self.kept / "certificates").mkdir(parents=True)
+        self.key, self.environment = self.kept / "service.key", self.kept / "environment"
+        for name, text in {"service.key": "key", "environment": "SANDBOX_HOST_NAME=box\n", "options.json": json.dumps({"certificates": {}, **OTHERS}), "passwd": "its", "authorities.crt": OTHERS["authorities"]}.items():
+            (self.kept / name).write_text(text)
+        self.template, self.file = tmp / "root/compose.yml", tmp / "etc/claude-sandbox/compose.yml"
+        for file in (self.template, self.file):
+            file.parent.mkdir(parents=True, mode=0o755)
+        self.rendered()
+        self.file.write_text("# of before\n" + self.template.read_text())
+        self.file.chmod(0o600)
+        for folder in (tmp, tmp / "etc", self.file.parent, tmp / "lib", self.kept, self.template.parent):
             folder.chmod(0o755)
         self.docker.parent.mkdir()
         self.docker.write_text(DOCKER)
         self.docker.chmod(0o755)
-        self.config = {"services": {"agent": self.service("agent", 17811), "poll": self.service(None, 17816), "jobs": self.executor(),
-                                    SHOWN: {"image": "claude-sandbox-drivers", "user": f"{ME}:{os.getgid()}", "command": ["main.py"]}}}  # which OTHERS leaves out
-        self.taken = set()  # the ports another program listens at
         self.says, self.containers = {}, []
 
-    def bind(self, name, target, **more):
-        return {"type": "bind", "source": f"{stack.STAGE}/{name}", "target": target if target.startswith("/") else f"{api.HOME}/{target}", **more}
-
-    def executor(self):
-        return {"image": "claude-sandbox-runs", "user": f"{ME}:{os.getgid()}", "environment": {"HOME": api.HOME}, "volumes": [
-            self.bind("executor.token", "/run/stack/executor.token", read_only=True), self.bind("environment", "/run/stack/environment", read_only=True),
-            self.bind("certificates", "/run/stack/certificates", read_only=True)]}
-
-    def service(self, own, port):
-        return {"image": "claude-sandbox-services", "user": f"{ME}:{os.getgid()}", "environment": {"HOME": api.HOME}, "ports": [{"host_ip": "127.0.0.1", "published": str(port)}],
-                "volumes": [self.bind("service.key", ".local/state/claude-sandbox/service.key", read_only=True),
-                            *([self.bind(own, f".local/state/claude-sandbox/{own}")] if own else [])]}
+    def rendered(self, version="", user=ME):
+        """The template as install-host.sh leaves it, of a release's archive where there is a version."""
+        self.template.write_text(stack.render(TEMPLATE, user, os.getgid(), "10.77.0.0/16", version, DRIVERS))
+        self.template.chmod(0o644)
 
     def stack(self, uid=ME, **how):
-        (self.docker.parent / "says").write_text(json.dumps({
-            "version": (0, "28.0.4\n", ""), **self.says, "config": (0, json.dumps(self.config).replace("$", "$$"), "")}))
+        (self.docker.parent / "says").write_text(json.dumps({"version": (0, "28.0.4\n", ""), **self.says}))
         (self.docker.parent / "containers").write_text(json.dumps(self.containers))
-        return stack.Stack(uid, **{"kept": str(self.tmp / "lib"), "file": str(self.file), "stage": str(self.tmp / "stage"), "docker": str(self.docker), "owner": ME, "top": str(self.tmp), "binding": False, **how})
+        return stack.Stack(uid, **{"kept": str(self.tmp / "lib"), "file": str(self.file), "template": str(self.template), "docker": str(self.docker), "owner": ME, "top": str(self.tmp), **how})
+
+    def told(self) -> dict:
+        """The containers of the compose file as it is now, as Docker Compose reads it."""
+        import yaml
+        text = self.file.read_text()
+        assert "${" not in text.replace("$$", "") and not re.search("@[A-Z_]+@", text), "STK-02: something in it is still to be said"
+        return yaml.safe_load(text.replace("$$", "$"))["services"]
+
+    def mounted(self) -> dict:
+        """{container: what of its label has Compose make it anew, where a file of root's is another}"""
+        return {name: its["labels"]["claude-sandbox.mounted"] for name, its in self.told().items() if "claude-sandbox.mounted" in its["labels"]}
 
     def there(self) -> list:
         """The containers there are after what was done, by name."""
@@ -135,10 +131,8 @@ def container(name, running=True, cid=None, **labels):
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch):
-    world = World(tmp_path)
-    monkeypatch.setattr(stack, "in_use", lambda address, port: port in world.taken)  # whatever this machine has at them
-    return world
+def world(tmp_path):
+    return World(tmp_path)
 
 
 def refused(fn, kind=api.Refused) -> str:
@@ -154,8 +148,8 @@ def test_STK_02_STK_40_the_file_is_the_users_by_their_ids_and_names_no_home_of_t
     text = stack.render(TEMPLATE, "1234", "1235", "10.77.0.0/16", drivers=DRIVERS)
     found = yaml.safe_load(text)
     agent = found["services"]["agent"]
-    assert agent["user"] == "1234:1235" and agent["environment"]["HOME"] == "/home/sandbox" and not re.search("@[A-Z]+@", text)
-    assert [v["target"] for v in agent["volumes"]][-1] == "/home/sandbox/.local/state/claude-sandbox/agent"
+    assert agent["user"] == "1234:1235" and agent["environment"]["HOME"] == "/home/sandbox" and set(re.findall("@[A-Z_]+@", text)) == {"@LOG_LEVEL@", "@MOUNTED_FILES@"}
+    assert [v["target"] for v in agent["volumes"]][-2:] == ["/home/sandbox/.local/state/claude-sandbox/agent", "/home/sandbox/.local/state/claude-sandbox/agent/homes"]
     assert {name: n["ipam"]["config"][0]["subnet"] for name, n in found["networks"].items()} == {"services": "10.77.255.240/28", "pages": "10.77.255.224/28", "signed": "10.77.255.208/28", "front": "10.77.255.192/28"}
     assert found["services"][SHOWN]["command"][-1] == "10.77.255.224/28", "the driver is told another network than the one it shares with its server"
     assert found["x-claude-sandbox-version"] >= 1
@@ -175,6 +169,24 @@ def test_SVC_11_SEC_94_the_directory_above_a_services_own_is_the_users_and_nobod
     state = "/home/sandbox/.local/state/claude-sandbox"
     assert all(f"{state}:uid=1234,gid=1235,mode=0500" in services[n]["tmpfs"] and "/tmp" in services[n]["tmpfs"] for n in api.SERVICES)
     assert f"{state}/agent:uid=1234,gid=1235,mode=0500" in services["sandbox"]["tmpfs"]
+
+
+@pytest.mark.parametrize("version, tag, asked", [("", "", "never"), ("0.1.0", "0.1", "always"), ("12.3.45", "12.3", "always")])
+def test_STK_05_a_releases_images_are_named_by_its_minor_and_a_clones_alone(version, tag, asked):
+    """The sign-in's by its digest either way, fetched only where the machine has it not."""
+    import yaml
+    services = yaml.safe_load(stack.render(TEMPLATE, "1234", "1235", "10.77.0.0/16", version, DRIVERS))["services"]
+    sign_in = services.pop("sign-in")
+    assert "@sha256:" in sign_in["image"] and not sign_in["image"].startswith("ghcr.io/ssvenb") and sign_in["pull_policy"] == "missing"
+    assert {s["pull_policy"] for s in services.values()} == {asked}
+    names = {s["image"] for s in services.values()}
+    assert {n.rpartition("/")[2].partition(":")[0] for n in names} == {"claude-sandbox-services", "claude-sandbox-runs", "claude-sandbox-drivers", "claude-sandbox-web-server"}
+    assert all(n == (f"ghcr.io/ssvenb/{n.rpartition('/')[2].partition(':')[0]}:{tag}" if version else n.partition(":")[0]) and (version or "/" not in n) for n in names)
+
+
+@pytest.mark.parametrize("version", ["0.1", "main", "0.1.0\n  x: y", "0.1.0-rc.1"])
+def test_STK_05_what_is_no_version_of_a_release_is_refused(version):
+    refused(lambda: stack.render(TEMPLATE, "1234", "1235", "10.77.0.0/16", version, DRIVERS))
 
 
 def test_STK_02_no_file_is_made_for_root():
@@ -228,7 +240,7 @@ def checkout(folder, shown=None, other=None):
 
 
 def rendering(template):
-    return subprocess.run([sys.executable, "-I", "-B", stack.__file__, "render", str(template), "1000", "1000", "10.77.0.0/16"], capture_output=True, text=True, check=False)
+    return subprocess.run([sys.executable, "-I", "-B", stack.__file__, "render", str(template), "1000", "1000", "10.77.0.0/16", ""], capture_output=True, text=True, check=False)
 
 
 @pytest.mark.parametrize("shown, other, says", REFUSED.values(), ids=REFUSED)
@@ -270,68 +282,79 @@ def test_SEC_108_a_file_that_is_not_roots_is_refused(world):
 
 def test_SEC_108_another_users_stack_is_refused(world):
     assert "another user's" in refused(world.stack(uid=ME + 1).up)
-    world.config["services"]["poll"]["user"] = "0:0"
-    assert "no ordinary user" in refused(world.stack().up)
+    for file in (world.template, world.file):
+        file.write_text(file.read_text().replace(f'"{ME}:{os.getgid()}"', '"0:0"'))
+        assert "no ordinary user" in refused(world.stack().up)
     assert world.calls() == []
+
+
+@pytest.mark.parametrize("wrong", ["a link", "others' to write", "none"])
+def test_SEC_108_a_template_that_is_not_roots_alone_is_refused_and_the_file_stays(world, wrong):
+    before = world.file.read_text()
+    if wrong == "others' to write":
+        world.template.chmod(0o646)
+    else:
+        world.template.rename(world.tmp / "aside")
+        if wrong == "a link":
+            world.template.symlink_to(world.tmp / "aside")
+    refused(world.stack().up)
+    assert world.file.read_text() == before and world.calls() == []
 
 
 # --- up, restart, status ---------------------------------------------------------------------------------
 
-def test_STK_08_up_is_composes_with_roots_file_and_nothing_of_the_callers(world, monkeypatch):
+@pytest.mark.parametrize("version, pull", [("", []), ("0.1.0", ["--pull", "missing"])])
+def test_STK_08_STK_06_up_is_composes_with_roots_file_alone_and_no_update(world, monkeypatch, version, pull):
+    """Of a release an image is fetched only where the machine has it not; a clone's are never asked for, as the file says."""
     for name in ("COMPOSE_FILE", "DOCKER_HOST", "COMPOSE_PROJECT_NAME", "CLAUDE_SANDBOX_LOG"):
         monkeypatch.setenv(name, "planted")
+    world.rendered(version)
     world.stack().up()
     [(argv, env, cwd)] = world.calls()
-    assert argv == ["compose", "--project-name", "claude-sandbox", "--project-directory", str(world.file.parent), "--file", str(world.file), "--file", f"{world.tmp}/stage/options.yml",
-                    "up", "--detach", "--no-build", "--pull", "never", "--remove-orphans"]
-    assert set(env) - {"LC_CTYPE"} == {"PATH", "HOME", "LANG", "DOCKER_CLI_HINTS", "CLAUDE_SANDBOX_LOG", "CLAUDE_SANDBOX_MOUNTED_AGENT", "CLAUDE_SANDBOX_MOUNTED_POLL", "CLAUDE_SANDBOX_MOUNTED_JOBS"} and env["CLAUDE_SANDBOX_LOG"] == "" and cwd == "/"
+    assert argv == ["compose", "--file", str(world.file), "up", "--detach", "--quiet-pull", *pull, "--remove-orphans"]
+    assert set(env) - {"LC_CTYPE"} == {"PATH", "HOME", "LANG", "DOCKER_CLI_HINTS"} and cwd == "/"
+    assert world.file.stat().st_mode & 0o777 == 0o600 and [f.name for f in world.file.parent.iterdir()] == ["compose.yml"]
+    world.stack().restart("poll")
+    assert world.calls()[-1][0] == [*argv[:-1], "--no-deps", "--force-recreate", "poll"]
 
 
 @pytest.mark.parametrize("text, level", [("CLAUDE_SANDBOX_LOG=debug\n", "debug"), ("CLAUDE_SANDBOX_LOG=$(evil)\n", ""), ("CLAUDE_SANDBOX_LOG=debug\nCLAUDE_SANDBOX_LOG=x\n", ""),
                                          ("X=CLAUDE_SANDBOX_LOG=debug\nCLAUDE_SANDBOX_LOG=debug more\n", "")])
-def test_SVC_07_of_the_users_environment_file_the_word_debug_alone_reaches_compose(world, text, level):
-    world.environment.write_text(text)
+def test_SVC_07_INST_95_of_the_users_environment_file_the_word_debug_alone_is_in_the_compose_file(world, text, level):
+    world.environment.write_text(f"SECRET=of-nina\n{text}")
     world.stack().up()
-    assert world.calls()[0][1]["CLAUDE_SANDBOX_LOG"] == level
+    assert {(s["environment"]["CLAUDE_SANDBOX_LOG"], s["labels"]["claude-sandbox.log"]) for n, s in world.told().items() if n in api.SERVICES} == {(level, level)}
+    assert "of-nina" not in world.file.read_text() + json.dumps(world.calls())
 
 
 def test_STK_08_restart_is_of_one_container_of_the_file(world):
-    world.stack().restart("poll")
-    assert world.calls()[0][0][-7:] == ["--detach", "--no-build", "--pull", "never", "--no-deps", "--force-recreate", "poll"]
-    assert "no container 'sandbox' (it has: agent, jobs, poll)" in refused(lambda: world.stack().restart("sandbox")) and len(world.calls()) == 1
+    world.stack().up()
+    assert "no container 'a-server' (it has: a-driver, agent," in refused(lambda: world.stack().restart("a-server")) and len(world.calls()) == 1
 
 
 def test_STK_08_status_says_of_each_container_what_docker_does_and_of_the_options_no_secret(world):
     """Ready: it runs, and its health check says so."""
-    (world.kept / "options.json").write_text('{"certificates": {"a.crt": "YQ=="}}')
+    world.stack().up()
     world.containers = [container("claude-sandbox-agent-1"), container("claude-sandbox-poll-1"), container("claude-sandbox-jobs-1", running=False)]
     for c, health in zip(world.containers, ("healthy", "starting", "healthy")):
         c["State"]["Health"] = {"Status": health}
     its = {"since": "2026-12-25T10:00:00Z", "image": "sha256:1"}
-    assert world.stack().status() == {"template": 8, "docker": "28.0.4", "options": {"certificates": {"a.crt": "YQ=="}}, "containers": {
-        "agent": {"running": True, "ready": True, **its}, "poll": {"running": True, "ready": False, **its}, "jobs": {"running": False, "ready": False, **its}}}
-    (world.kept / "options.json").unlink()
-    world.containers = []
     said = world.stack().status()
-    assert said["options"] == {} and said["containers"]["agent"] == {"running": False, "ready": False, "since": None, "image": None}
+    assert (said["template"], said["docker"], said["options"]) == (int(stack.VERSION.search(TEMPLATE)[1]), "28.0.4", {"certificates": {}, **OTHERS})
+    assert set(said["containers"]) == {*api.SERVICES, "jobs", "sweep", A_DRIVER}, "those of a driver that is left out are none of it"
+    assert {n: said["containers"][n] for n in ("agent", "poll", "jobs", "sweep")} == {"agent": {"running": True, "ready": True, **its}, "poll": {"running": True, "ready": False, **its}, "jobs": {"running": False, "ready": False, **its},
+                                                                                       "sweep": {"running": False, "ready": False, "since": None, "image": None}}
 
 
-def test_STK_17_a_port_that_is_taken_is_named_before_anything_is_changed(world):
-    world.taken = {17816}
-    said = refused(world.stack().up, api.DockerFailed)
-    assert "port 17816 of 127.0.0.1, the poll container's, is taken" in said and world.calls() == []
-    world.containers = [container("claude-sandbox-poll-1")]
-    world.stack().up()  # it is its own container that has it
-
-
-def test_STK_17_a_port_is_in_use_while_a_program_listens_at_it():
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        assert stack.in_use("127.0.0.1", s.getsockname()[1])
+@pytest.mark.parametrize("err, said", [("Error response from daemon: failed to bind host port 127.0.0.1:17810/tcp: address already in use", "failed to bind host port 127.0.0.1:17810/tcp"), ("a\nb\nc\nd\ne\nf", "b\nc\nd\ne\nf")])
+def test_STK_06_what_compose_fails_with_is_said(world, err, said):
+    world.says["up"] = (1, "", err)
+    assert said in refused(world.stack().up, api.DockerFailed)
 
 
 # --- whose a container is (SEC-121) -------------------------------------------------------------------------
 
-# What has the project's label and is none of the stack's. Measured with Compose 5.8.1: beside the first two it leaves the agent service's own container made and not started, with status 0; at the next two `up` fails for good.
+# What has the project's label and is none of the stack's.
 STRANGERS = {"another number than its name's": container("claude-sandbox-agent-2", container_number="1"), "number 0": container("claude-sandbox-agent-0"), "number 0 in its label alone": container("claude-sandbox-agent-2", container_number="0"),
              "number 00": container("claude-sandbox-agent-00"), "a zero in front": container("claude-sandbox-agent-01"),
              "a one-off under a service's name": container("claude-sandbox-agent-1", oneoff="True"), "without a hash": container("claude-sandbox-agent-1", config_hash=None),
@@ -342,49 +365,22 @@ STRANGERS = {"another number than its name's": container("claude-sandbox-agent-2
 
 @pytest.mark.parametrize("which", STRANGERS)
 @pytest.mark.parametrize("running", [True, False])
-def test_SEC_121_what_has_the_projects_label_alone_is_removed_before_compose_is_asked_and_never_counted(world, which, running):
+def test_SEC_121_what_has_the_projects_label_alone_is_never_counted_and_never_touched(world, which, running):
+    world.stack().up()
     stranger = {**STRANGERS[which], "Id": "stranger", "State": {**STRANGERS[which]["State"], "Running": running}}
     own = [container(f"claude-sandbox-{n}-1") for n in ("agent", "poll") if f"/claude-sandbox-{n}-1" != stranger["Name"]]
-    others = [container("widget-agent-1", project="widget"), container("claude-sandbox-agent-3", project=None)]
-    world.containers = [stranger, *own, *others]
-    assert {n: s["running"] for n, s in world.stack().status()["containers"].items()} == {**{n: f"/claude-sandbox-{n}-1" != stranger["Name"] for n in ("agent", "poll")}, "jobs": False}
-    assert world.calls("rm") == [], "it is asked about, and nothing is changed"
+    world.containers = [stranger, *own, container("widget-agent-1", project="widget"), container("claude-sandbox-agent-3", project=None)]
+    said = world.stack().status()["containers"]
+    assert {n: said[n]["running"] for n in ("agent", "poll", "jobs")} == {**{n: f"/claude-sandbox-{n}-1" != stranger["Name"] for n in ("agent", "poll")}, "jobs": False}
     for op in (lambda s: s.up(), lambda s: s.restart("poll")):
         op(world.stack())
-        assert world.there() == [c["Name"][1:] for c in (*own, *others)]
-    done = [c[0][0] if c[0][0] != "compose" else c[0][-1] if "config" not in c[0] else "" for c in world.calls("rm") + world.calls("up")]
-    assert done == ["rm", "rm", "--remove-orphans", "poll"] and [c[0] for c in world.calls("rm")] == [["rm", "--force", "stranger"]] * 2
-    every = [json.loads(line)[0] for line in (world.docker.parent / "calls").read_text().splitlines()]
-    assert every.index(["rm", "--force", "stranger"]) < next(n for n, c in enumerate(every) if "up" in c)
+    assert len(world.there()) == len(world.containers) and world.calls("rm") + world.calls("stop") == []
 
 
-def test_SEC_121_of_two_that_pass_for_one_services_the_first_stays(world):
-    """A service has one container: as Compose is to make it anew, a second that is as the new file has it already would stay in its place."""
+def test_SEC_121_of_two_that_pass_for_one_services_the_first_by_its_number_counts(world):
+    world.stack().up()
     world.containers = [container("claude-sandbox-agent-10"), container("claude-sandbox-agent-2"), container("claude-sandbox-agent-1", running=False)]
     assert world.stack().status()["containers"]["agent"]["running"] is False
-    world.stack().up()
-    assert world.there() == ["claude-sandbox-agent-1"]
-
-
-def test_SEC_121_one_that_cannot_be_removed_stops_it_before_compose_changes_anything(world, monkeypatch):
-    monkeypatch.setattr(stack.time, "sleep", lambda s: None)
-    world.containers = [container("mine", cid="stuck1"), container("claude-sandbox-poll-1")]
-    for op in (lambda s: s.up(), lambda s: s.restart("agent")):
-        said = refused(lambda: op(world.stack()), api.DockerFailed)
-        assert "the container mine, which has the label of the services' stack, could not be removed: Error response" in said
-    assert world.calls() == [] and "claude-sandbox-poll-1" in world.there()
-
-
-def test_STK_03_NET_07_one_that_does_not_run_and_was_on_a_network_that_is_gone_is_made_anew(world):
-    """Regression: Docker starts it no more ("network … not found"), and the whole stack failed to come up. One that runs is left, and so is one whose networks are all there or that never had one."""
-    def on(name, running, *ids):
-        return {**container(name, running=running), "NetworkSettings": {"Networks": {f"n{i}": {"NetworkID": i} for i in ids}}}
-    world.says["ls"] = (0, "there\n", "")
-    world.containers = [on("claude-sandbox-agent-1", False, "there", "gone"), on("claude-sandbox-poll-1", False, "there", ""), on("claude-sandbox-jobs-1", True, "gone")]
-    world.stack().restart("poll")
-    assert len(world.there()) == 3, "STK-08: a restart touches no other"
-    world.stack().up()
-    assert world.there() == ["claude-sandbox-poll-1", "claude-sandbox-jobs-1"] and len(world.calls("up")) == 2
 
 
 def test_a_container_that_goes_while_it_is_looked_at_fails_nothing(world, monkeypatch):
@@ -402,141 +398,65 @@ def test_a_container_that_goes_while_it_is_looked_at_fails_nothing(world, monkey
 
 # --- Docker's restart (INST-15, INST-151) ----------------------------------------------------------------------
 
-@pytest.fixture
-def unit(world, monkeypatch):
-    """Root's unit: `.did`, each (what systemctl was asked, the containers there then); `.fails` why it does not."""
-    class Unit:
-        did, fails = [], ""
-
-        def __call__(self, what):
-            self.did.append((what, world.there()))
-            return self.fails
-    unit = Unit()
-    unit.did = []
-    monkeypatch.setattr(stack.Stack, "systemctl", staticmethod(unit))
-    return unit
-
-
 OWN = [container("claude-sandbox-agent-1"), container("claude-sandbox-poll-1", running=False)]
 
 
-def test_INST_151_the_services_make_way_and_are_brought_back_by_roots_unit(world, unit):
-    """Each told to end and removed, its unit stopped first, so that Docker's coming back brings none up; what has the project's label and has ended goes too, since the package counts it; somebody's that has ended stays."""
+def test_INST_151_the_services_are_told_to_end_and_removed_where_that_is_asked_for_and_nobody_elses(world):
     world.containers = [*OWN, container("mine", running=False), container("somebodys", running=False, project=None)]
-    names = [c["Name"][1:] for c in world.containers]
-    s = world.stack()
-    assert s.make_way() is True and world.there() == ["somebodys"]
-    assert unit.did == [("stop", names)] and len(world.calls("stop")) == 1
-    s.back()
-    assert unit.did[1:] == [("start", ["somebodys"])]
-    s.back()
-    assert len(unit.did) == 2, "once"
+    assert world.stack().make_way() is True and len(world.there()) == 4 and world.calls("rm") + world.calls("stop") == []
+    assert world.stack().make_way(remove=True) is True and world.there() == ["mine", "somebodys"]
+    ids = ["id-of-claude-sandbox-poll-1", "id-of-claude-sandbox-agent-1"]
+    assert [c[0] for c in world.calls("stop") + world.calls("rm")] == [["stop", *ids], ["rm", "--force", *ids]]
 
 
 @pytest.mark.parametrize("other", [container("sandbox-0a1b2c", project=None), STRANGERS["another name"]], ids=["a run's", "one with the project's label alone"])
-def test_INST_15_beside_any_other_container_that_runs_nothing_is_touched(world, unit, other):
+def test_INST_15_beside_any_other_container_that_runs_nothing_is_touched(world, other):
     world.containers = [*OWN, other]
-    s = world.stack()
-    assert s.make_way() is False
-    s.back()
-    assert unit.did == [] and len(world.there()) == 3 and world.calls("rm") + world.calls("stop") == []
+    assert world.stack().make_way() is False and world.stack().make_way(remove=True) is False
+    assert len(world.there()) == 3 and world.calls("rm") + world.calls("stop") == []
 
 
-def test_INST_15_one_that_was_started_while_the_services_made_way_holds_it_back_and_they_are_brought_back(world, unit, monkeypatch):
+def test_INST_15_one_that_was_started_while_the_services_were_removed_holds_it_back(world, monkeypatch):
     world.containers = OWN
-    s, real = world.stack(), stack.Stack.rid
+    s, real = world.stack(), stack.Stack.run
 
-    def rid(self, listed):
-        real(self, listed)
-        (world.docker.parent / "containers").write_text(json.dumps([container("sandbox-0a1b2c", project=None)]))
-    monkeypatch.setattr(stack.Stack, "rid", rid)
-    assert s.make_way() is False
-    s.back()
-    assert [what for what, _ in unit.did] == ["stop", "start"]
-
-
-def test_INST_151_what_did_not_come_back_is_brought_back_by_the_next_run(world, unit):
-    """Docker down after its restart, or a run that was ended: the note of it outlives the process."""
-    world.containers = OWN
-    assert world.stack().make_way() is True
-    unit.fails = "Job for claude-sandbox-stack.service failed."
-    world.containers = []
-    assert unit.fails in refused(world.stack().back, api.DockerFailed)
-    unit.fails = ""
-    world.stack().back()
-    assert [what for what, _ in unit.did] == ["stop", "start", "start"]
+    def run(self, argv, *more):
+        said = real(self, argv, *more)
+        if argv[0] == "rm":
+            (world.docker.parent / "containers").write_text(json.dumps([container("sandbox-0a1b2c", project=None)]))
+        return said
+    monkeypatch.setattr(stack.Stack, "run", run)
+    assert s.make_way(remove=True) is False
 
 
-def test_INST_151_the_note_is_made_before_the_first_is_ended(world, unit, monkeypatch):
-    monkeypatch.setattr(stack.time, "sleep", lambda s: None)
-    world.containers = [container("claude-sandbox-agent-1", cid="stuck1")]
-    refused(world.stack().make_way, api.DockerFailed)
-    world.stack().back()
-    assert [what for what, _ in unit.did] == ["stop", "start"]
-
-
-def test_INST_150_INST_154_a_docker_that_somebody_stopped_is_not_started_for_the_services_and_the_next_run_brings_them_back(world, unit, monkeypatch):
-    """Regression: root's unit needs Docker, so to start the one was to start the other."""
-    world.containers = OWN
-    assert world.stack().make_way() is True
-    monkeypatch.setattr(stack.Stack, "stopped", staticmethod(lambda: True))
-    assert "somebody stopped it" in refused(world.stack().back, api.DockerFailed)
-    assert [what for what, _ in unit.did] == ["stop"]
-    monkeypatch.setattr(stack.Stack, "stopped", staticmethod(lambda: False))
-    world.stack().back()
-    assert [what for what, _ in unit.did] == ["stop", "start"]
-
-
-@pytest.mark.parametrize("state, stopped", [("inactive", True), ("failed", False), ("active", False), ("activating", False), (None, False)])
-def test_INST_150_somebody_stopped_a_docker_that_is_down_without_having_failed(tmp_path, monkeypatch, state, stopped):
-    if state:
-        (tmp_path / "systemctl").write_text(f'#!/bin/sh\n[ "$*" = "show -p ActiveState --value docker.service" ] && echo {state}\n')
-        (tmp_path / "systemctl").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:/bin" if state else str(tmp_path))
-    assert stack.Stack.stopped() is stopped
-
-
-def test_INST_150_a_docker_that_does_not_run_has_no_container_that_holds_back(world, unit):
+def test_INST_150_a_docker_that_does_not_run_has_no_container_that_holds_back(world):
     world.says["version"] = (1, "", "Cannot connect to the Docker daemon")
-    assert world.stack().make_way() is True and unit.did == []
+    assert world.stack().make_way(remove=True) is True
 
 
-def test_INST_15_with_no_container_at_all_the_look_at_them_is_the_last_thing_asked(world, unit):
-    assert world.stack().make_way() is True and unit.did == []
+def test_INST_15_with_no_container_at_all_the_look_at_them_is_the_last_thing_asked(world):
+    assert world.stack().make_way(remove=True) is True
     assert [json.loads(line)[0][0] for line in (world.docker.parent / "calls").read_text().splitlines()][-1] == "ps"
 
 
-def test_what_the_programs_words_do(world, monkeypatch):
+def test_what_the_programs_words_do(monkeypatch):
     """make-way's answer is its exit status; what goes wrong is said, with status 1, so that nothing is restarted."""
+    asked = []
     for answer, status in ((True, 0), (False, 1), (api.DockerFailed("no"), "claude-sandbox's stack: no")):
-        def make_way(self, answer=answer):
+        def make_way(self, remove=False, answer=answer):
+            asked.append(remove)
             if isinstance(answer, Exception):
                 raise answer
             return answer
         monkeypatch.setattr(stack.Stack, "make_way", make_way)
-        with pytest.raises(SystemExit) as e:
-            stack.main(["make-way"])
-        assert e.value.code == status
-
-
-@pytest.mark.parametrize("err, said", [
-    ("Error response from daemon: driver failed: failed to bind host port 127.0.0.1:{port}/tcp: address already in use", "port {port} of 127.0.0.1, the agent container's, is taken"),
-    ("Error response from daemon: Bind for 127.0.0.1:{port} failed: port is already allocated", "port {port} of 127.0.0.1, the agent container's, is taken"),
-    ("Error response from daemon: No such image: claude-sandbox-runs:latest", "there is no image claude-sandbox-runs yet: run ./install.sh"), ("a\nb\nc\nd\ne\nf", "b\nc\nd\ne\nf")])
-def test_what_compose_fails_with_is_said_in_words(world, err, said):
-    port = world.config["services"]["agent"]["ports"][0]["published"]
-    world.says["up"] = (1, "", err.format(port=port))
-    assert refused(world.stack().up, api.DockerFailed).startswith(said.format(port=port))
-
-
-# --- the mounts (SEC-109) ----------------------------------------------------------------------------------
-
-def test_SEC_109_what_the_file_mounts_from_elsewhere_or_root_does_not_keep_stops_it(world):
-    key = world.config["services"]["poll"]["volumes"][0]
-    for source, said in (("/etc/passwd", "/etc/passwd, which is not under"), (f"{stack.STAGE}/other.key", "other.key is missing among what root keeps")):
-        key["source"] = source
-        assert said in refused(world.stack().up)
-    assert world.calls() == []
+        for words in (["make-way"], ["make-way", "remove"]):
+            with pytest.raises(SystemExit) as e:
+                stack.main(words)
+            assert e.value.code == status
+    assert asked == [False, True] * 3
+    for words in ([], ["up"], ["back"], ["make-way", "x"]):
+        with pytest.raises(SystemExit, match="usage: "):
+            stack.main(words)
 
 
 # --- the keys (STK-29, SVC-29, SEC-99, SEC-125) --------------------------------------------------------------
@@ -575,8 +495,8 @@ def test_SEC_99_a_token_that_is_missing_or_another_keys_is_made_anew_and_the_key
 
 def test_STK_29_a_container_restarted_by_itself_makes_no_key_that_the_others_would_not_have(world):
     world.key.unlink()
-    assert "service.key is missing among what root keeps of the stack: run ./install.sh" in refused(lambda: world.stack().restart("poll"))
-    assert not world.key.exists() and world.calls() == []
+    world.stack().restart("poll")
+    assert not world.key.exists()
 
 
 def test_SEC_125_the_token_is_the_drivers_and_docker_is_not_asked_for_it(world):
@@ -589,33 +509,22 @@ def test_SEC_125_the_token_is_the_drivers_and_docker_is_not_asked_for_it(world):
 
 def test_SEC_124_no_key_and_no_token_is_in_what_compose_is_told(world):
     world.stack().up()
-    said = (world.docker.parent / "calls").read_text() + (world.tmp / "stage/options.yml").read_text() + json.dumps(world.stack().status())
+    said = (world.docker.parent / "calls").read_text() + world.file.read_text() + json.dumps(world.stack().status())
     assert not [name for name in ("driver", "executor") if signed(b"key", name).rpartition(".")[2] in said]
 
 
 # --- the stack's volume (STK-21, STK-22, SEC-128) -----------------------------------------------------------
 
-def test_STK_21_the_volume_is_made_where_it_is_missing_with_its_owners_label_and_is_never_named_to_compose(world):
-    world.stack().up()
-    world.stack().restart("agent")
-    every = [json.loads(line)[0] for line in (world.docker.parent / "calls").read_text().splitlines()]
-    made = ["volume", "create", "--label", f"claude-sandbox.owner={ME}", f"claude-sandbox-{ME}"]
-    assert [c for c in every if c[0] == "volume"] == [made, ["volume", "inspect", "--format", "{{.Mountpoint}}", f"claude-sandbox-{ME}"]] * 2
-    assert not [c for c in every if c[0] == "compose" and f"claude-sandbox-{ME}" in " ".join(c)]
-    assert world.volume.stat().st_mode & 0o777 == 0o700
-
-
-def test_STK_21_SVC_10_a_directory_of_a_services_is_made_in_the_volume_the_users_alone_and_one_there_is_kept(world, mounted):
-    (world.state / "agent").mkdir()
-    (world.state / "agent/of-the-home").touch()
+def test_STK_21_the_volume_is_made_where_it_is_missing_with_its_owners_label_and_the_users_own_directories(world):
     old = os.umask(0o002)
     try:
-        world.stack(binding=True).up()
+        world.stack().up()
     finally:
         os.umask(old)
+    assert [c[0] for c in world.calls("volume")] == [["volume", "create", "--label", f"claude-sandbox.owner={ME}", f"claude-sandbox-{ME}"], ["volume", "inspect", "--format", "{{.Mountpoint}}", f"claude-sandbox-{ME}"]]
+    assert world.volume.stat().st_mode & 0o777 == 0o700 and not list(world.home.iterdir())
     made = {str(p.relative_to(world.volume)): (p.stat().st_mode & 0o777, p.stat().st_uid) for p in world.volume.rglob("*")}
-    assert made == {"state": (0o700, ME), "state/agent": (0o700, ME)}
-    assert mounted[f"{world.tmp}/stage/agent"].st_ino == (world.volume / "state/agent").stat().st_ino
+    assert made == dict.fromkeys(("state", *(f"state/{n}" for n in ("sessions", "runs", "volumes", "homes", "agent", "credentials", "plugin-data", "credproxy", "delegation")), "workspaces", "data"), (0o700, ME))
     (world.volume / "state/agent/kept").touch()
     (world.volume / "state/agent").chmod(0o750)
     world.stack().up()
@@ -624,15 +533,13 @@ def test_STK_21_SVC_10_a_directory_of_a_services_is_made_in_the_volume_the_users
 
 @pytest.mark.parametrize("which", ["state/agent", "state"])
 def test_SEC_128_a_link_in_the_volume_stops_it_naming_the_directory_and_nothing_is_made_through_it(world, which):
-    """The user's containers write in some of what is above a service's directory."""
     world.stack().up()
-    before, elsewhere = len(world.calls()), world.tmp / "elsewhere"
+    before, elsewhere = (len(world.calls()), world.file.read_text()), world.tmp / "elsewhere"
     elsewhere.mkdir()
     (world.volume / which).rename(world.tmp / "aside")
     (world.volume / which).symlink_to(elsewhere)
-    for op in (lambda s: s.up(), lambda s: s.restart("agent")):
-        assert f"{which.rpartition('/')[2]} is a link" in refused(lambda: op(world.stack()))
-    assert len(world.calls()) == before and not list(elsewhere.iterdir())
+    assert f"{which.rpartition('/')[2]} is a link" in refused(world.stack().up)
+    assert (len(world.calls()), world.file.read_text()) == before and not list(elsewhere.iterdir())
 
 
 def test_a_directory_that_a_program_of_roots_cut_short_left_as_roots_is_the_users_the_next_time(world, monkeypatch):
@@ -645,186 +552,49 @@ def test_a_directory_that_a_program_of_roots_cut_short_left_as_roots_is_the_user
     assert given == [("state", ME + 1, 7), ("agent", ME + 1, 7)]
 
 
-def test_SEC_128_nothing_of_the_home_is_mounted_to_be_written_to(world):
-    world.config["services"]["agent"]["volumes"][-1]["target"] = f"{api.HOME}/.ssh"
-    assert f"{api.HOME}/.ssh to be written to, which is no place of the stack's volume" in refused(world.stack().up)
+def test_STK_06_JOB_03_another_file_of_roots_makes_anew_the_containers_that_have_it_and_the_label_gives_nothing_of_it_away(world):
+    """A container goes on with what it was started with, and Compose does not look into a file: one that holds the same makes none anew."""
+    world.stack().up()
+    before = world.mounted()
+    assert set(before) == {*api.SERVICES, "jobs", "sweep", A_DRIVER}
+    replaced(world.environment, world.environment.read_text())
+    world.stack().up()
+    assert world.mounted() == before
+    beside = {"jobs", "sweep", A_DRIVER}
+    for file, whose in ((world.environment, beside), (world.key, {*api.SERVICES, *beside})):  # the tokens are the new key's
+        replaced(file, f"another for {len(whose)}")
+        world.stack().up()
+        now = world.mounted()
+        assert {n for n in now if now[n] != before[n]} == whose
+        before = now
+    assert all(re.fullmatch("[0-9a-f]{64}", its) for its in before.values()) and hashlib.sha256(world.key.read_bytes()).hexdigest() not in world.file.read_text()
 
 
-@pytest.fixture
-def broker_dir(world):
-    """The directory of the broker's socket, which the agent service has mounted here."""
-    folder = world.tmp / "run/claude-sandbox"
-    folder.mkdir(parents=True)
-    for one in (folder.parent, folder):
-        one.chmod(0o755)
-    world.config["services"]["agent"]["volumes"].append({"type": "bind", "source": str(folder), "target": str(folder), "read_only": True})
-    return folder
-
-
-@pytest.mark.parametrize("wrong", ["its group's to write", "others' to write", "above it others' to write", "a link", "a link above it", "a file", "gone"])
-def test_SEC_109_SEC_111_a_directory_of_the_brokers_socket_that_is_not_roots_alone_stops_what_has_it_mounted(world, broker_dir, wrong):
-    s = lambda: world.stack(broker=str(broker_dir))  # noqa: E731
-    s().up()
-    named = broker_dir.parent if "above" in wrong else broker_dir
-    if "write" in wrong:
-        named.chmod(0o775 if "group" in wrong else 0o757)
-    else:
-        named.rename(world.tmp / "aside")
-        if "link" in wrong:
-            named.symlink_to(world.tmp / "aside")
-        elif wrong == "a file":
-            named.write_text("")
-    before = len(world.calls())
-    for op in (lambda s: s.up(), lambda s: s.restart("agent")):
-        assert str(named) in refused(lambda: op(s()))
-    assert len(world.calls()) == before
-    s().restart("poll")  # which has it not
-
-
-def test_SEC_109_any_other_path_by_its_own_name_is_refused(world, broker_dir):
-    """No place but that one: not the socket itself, nor the directory mounted elsewhere."""
-    volumes = world.config["services"]["agent"]["volumes"]
-    for source, target in ((f"{broker_dir}/broker.sock", f"{broker_dir}/broker.sock"), (str(broker_dir), "/elsewhere"), (str(broker_dir.parent), str(broker_dir.parent))):
-        volumes[-1] = {"type": "bind", "source": source, "target": target}
-        assert "which is not under" in refused(world.stack(broker=str(broker_dir)).up)
-
-
-@pytest.fixture
-def mounted(monkeypatch):
-    """bind and unbind stood in for: a mount is a hard link's worth of a note, {place: the inode mounted there}."""
-    there: dict = {}
-    real = os.lstat
-
-    def bind(fd, target):
-        there[target] = os.fstat(fd)
-
-    def unbind(target):
-        return there.pop(target, None) is not None
-    monkeypatch.setattr(stack, "bind", bind)
-    monkeypatch.setattr(stack, "unbind", unbind)
-    monkeypatch.setattr(stack.os, "lstat", lambda path, *a, **k: there.get(path) or real(path, *a, **k))
-    return there
-
-
-def test_SEC_109_what_was_opened_is_mounted_where_the_file_says_and_stays_there(world, mounted):
-    on = world.stack(binding=True)
-    on.up()
-    assert {Path(p).name for p in mounted} == {"service.key", "environment", "agent", "executor.token", "certificates"} and mounted[f"{on.stage_dir}/service.key"].st_ino == world.key.stat().st_ino
-    assert os.stat(on.stage_dir).st_mode & 0o777 == 0o700 and os.path.isdir(f"{on.stage_dir}/agent") and os.path.isfile(f"{on.stage_dir}/service.key")
-    before = dict(mounted)
-    world.stack(binding=True).up()
-    first, second = world.calls()
-    assert mounted == before and not made_anew(second, first, "agent") and not made_anew(second, first, "poll")
-
-
-def test_JOB_03_another_environment_file_makes_the_executor_anew_and_a_new_key_each_service_and_the_label_gives_nothing_of_it_away(world, mounted):
-    """STK-06: a container goes on with the secrets it was started with; one that holds the same is no other."""
-    world.stack(binding=True).up()
-    same = world.environment.read_text()
-    replaced(world.environment)
-    world.environment.write_text(same)
-    world.stack(binding=True).up()
-    assert not any(made_anew(world.calls()[-1], world.calls()[-2], n) for n in ("agent", "poll", "jobs"))
-    for file, services in ((world.environment, False), (world.key, True)):
-        replaced(file)
-        world.stack(binding=True).up()
-        before, now = world.calls()[-2:]
-        assert mounted[f"{world.tmp}/stage/{'environment' if file == world.environment else 'service.key'}"].st_ino == file.stat().st_ino
-        assert made_anew(now, before, "agent") is made_anew(now, before, "poll") is services and made_anew(now, before, "jobs")  # its token is the new key's
-    said = now[1]["CLAUDE_SANDBOX_MOUNTED_POLL"]
-    assert len(said) == 64 and "another" not in said and hashlib.sha256(b"another").hexdigest() not in json.dumps(now)
-
-
-def replaced(path):
-    """Another file or directory in the place of `path`, as somebody puts another key there, or makes a directory that was removed."""
+def replaced(path, text="another"):
+    """Another file in the place of `path`, as somebody puts another key there."""
     new = path.with_name("new")
-    new.mkdir() if path.is_dir() else new.write_text("another")
-    path.rename(path.with_name(f"{path.name}.aside"))
+    new.write_text(text)
     new.rename(path)
 
 
-def made_anew(call, before, service) -> bool:
-    """Whether Compose, told `call`, makes the service's container anew that it made when told `before`: by force, or as its definition is another."""
-    name = f"CLAUDE_SANDBOX_MOUNTED_{service.upper()}"
-    return "--force-recreate" in call[0] or call[1].get(name) != before[1].get(name)
-
-
-@pytest.mark.parametrize("meanwhile", ["the port of a service is taken", "compose fails", "one service is restarted"])
-def test_a_new_key_reaches_every_service_though_the_first_attempt_after_it_did_not(world, mounted, meanwhile):
+def test_a_new_key_reaches_every_service_though_the_first_attempt_after_it_did_not(world):
     """Regression: that the key is another was known in the one attempt that mounted it: the next left the containers on the key of before for good."""
-    world.stack(binding=True).up()
-    [before] = world.calls()
+    world.stack().up()
+    before = world.mounted()
     replaced(world.key)
-    if meanwhile == "one service is restarted":
-        world.stack(binding=True).restart("agent")
-    elif meanwhile == "compose fails":
-        world.says["up"] = (1, "", "no space left on device")
-        refused(world.stack(binding=True).up, api.DockerFailed)
-        world.says.clear()
-    else:
-        world.taken = {17816}
-        refused(world.stack(binding=True).up, api.DockerFailed)
-        world.taken = set()
-    world.stack(binding=True).up()
-    now = world.calls()[-1]
-    assert made_anew(now, before, "poll") and made_anew(now, before, "agent")
-
-
-def test_another_directory_of_the_brokers_socket_reaches_the_service_that_has_it(world, broker_dir, mounted):
-    world.stack(binding=True, broker=str(broker_dir)).up()
-    replaced(broker_dir)
-    broker_dir.chmod(0o755)
-    world.stack(binding=True, broker=str(broker_dir)).up()
-    before, now = world.calls()
-    assert made_anew(now, before, "agent") and not made_anew(now, before, "poll") and not [p for p in mounted if "/run/" in p]
-
-
-def test_the_template_names_places_that_the_program_takes(world, mounted):
-    """Each mount of compose.yml's, of the sandbox service's nested ones too, is opened at its place in the stack's volume, but for what root keeps."""
-    import yaml
-    config = yaml.safe_load(stack.render(TEMPLATE, "1234", "1235", "10.77.0.0/16", drivers=DRIVERS))
-    folder = world.tmp / "run-claude-sandbox"
-    folder.mkdir(mode=0o755)
-    (world.kept / "sign-in").mkdir()
-    for name in stack.GIVEN:
-        (world.kept / "sign-in" / name).touch()
-    for name in stack.TOKENS.values():
-        (world.kept / name).write_text("token")
-    for s in config["services"].values():
-        for v in s.get("volumes") or []:
-            if v["source"] == stack.BROKER:
-                v["source"] = v["target"] = str(folder)
-        s["user"] = f"{ME}:{os.getgid()}"
-    s = world.stack(binding=True, broker=str(folder))
-    os.mkdir(s.stage_dir)
-    for name in (stack.PASSWD, stack.TRUSTED):
-        (world.kept / name).write_text("its")
-    said = s.mount(config, ME, list(config["services"]))
-    assert set(said) == {stack.LOG, *map(stack.variable, config["services"])}
-    own = {name: f"{world.volume}/state/{name}" for name in ("agent", "credentials", "plugin-data", "credproxy", "delegation", "sessions", "runs", "volumes")}
-    wanted = {**own, "homes": f"{world.volume}/state/agent/homes", "mirrors": f"{world.volume}/workspaces", "data": f"{world.volume}/data",
-              **{name: world.kept / name for name in ("service.key", "executor.token", "driver.token", "environment", "passwd", "authorities.crt", "certificates")}, **{f"sign-in.{name}": world.kept / "sign-in" / name for name in stack.GIVEN}}
-    assert {Path(p).name: st.st_ino for p, st in mounted.items()} == {name: os.stat(at).st_ino for name, at in wanted.items()}
+    world.says["up"] = (1, "", "no space left on device")
+    refused(world.stack().up, api.DockerFailed)
+    now = world.mounted()
+    assert now["poll"] != before["poll"]
+    world.says.clear()
+    world.stack().up()
+    assert world.mounted() == now
 
 
 def test_JOB_03_the_stacks_executor_has_its_token_the_environment_file_and_the_certificates_to_read_and_nothing_else():
     import yaml
     its = yaml.safe_load(stack.render(TEMPLATE, "1234", "1235", "10.77.0.0/16", drivers=DRIVERS))["services"]["jobs"]
     assert {v["target"]: v["read_only"] for v in its["volumes"]} == dict.fromkeys(("/etc/passwd", "/etc/ssl/certs/ca-certificates.crt", "/run/stack/executor.token", "/run/stack/environment", "/run/stack/certificates"), True)
-
-
-def test_a_directory_that_is_another_reaches_its_own_service_alone(world, mounted):
-    world.stack(binding=True).up()
-    replaced(world.volume / "state/agent")
-    world.stack(binding=True).up()
-    before, now = world.calls()
-    assert made_anew(now, before, "agent") and not made_anew(now, before, "poll")
-
-
-def test_SEC_109_a_directory_for_what_is_mounted_that_is_not_roots_is_refused(world):
-    (world.tmp / "stage").mkdir()
-    (world.tmp / "stage").chmod(0o777)
-    assert "not root's own" in refused(world.stack().up)
 
 
 # --- what the broker takes of it (SEC-108) ---------------------------------------------------------------------
@@ -939,33 +709,33 @@ def kept(world):
             if f.is_file() and f.name not in ("service.key", "driver.token", "executor.token") and not f.is_relative_to(world.kept / "certificates.old")}
 
 
-def test_STK_28_STK_37_the_options_are_kept_by_root_and_gone_by_until_others_are_handed_over(world, mounted):
+def test_STK_28_STK_37_the_options_are_kept_by_root_and_gone_by_until_others_are_handed_over(world):
     given = {"certificates": certificates(ours="one", **{"a folder__inner $x": "two"}), "environment": "A=$x \udcff\nB=\n"}
-    world.stack(binding=True).up(**OTHERS, **given)
-    assert kept(world) == {"environment": (b"A=$x \xff\nB=\n", 0o400), "options.json": (json.dumps({"certificates": given["certificates"], **OTHERS}).encode(), 0o600), "authorities.crt": (b"the authorities\n", 0o400), "passwd": (stack.account(ME, world.config).encode(), 0o400),
+    world.stack().up(**OTHERS, **given)
+    assert kept(world) == {"environment": (b"A=$x \xff\nB=\n", 0o400), "options.json": (json.dumps({"certificates": given["certificates"], **OTHERS}).encode(), 0o600), "authorities.crt": (b"the authorities\n", 0o400), "passwd": (stack.account(ME, os.getgid()).encode(), 0o400),
                            "certificates/ours.crt": (b"one", 0o444), "certificates/a folder/inner $x.crt": (b"two", 0o444)} and world.kept.stat().st_mode & 0o777 == 0o700
-    at = world.kept / "certificates"
-    assert (at / "a folder").stat().st_mode & 0o777 == 0o755 and mounted[f"{world.tmp}/stage/certificates"].st_ino == at.stat().st_ino
-    world.stack(binding=True).up()
-    world.stack(binding=True).up(**OTHERS, **given)
-    first, second, third = world.calls()
-    assert not made_anew(second, first, "jobs") and not made_anew(third, first, "jobs") and mounted[f"{world.tmp}/stage/certificates"].st_ino == at.stat().st_ino
+    at, first = world.kept / "certificates", world.mounted()
     had = at.stat().st_ino
-    world.stack(binding=True).up(**OTHERS, **{**given, "certificates": certificates(ours="another")})
-    last = world.calls()[-1]
-    assert made_anew(last, first, "jobs") and not made_anew(last, first, "agent") and {n for n in kept(world) if n.startswith("certificates/")} == {"certificates/ours.crt"}
+    assert (at / "a folder").stat().st_mode & 0o777 == 0o755
+    world.stack().up()
+    world.stack().up(**OTHERS, **given)
+    assert world.mounted() == first and at.stat().st_ino == had
+    world.stack().up(**OTHERS, **{**given, "certificates": certificates(ours="another")})
+    now = world.mounted()
+    assert {n for n in now if now[n] != first[n]} == {"jobs"} and {n for n in kept(world) if n.startswith("certificates/")} == {"certificates/ours.crt"}
     assert (world.kept / "certificates.old").stat().st_ino == had and (world.kept / "certificates.old/ours.crt").read_text() == "one", "a container that still runs has lost its certificates"
-    world.stack(binding=True).up(**OTHERS, certificates={}, environment="")
-    assert [f.name for f in at.iterdir()] == [] and made_anew(world.calls()[-1], last, "jobs")
+    world.stack().up(**OTHERS, certificates={}, environment="")
+    assert [f.name for f in at.iterdir()] == [] and world.mounted()["jobs"] != now["jobs"]
 
 
 def test_STK_27_without_options_no_container_is_started_and_install_sh_is_named(world):
+    before = world.file.read_text()
     for f in world.kept.iterdir():
         f.rmdir() if f.is_dir() else f.unlink()
     for op in (lambda s: s.up(), lambda s: s.restart("agent")):
         assert "./install.sh" in refused(lambda: op(world.stack()))
     world.kept.rmdir()
-    assert "./install.sh" in refused(world.stack().up) and world.calls() == []
+    assert "./install.sh" in refused(world.stack().up) and world.calls() == [] and world.file.read_text() == before
     world.stack().up(**OTHERS, certificates={}, environment="")
     assert len(world.calls()) == 1 and world.environment.read_text() == ""
 
@@ -998,96 +768,92 @@ def test_the_options_come_together(world):
     assert "environment is missing" in refused(lambda: world.stack().up(**OTHERS, certificates={})) and "certificates is missing" in refused(lambda: world.stack().up(**OTHERS, environment=""))
 
 
-def test_INST_95_another_word_than_debug_reaches_no_definition_and_restart_goes_by_the_same_file(world):
-    world.environment.write_text("SECRET=of-nina\nCLAUDE_SANDBOX_LOG=debug\n")
-    world.stack().restart("poll")
-    [(argv, env, _)] = world.calls()
-    assert env["CLAUDE_SANDBOX_LOG"] == "debug" and "of-nina" not in json.dumps([argv, env]) and "of-nina" not in (world.tmp / "stage/options.yml").read_text()
-
-
 # --- how the web UI is reached, and the flags (STK-10, STK-28, STK-31, SEC-122, SEC-124) ----------------------------------
 
 LOOPBACK = {"address": "127.0.0.1", "port": 8787, "names": [], "demo_ports": False}
 BOUND = {"address": "127.0.0.9", "port": 9123, "names": ["vpn.box", ".x.example"], "demo_ports": True}  # an address that this machine has, in the place of one off loopback
 SIGNED = {"sign_in": {"host": "box.example.com", "port": 4443, "domain": "example.org", "flags": ["--cookie-expire=1h", "--banner=a $HOME"], "names": [], "client_id": "of-the-client", "client_secret": "a \"secret\" \\ of-it",
                       "cookie_secret": "of-the-cookie", "tls_cert": "of-the-certificate\n", "tls_key": "of-the-key\n"}}
-OPTIONS = {"certificates": {}, "images": {}, "authorities": "the authorities\n", "environment": "SANDBOX_HOST_NAME=box\n", "without": [], "flags": [["--shown-port", "8787"]]}
+OPTIONS = {"certificates": {}, "authorities": "the authorities\n", "environment": "SANDBOX_HOST_NAME=box\n", "without": [], "flags": [["--shown-port", "8787"]]}
 
 
-@pytest.fixture
-def whole(world):
-    """The world with the template's own containers, as Compose reads them."""
+def on_the_way(world):
+    """The containers' lines that a test is not about: {name: what the file has} of the published driver's."""
+    its = world.told()
+    return {name: {key: its[name].get(key) for key in ("command", "networks", "ports", "environment", "depends_on")} if name in its else None for name in (SHOWN, "a-server", "sign-in")}
+
+
+def of_the_template(world, name):
     import yaml
-    broker_dir = world.tmp / "run-claude-sandbox"
-    broker_dir.mkdir(mode=0o755)
-    config = yaml.safe_load(stack.render(TEMPLATE, str(ME), str(os.getgid()), "10.77.0.0/16", drivers=DRIVERS))
-    for s in config["services"].values():
-        s["ports"] = [stack.published(address, port, int(inner)) for address, port, inner in (p.split(":") for p in s.get("ports") or [])]
-        for v in s.get("volumes") or []:
-            if v["source"] == stack.BROKER:
-                v["source"] = v["target"] = str(broker_dir)
-    world.config = config
-    world.says["image"] = (0, "sha256:1\n", "")
-    real = world.stack
-    world.stack = lambda uid=ME, **how: real(uid, **{"broker": str(broker_dir), **how})
-    return world
+    return yaml.safe_load(world.template.read_text())["services"][name]
 
 
-def told(world) -> dict:
-    """What Docker Compose is told of the options: {container: what is said of it}, None for one that is left out."""
-    text = (world.tmp / "stage/options.yml").read_text()
-    return json.loads(text.replace(": !reset null", ": null").replace("$$", "$"))["services"]
-
-
-def test_STK_10_the_web_server_is_published_where_the_option_says_and_the_web_driver_is_told(whole):
-    whole.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
-    its = told(whole)
-    assert its["a-server"] == {"networks": {"front": {}}, "ports": [{"host_ip": "127.0.0.1", "published": "8787", "target": 8080, "protocol": "tcp"}]} and its["sign-in"] is None
-    assert its[SHOWN] == {"command": [*whole.config["services"][SHOWN]["command"], "--at=127.0.0.1", "--at-port=8787", '--installed-with=[["--shown-port", "8787"]]']}
-    whole.stack().up(**OPTIONS, **{SHOWN: BOUND})
-    its = told(whole)
+def test_STK_10_the_web_server_is_published_where_the_option_says_and_the_web_driver_is_told(world):
+    world.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
+    its = on_the_way(world)
+    assert its["a-server"]["networks"] == ["pages", "front"] and its["a-server"]["ports"] == [{"host_ip": "127.0.0.1", "published": "8787", "target": 8080, "protocol": "tcp"}] and its["sign-in"] is None
+    assert its[SHOWN]["command"] == [*of_the_template(world, SHOWN)["command"], "--at=127.0.0.1", "--at-port=8787", '--installed-with=[["--shown-port", "8787"]]'] and its[SHOWN]["ports"] is None
+    world.stack().up(**OPTIONS, **{SHOWN: BOUND})
+    its = on_the_way(world)
     assert [(p["host_ip"], p["published"], p["target"]) for p in its["a-server"]["ports"]] == [("127.0.0.9", "9123", 8080), *(("127.0.0.9", str(p), p) for p in range(17840, 17872))]
     assert its[SHOWN]["command"][-6:-1] == ["--at=127.0.0.9", "--at-port=9123", "--open", "--named=vpn.box", "--named=.x.example"]
 
 
-def test_INST_157_SEC_124_STK_36_the_sign_in_alone_is_published_and_its_secrets_are_in_files_of_roots_alone(whole):
-    whole.stack().up(**{**OPTIONS, "environment": "HTTPS_PROXY=http://p:1\nno_proxy=x\nMINE=of-nina\n"}, **{SHOWN: SIGNED})
-    its = told(whole)
-    assert its["a-server"] == {"networks": {"signed": {}}} and its[SHOWN]["environment"] == {"SANDBOX_WEB_SUBDOMAINS": "1"} and "--named=box.example.com" in its[SHOWN]["command"]
-    assert its["sign-in"] == {"command": ["--config=/run/sign-in/settings.cfg", "--cookie-expire=1h", "--banner=a $HOME"], "environment": {"HTTPS_PROXY": "http://p:1", "no_proxy": "x"},
-                              "ports": [{"published": "4443", "target": 4180, "protocol": "tcp"}]}
+def test_WEB_335_the_published_driver_of_a_release_is_told_whose_stack_it_is(world):
+    import pwd
+    world.rendered("0.1.0")
+    world.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
+    assert world.told()[SHOWN]["command"][-1] == f"--from-archive={pwd.getpwuid(ME).pw_name}"
+
+
+def test_INST_157_SEC_124_STK_36_the_sign_in_alone_is_published_and_its_secrets_are_in_files_of_roots_alone(world):
+    odd = "http://p:a$HOME$$b${PATH}#c: 'd' \"e\"@x:1"
+    world.stack().up(**{**OPTIONS, "environment": f"HTTPS_PROXY={odd}\nno_proxy=x\nMINE=of-nina\n"}, **{SHOWN: SIGNED})
+    its, manifests = on_the_way(world), {name: of_the_template(world, name) for name in (SHOWN, "sign-in")}
+    assert its["a-server"]["networks"] == ["pages", "signed"] and its["a-server"]["ports"] is None
+    assert its[SHOWN]["environment"] == {**manifests[SHOWN]["environment"], "SANDBOX_WEB_SUBDOMAINS": "1"} and "--named=box.example.com" in its[SHOWN]["command"]
+    assert its["sign-in"]["command"] == [*manifests["sign-in"]["command"], "--cookie-expire=1h", "--banner=a $HOME"] and its["sign-in"]["ports"] == [{"published": "4443", "target": 4180, "protocol": "tcp"}]
+    assert its["sign-in"]["environment"] == {**manifests["sign-in"].get("environment", {}), "HTTPS_PROXY": odd, "no_proxy": "x"}
     import tomllib
-    files = {f.name: (f.read_text(), f.stat().st_mode & 0o777) for f in (whole.kept / "sign-in").iterdir()}
+    files = {f.name: (f.read_text(), f.stat().st_mode & 0o777) for f in (world.kept / "sign-in").iterdir()}
     assert {m for _, m in files.values()} == {0o400} and files["certificate"][0] == "of-the-certificate\n" and files["key"][0] == "of-the-key\n" and set(files) == set(stack.GIVEN)
     settings = tomllib.loads(files["settings"][0])
     assert settings["client_secret"] == SIGNED["sign_in"]["client_secret"] and settings["email_domains"] == ["example.org"] and settings["cookie_domains"] == [".box.example.com"] and settings["upstream_timeout"] == "200s" and settings["upstreams"] == ["http://a-server.:8080/"]
     assert (settings["http_address"], settings["https_address"]) == ("", "0.0.0.0:4180") and settings["redirect_url"] == "https://box.example.com/oauth2/callback"
-    elsewhere = (whole.tmp / "stage/options.yml").read_text() + (whole.kept / "options.json").read_text() + json.dumps(whole.stack().status()) + json.dumps(whole.calls())
+    elsewhere = world.file.read_text() + (world.kept / "options.json").read_text() + json.dumps(world.stack().status()) + json.dumps(world.calls())
     assert not [s for s in ("secret", "of-the-cookie", "of-the-client", "of-the-key", "of-the-certificate", "of-nina") if s in elsewhere]
-    whole.stack().up()  # as at a boot: by what is kept
-    assert told(whole) == its
-    whole.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
-    assert not list((whole.kept / "sign-in").iterdir()), "the secrets are kept though there is no sign-in any more"
+    text = world.file.read_text()
+    world.stack().up()  # by what is kept
+    assert world.file.read_text() == text
+    world.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
+    assert not list((world.kept / "sign-in").iterdir()), "the secrets are kept though there is no sign-in any more"
 
 
-def test_a_renewed_certificate_makes_the_sign_in_anew_and_nothing_changed_makes_none(whole, mounted):
+@pytest.mark.parametrize("how, last", [(LOOPBACK, "a-server"), (SIGNED, "sign-in")], ids=["without a sign-in", "with one"])
+@pytest.mark.parametrize("without", [[], [A_DRIVER]], ids=["every driver", "one left out"])
+def test_STK_31_the_published_container_starts_after_every_other_that_there_is_ready_or_not(world, how, last, without):
+    """A list that named one that is not there would have Compose take none of the file."""
+    world.stack().up(**{**OPTIONS, "without": without}, **{SHOWN: how})
+    its = world.told()
+    assert set(its[last]["depends_on"]) == set(its) - {last} and isinstance(its[last]["depends_on"], list) and not [n for n in its if last in (its[n].get("depends_on") or [])]
+
+
+def test_a_renewed_certificate_makes_the_sign_in_anew_and_nothing_changed_makes_none(world):
+    marks = []
     for cert in ("a", "a", "b"):
-        whole.stack(binding=True).up(**OPTIONS, **{SHOWN: {"sign_in": {**SIGNED["sign_in"], "tls_cert": cert}}})
-    first, same, renewed = whole.calls()
-    assert not made_anew(same, first, "sign_in") and made_anew(renewed, same, "sign_in") and not made_anew(renewed, same, SHOWN)
-    assert [p for p in mounted if "sign-in." in p]
-    whole.stack(binding=True).up(**OPTIONS, **{SHOWN: LOOPBACK})
-    assert not [p for p in mounted if "sign-in." in p], "the sign-in's secrets stay mounted without it"
+        world.stack().up(**OPTIONS, **{SHOWN: {"sign_in": {**SIGNED["sign_in"], "tls_cert": cert}}})
+        marks.append(world.mounted())
+    first, same, renewed = marks
+    assert first == same and {n for n in same if same[n] != renewed[n]} == {"sign-in"}
 
 
 @pytest.mark.parametrize("without, gone", [([SHOWN], {SHOWN, "a-server", "sign-in"}), ([A_DRIVER], {A_DRIVER, "sign-in"}), ([SHOWN, A_DRIVER], {SHOWN, "a-server", "sign-in", A_DRIVER})])
-def test_INST_26_INST_54_a_skipped_drivers_containers_are_left_out_also_at_a_boot(whole, without, gone):
-    options = {**OPTIONS, "without": without}
-    whole.stack().up(**options, **({} if SHOWN in without else {SHOWN: LOOPBACK}))
-    whole.stack().up()
-    assert {name for name, its in told(whole).items() if its is None} == gone
-    assert set(whole.stack().status()["containers"]) == set(whole.config["services"]) - gone
-    assert "no container" in refused(lambda: whole.stack().restart(without[0]))
+def test_INST_26_INST_54_a_skipped_drivers_containers_are_none_of_the_files(world, without, gone):
+    import yaml
+    world.stack().up(**{**OPTIONS, "without": without}, **({} if SHOWN in without else {SHOWN: LOOPBACK}))
+    every = set(yaml.safe_load(world.template.read_text())["services"])
+    assert set(world.told()) == every - gone == set(world.stack().status()["containers"])
+    assert "no container" in refused(lambda: world.stack().restart(without[0]))
 
 
 WRONG_WEB = {"no address": {"address": "vpn.box"}, "another machine's": {"address": "192.0.2.10"}, "not as it is written": {"address": "127.0.0.01"}, "a port of the kernel's": {"port": 80}, "past the last": {"port": 65536}, "a service's": {"port": 17810},
@@ -1099,154 +865,93 @@ WRONG_SIGN_IN = {"a flag that says who may": {"flags": ["--email-domain=*"]}, "o
 
 @pytest.mark.parametrize("reached", [*({**LOOPBACK, **w} for w in WRONG_WEB.values()), *({"sign_in": {**SIGNED["sign_in"], **w}} for w in WRONG_SIGN_IN.values()), {"sign_in": {k: v for k, v in SIGNED["sign_in"].items() if k != "tls_key"}}, {"address": "127.0.0.1"}, {}],
                          ids=[*WRONG_WEB, *(f"sign-in, {w}" for w in WRONG_SIGN_IN), "a certificate without its key", "fields missing", "nothing"])
-def test_SEC_122_SEC_77_a_web_option_that_is_not_to_be_is_refused_and_nothing_is_another(whole, reached):
-    whole.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
-    before = kept(whole)
-    said = refused(lambda: whole.stack().up(**OPTIONS, **{SHOWN: reached}))
+def test_SEC_122_SEC_77_a_web_option_that_is_not_to_be_is_refused_and_nothing_is_another(world, reached):
+    world.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
+    before = kept(world)
+    said = refused(lambda: world.stack().up(**OPTIONS, **{SHOWN: reached}))
     assert f"the option {SHOWN}: " in said and not [s for s in ("of-the-cookie", "of-the-key") if s in said], said
-    assert kept(whole) == before and len(whole.calls()) == 1
+    assert kept(world) == before and len(world.calls()) == 1
 
 
 @pytest.mark.parametrize("flags", [["--shown-port"], [["--shown-port"]], [["--shown-port", "1", "2"]], [["--yes", "1"]], [["--upstream", "x"]], [["--shown-port", 1]], [["--shown-port", "a\nb"]], [["--mount", "/a\x1b[2J"]], [["--mount", "/a\x7f"]], [["--mount", "/" + "x" * 20_000]], [["--shown-port", "1"]] * 201, [[["--shown-port"], "1"]]], ids=lambda f: json.dumps(f)[:40])
-def test_SEC_122_flags_that_are_none_of_install_shs_are_refused(whole, flags):
-    assert "the option flags: " in refused(lambda: whole.stack().up(**{**OPTIONS, "flags": flags}, **{SHOWN: LOOPBACK})) and whole.calls() == []
+def test_SEC_122_flags_that_are_none_of_install_shs_are_refused(world, flags):
+    assert "the option flags: " in refused(lambda: world.stack().up(**{**OPTIONS, "flags": flags}, **{SHOWN: LOOPBACK})) and world.calls() == []
 
 
 @pytest.mark.parametrize("without", [["agent"], ["a-server"], ["nobodys"], [[SHOWN]]])
-def test_SEC_122_nothing_but_a_drivers_containers_is_left_out(whole, without):
-    assert "the option without: " in refused(lambda: whole.stack().up(**{**OPTIONS, "without": without}, **{SHOWN: LOOPBACK})) and whole.calls() == []
+def test_SEC_122_nothing_but_a_drivers_containers_is_left_out(world, without):
+    assert "the option without: " in refused(lambda: world.stack().up(**{**OPTIONS, "without": without}, **{SHOWN: LOOPBACK})) and world.calls() == []
 
 
 # --- the images and the authorities (STK-05, STK-16, STK-40, SEC-122) ------------------------------------------------
 
-DIGESTS = {name: "sha256:" + n * 64 for name, n in (("claude-sandbox-services", "a"), ("claude-sandbox-runs", "b"), ("claude-sandbox-drivers", "c"), ("claude-sandbox-web-server", "d"))}
-
-
-def test_STK_05_each_image_is_fetched_by_its_digest_from_the_files_registry_and_has_its_name_from_then_on(whole):
-    whole.says.update(image=(1, "", "Error: No such image: x\n"), pull=(0, "", ""), tag=(0, "", ""))
-    whole.stack().up(**{**OPTIONS, "images": DIGESTS}, **{SHOWN: LOOPBACK})
-    refs = {name: f"ghcr.io/ssvenb/{name}@{digest}" for name, digest in DIGESTS.items()}
-    assert [c[0] for c in whole.calls("pull")] == [["pull", "--quiet", ref] for ref in refs.values()]
-    assert [c[0] for c in whole.calls("tag")] == [["tag", ref, name] for name, ref in refs.items()]
-    assert whole.stack().status()["options"]["images"] == DIGESTS and "--from-archive" in told(whole)[SHOWN]["command"]
-    whole.stack().up()
-    whole.stack().restart("agent")
-    assert len(whole.calls("pull")) == len(DIGESTS) and len(whole.calls("tag")) == len(DIGESTS), "at a boot or a restart something is fetched"
-    whole.says["image"] = (0, "sha256:1\n", "")
-    whole.stack().up(**{**OPTIONS, "images": DIGESTS}, **{SHOWN: LOOPBACK})
-    assert len(whole.calls("pull")) == len(DIGESTS), "one that is there is fetched"
-
-
-def test_STK_05_where_one_cannot_be_fetched_no_name_leads_elsewhere_and_nothing_is_another(whole):
-    whole.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
-    before = kept(whole)
-    whole.says.update(image=(1, "", "Error: No such image: x\n"), **{f"ghcr.io/ssvenb/claude-sandbox-runs@{DIGESTS['claude-sandbox-runs']}": (1, "", "Error response from daemon: manifest unknown\n")}, pull=(0, "", ""))
-    whole.says = dict(sorted(whole.says.items(), key=lambda one: one[0] in ("pull", "image")))  # the first that fits counts
-    said = refused(lambda: whole.stack().up(**{**OPTIONS, "images": DIGESTS}, **{SHOWN: LOOPBACK}), api.DockerFailed)
-    assert "claude-sandbox-runs" in said and "manifest unknown" in said and kept(whole) == before and whole.calls("tag") == [] and len(whole.calls()) == 1
-
-
-@pytest.mark.parametrize("images", [{"claude-sandbox-services": "latest"}, {"claude-sandbox-services": DIGESTS["claude-sandbox-services"] + "\n"}, {"claude-sandbox-services": 7}, {"claude-sandbox-other": DIGESTS["claude-sandbox-runs"]},
-                                    {"quay.io/x": DIGESTS["claude-sandbox-runs"]}, {"claude-sandbox-runs": f"docker.io/library/x@{DIGESTS['claude-sandbox-runs']}"}], ids=str)
-def test_SEC_122_an_image_that_is_not_to_be_is_refused(whole, images):
-    assert "the option images: " in refused(lambda: whole.stack().up(**{**OPTIONS, "images": images}, **{SHOWN: LOOPBACK})) and whole.calls() == whole.calls("pull") == []
+@pytest.mark.parametrize("images", [{"claude-sandbox-services": "sha256:" + "0" * 64}, {}, {"claude-sandbox-runs": "ghcr.io/ssvenb/claude-sandbox-runs:0.0"}], ids=str)
+def test_SEC_122_an_option_that_says_which_image_runs_is_refused(world, images):
+    assert "there is no option images" in refused(lambda: world.stack().up(**OPTIONS, **{SHOWN: LOOPBACK}, images=images)) and world.calls() == []
 
 
 @pytest.mark.parametrize("bundle", ["a\0b", "\ud800", "x" * (stack.BUNDLE + 1)], ids=["a NUL", "no text", "too long"])
-def test_SEC_122_authorities_that_are_no_bundle_are_refused(whole, bundle):
-    assert "the option authorities: " in refused(lambda: whole.stack().up(**{**OPTIONS, "authorities": bundle}, **{SHOWN: LOOPBACK})) and whole.calls() == []
+def test_SEC_122_authorities_that_are_no_bundle_are_refused(world, bundle):
+    assert "the option authorities: " in refused(lambda: world.stack().up(**{**OPTIONS, "authorities": bundle}, **{SHOWN: LOOPBACK})) and world.calls() == []
 
 
-def test_STK_40_STK_16_root_keeps_the_account_and_the_authorities_that_each_container_is_handed(whole):
-    whole.stack().up(**OPTIONS, **{SHOWN: SIGNED})
-    assert (whole.kept / "passwd").read_text().splitlines()[1:] == [f"sandbox:x:{ME}:{os.getgid()}::/home/sandbox:/bin/sh"]
-    assert {(whole.kept / name).read_text() for name in ("authorities.crt", "sign-in/authorities")} == {OPTIONS["authorities"]}
+def test_STK_40_STK_16_root_keeps_the_account_and_the_authorities_that_each_container_is_handed(world):
+    world.stack().up(**OPTIONS, **{SHOWN: SIGNED})
+    assert (world.kept / "passwd").read_text().splitlines()[1:] == [f"sandbox:x:{ME}:{os.getgid()}::/home/sandbox:/bin/sh"]
+    assert {(world.kept / name).read_text() for name in ("authorities.crt", "sign-in/authorities")} == {OPTIONS["authorities"]}
 
 
-def test_STK_16_where_the_host_has_no_store_debians_authorities_hold_and_every_other_mount_stays(whole):
-    before = {name: [v["target"] for v in its.get("volumes") or []] for name, its in whole.config["services"].items()}
-    whole.stack().up(**{**OPTIONS, "authorities": ""}, **{SHOWN: LOOPBACK})
-    text = (whole.tmp / "stage/options.yml").read_text()
-    lacks = {name for name, its in before.items() if "/etc/ssl/certs/ca-certificates.crt" in its}
-    assert lacks == {*api.SERVICES, "jobs", "sweep", SHOWN, A_DRIVER} and text.count("!override") == len(lacks) and "authorities.crt" not in text
-    services = json.loads(text.replace("!override ", "").replace("!reset ", ""))["services"]
-    assert {name: [v["target"] for v in services[name]["volumes"]] for name in lacks} == {name: [at for at in before[name] if not at.startswith("/etc/ssl/")] for name in lacks}
+def test_STK_16_where_the_host_has_no_store_debians_authorities_hold_and_every_other_mount_stays(world):
+    def targets():
+        return {name: [v["target"] for v in its.get("volumes") or []] for name, its in world.told().items()}
+    world.stack().up(**OPTIONS, **{SHOWN: SIGNED})
+    before = targets()
+    world.stack().up(**{**OPTIONS, "authorities": ""}, **{SHOWN: SIGNED})
+    assert {name for name, its in before.items() if "/etc/ssl/certs/ca-certificates.crt" in its} == {*api.SERVICES, "jobs", "sweep", SHOWN, A_DRIVER}
+    assert targets() == {name: [at for at in its if not at.startswith("/etc/ssl/")] for name, its in before.items()}
 
 
-def test_STK_27_options_of_roots_program_of_before_are_none(world):
-    (world.kept / "options.json").write_text(json.dumps({"mounts": [], "without": [SHOWN], "flags": []}))
-    assert "./install.sh" in refused(world.stack().up) and world.calls() == []
+def test_STK_28_an_option_kept_that_is_none_any_more_is_no_matter(world):
+    (world.kept / "options.json").write_text(json.dumps({"certificates": {}, **OTHERS, "images": {"claude-sandbox-runs": "sha256:" + "0" * 64}}))
+    world.stack().up()
+    assert "sha256:" not in json.dumps(world.told()["jobs"])
 
 
-def test_STK_28_a_stack_with_the_web_driver_is_told_how_it_is_reached(whole):
-    assert f"the option {SHOWN} is missing" in refused(lambda: whole.stack().up(**OPTIONS)) and whole.calls() == []
+def test_STK_28_a_stack_with_the_web_driver_is_told_how_it_is_reached(world):
+    assert f"the option {SHOWN} is missing" in refused(lambda: world.stack().up(**OPTIONS)) and world.calls() == []
 
 
-@pytest.fixture
-def late(whole, monkeypatch):
-    """The stack brought up as at a boot while the web UI's address is not there: the addresses that are, to change."""
-    there = {"127.0.0.9"}
-    monkeypatch.setattr(stack, "is_there", lambda address: address in there)
-    whole.stack().up(**OPTIONS, **{SHOWN: BOUND})
-    assert whole.stack().follow() is False
-    there.clear()
-    whole.stack().up()
-    return there
+# --- the file as install-host.sh has it made (STK-02, STK-27) ---------------------------------------------------------------
+
+def file_of(world, monkeypatch, capsys):
+    """What `stack.py file` prints for the template, and what it says besides."""
+    import io
+    made = world.stack(uid=None)
+    monkeypatch.setattr(stack, "Stack", lambda: made)
+    monkeypatch.setattr(stack.sys, "stdin", io.StringIO(world.template.read_text()))
+    stack.main(["file"])
+    return capsys.readouterr()
 
 
-def test_STK_31_a_web_server_whose_address_is_not_there_at_a_boot_is_left_out_and_follows_it_alone(whole, capsys, late):
-    argv = whole.calls()[-1][0]
-    names = argv[argv.index("--remove-orphans") + 1:]
-    assert "a-server" not in names and {SHOWN, "agent", "sandbox"} <= set(names)
-    whole.stack().up()
-    said = capsys.readouterr().err
-    assert said.count("a-server") == 1 and "127.0.0.9" in said, said
-    late.add("127.0.0.9")
-    assert whole.stack().follow() is True
-    argv = whole.calls()[-1][0]
-    assert argv[argv.index("up"):] == ["up", "--detach", "--no-build", "--pull", "never", "--no-deps", "a-server"], "another container than the web server is brought up"
-    done = len(whole.calls())
-    assert whole.stack().follow() is False and len(whole.calls()) == done
+@pytest.mark.parametrize("how", [LOOPBACK, SIGNED], ids=["without a sign-in", "with one"])
+def test_STK_02_INST_18_install_host_makes_the_very_file_that_the_options_made(world, monkeypatch, capsys, how):
+    world.stack().up(**OPTIONS, **{SHOWN: how})
+    assert file_of(world, monkeypatch, capsys).out == world.file.read_text()
 
 
-def test_STK_31_USR_22_while_the_address_is_missing_nothing_is_brought_up(whole, late):
-    """Regression: the whole stack was, every 20 s, and the stack's executor made anew each time a file it has mounted was replaced."""
-    done = len(whole.calls())
-    assert whole.stack().follow() is False and len(whole.calls()) == done
+def test_STK_27_STK_02_before_the_first_options_it_has_every_container_but_the_sign_in_and_nothing_is_made(world, monkeypatch, capsys):
+    (world.kept / "options.json").unlink()
+    text = file_of(world, monkeypatch, capsys).out
+    world.file.write_text(text)
+    assert set(world.told()) == {*api.SERVICES, "jobs", "sweep", SHOWN, "a-server", A_DRIVER} and set(world.mounted().values()) == {""}
+    assert not (world.docker.parent / "calls").exists() and not (world.kept / "driver.token").exists()
 
 
-def test_STK_31_INST_151_containers_that_made_way_stay_away_though_the_address_is_there(whole, late):
-    """Regression: the broker brought them back while install-host.sh installed what is installed beside no container."""
-    late.add("127.0.0.9")
-    (whole.tmp / "stage" / stack.DOWN).touch()
-    done = len(whole.calls())
-    assert whole.stack().follow() is False and len(whole.calls()) == done
-
-
-def test_STK_35_the_sign_ins_image_is_fetched_before_anything_is_another_and_never_at_a_boot(whole, capsys):
-    image = whole.config["services"]["sign-in"]["image"]
-    whole.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
-    before = kept(whole)
-    whole.says.update(image=(1, "", "Error: No such image: x\n"), pull=(1, "", "Error response from daemon: dial tcp: i/o timeout\n"))
-    said = refused(lambda: whole.stack().up(**OPTIONS, **{SHOWN: SIGNED}), api.DockerFailed)
-    assert image in said and "i/o timeout" in said and kept(whole) == before and len(whole.calls()) == 1
-    whole.says["image"] = (0, "sha256:1\n", "")
-    whole.stack().up(**OPTIONS, **{SHOWN: SIGNED})
-    whole.says["image"], asked = (1, "", "Error: No such image: x\n"), len(whole.calls("pull"))
-    whole.stack().up()
-    argv = whole.calls()[-1][0]
-    assert "sign-in" not in argv[argv.index("--remove-orphans"):] and "a-server" in argv and len(whole.calls("pull")) == asked
-    assert image in capsys.readouterr().err and told(whole)["a-server"] == {"networks": {"signed": {}}}, "published without the sign-in"
-
-
-def test_a_port_that_moves_from_one_container_of_the_stack_to_another_is_not_taken(whole):
-    whole.stack().up(**OPTIONS, **{SHOWN: LOOPBACK})
-    its = container("claude-sandbox-a-server-1")
-    its["HostConfig"] = {"PortBindings": {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8787"}]}}
-    whole.containers, whole.taken = [its], {8787}
-    whole.stack().up(**OPTIONS, **{SHOWN: {"sign_in": {**SIGNED["sign_in"], "port": 8787}}})
-    whole.containers = []
-    assert "port 8787 of 0.0.0.0, the sign-in container's, is taken" in refused(lambda: whole.stack().up(), api.DockerFailed)
+def test_INST_166_a_docker_that_does_not_run_holds_the_file_up_as_little(world, monkeypatch, capsys):
+    """Regression: a newer minor's file was not written, and the command that brings the stack up again went by the older one."""
+    monkeypatch.setattr(stack.Stack, "volume", lambda self, user: (_ for _ in ()).throw(api.DockerFailed("Cannot connect to the Docker daemon")))
+    said = file_of(world, monkeypatch, capsys)
+    assert "\nservices:\n" in said.out and "Cannot connect to the Docker daemon" in said.err
 
 
 def test_STK_06_the_sign_in_is_ready_while_it_answers_at_its_port():
@@ -1265,22 +970,3 @@ def test_STK_06_the_sign_in_is_ready_while_it_answers_at_its_port():
     assert stack.pings(server.server_port) is True
     server.shutdown(), server.server_close()
     assert stack.pings(server.server_port) is False
-
-
-def test_STK_31_the_broker_tries_again_and_says_a_failure_once(monkeypatch, capsys):
-    import broker
-    did = iter([api.DockerFailed("no"), api.DockerFailed("no"), True, KeyboardInterrupt()])
-
-    class Its:
-        def follow(self):
-            one = next(did)
-            if isinstance(one, BaseException):
-                raise one
-            return one
-    b = broker.Broker({ME}, broker.Sources([]))
-    monkeypatch.setattr(b, "stack", lambda uid: Its())
-    monkeypatch.setattr(b, "TRIES", 0)
-    with pytest.raises(KeyboardInterrupt):
-        b.follow_stack()
-    said = capsys.readouterr().err
-    assert said.count("failed: no") == 1 and "succeeded" in said

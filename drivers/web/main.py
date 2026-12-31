@@ -14,7 +14,7 @@ POSTs. The page is there from the first moment: what is typed while the sandbox 
 boots waits with the daemon and is handed to the agent the moment it is ready. There is no shell on this
 machine: every session is a sandbox, and every session is a chat.
 
-    drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--behind NETWORK] [--installed-with FLAGS [--from-archive]]
+    drivers/web/main.py [--port 8787] [--bind 127.0.0.1 [--insecure-no-login]] [--allow-host NAME]... [--behind NETWORK] [--installed-with FLAGS [--from-archive USER]]
 
 There is no login: it listens on loopback only, unless --insecure-no-login. The way off loopback is
 ./install.sh --sign-in, which puts a Google sign-in in front of it. In the stack (--behind, the block of addresses of the network it shares with the web server) --bind and --port
@@ -156,7 +156,7 @@ def parse_args(argv=None):
                         help="another name the page may be opened by, e.g. a VPN's DNS name; .DOMAIN for any under it (repeatable)")
     parser.add_argument("--behind", metavar="NETWORK", help=argparse.SUPPRESS)  # the stack's
     parser.add_argument("--installed-with", type=json.loads, default=[], metavar="FLAGS", help=argparse.SUPPRESS)  # [[flag, value]] of ./install.sh's (WEB-335)
-    parser.add_argument("--from-archive", action="store_true", help=argparse.SUPPRESS)  # and whether that was run out of CI's archive, not in a clone
+    parser.add_argument("--from-archive", default="", metavar="USER", help=argparse.SUPPRESS)  # whose stack it is, where that is a release's and not a clone's
     args = parser.parse_args(argv)
     if not args.insecure_no_login and not loopback(args.bind):
         parser.error(f"--bind {args.bind!r} is off loopback, and there is no login: anyone who can reach it could "

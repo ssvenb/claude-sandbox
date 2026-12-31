@@ -17,10 +17,11 @@
 # Docker's build cache 40GB (/etc/docker/daemon.json), and sets up claude-sandbox's Docker broker
 # (src/broker/, copied to a root-owned directory, on a systemd socket only NAME may open): NAME runs sandboxes
 # through it rather than the docker group. It writes the compose file of the services' stack for NAME
-# (/etc/claude-sandbox/compose.yml) and a system unit that brings the stack up at each boot; ./install.sh says
-# which images the stack runs. A Docker Engine older than 28.0 stops it.
-# It restarts Docker only right after finding no container running but the services': these it removes for
-# that time, and brings up again whatever comes of it. With others running, Sysbox and the build cache are
+# (/etc/claude-sandbox/compose.yml), by the options that ./install.sh gave it, and last brings the stack up, once
+# ./install.sh was run, as `docker compose -f /etc/claude-sandbox/compose.yml up -d` does, which is also how a
+# newer bugfix comes. A Docker Engine older than 28.0 stops it.
+# It restarts Docker only right after finding no container running but the services': these it removes to
+# install Sysbox, and brings up again whatever comes of it. With others running, Sysbox and the build cache are
 # left as they are, and said.
 # The broker and the stack are one user's: run for another NAME, it says whose sandbox no longer works.
 # A daemon.json that is no JSON object stops it, unchanged. It touches no home directory and needs
@@ -31,7 +32,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 USER_NAME="" SYSBOX_VERSION="" SYSBOX_SHA256="" REMOVE_FROM_DOCKER_GROUP=0
 
-usage() { sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) [ $# -ge 2 ] || { echo "--user needs a name." >&2; usage 1 >&2; }
@@ -64,6 +65,11 @@ id "$USER_NAME" >/dev/null 2>&1 || die "--user $USER_NAME: no such user."
 [ -z "$SYSBOX_SHA256" ] || [ -n "$SYSBOX_VERSION" ] || die "--sysbox-sha256 needs --sysbox-version: the hash is of one release's .deb."
 [ "$(uname -s)" = Linux ] || die "install-host.sh sets up Linux hosts; on $(uname -s), install git, jq, curl and Docker yourself."
 broker_dir=${SANDBOX_BROKER_DIR:-/usr/local/lib/claude-sandbox}
+compose_dir=${SANDBOX_COMPOSE_DIR:-/etc/claude-sandbox}
+unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+# With the version before there, its home copies are not yet where this one's containers look for them (MIG-22).
+[ ! -e "$unit_dir/claude-sandbox-stack.service" ] ||
+  die "an earlier version of the sandbox is set up here, which is to be moved over first: run: sudo $here/migrate-to-0.1.py --user $USER_NAME"
 
 # The drivers' manifests, this copy's: checked before anything changes (INST-59). No driver's code
 # runs here (INST-81). Read with the system's python3, which a host without it gets in the packages
@@ -117,18 +123,18 @@ else ok "Docker Engine $engine"
 fi
 
 step "The address range of the containers' networks"
-unit_dir=${SYSTEMD_UNIT_DIR:-/etc/systemd/system}
 range=$(python3 -I -B "$here/src/broker/network_range.py" "$unit_dir/claude-sandbox-broker.service" ${NETWORK_RANGE+"$NETWORK_RANGE"}) || exit 1
 ok "$range"
 
-# Docker is restarted, or Sysbox's package installed, only where nothing runs but the services' containers, which are removed for it
-# and brought back however it ends (INST-15, INST-151).
-make_way() { python3 -I -B "$here/src/broker/stack.py" make-way; }
-services_back() {
-  python3 -I -B "$here/src/broker/stack.py" back ||
-    warn "the sandbox's services are down: they were removed for Docker's restart and did not come up again (see above). Once Docker runs, bring them up: systemctl restart claude-sandbox-stack.service"
+# The stack's command (INST-165, STK-47), but for one that has no options yet, which ./install.sh gives it (STK-27).
+stack_user() { sed -n '/^ *user: *"[0-9]*:/{s/^ *user: *"\([0-9]*\):.*/\1/p;q}' "$compose_dir/compose.yml" 2>/dev/null; }  # the uid of whose the compose file is
+has_options() { [ -e "/var/lib/claude-sandbox/$(stack_user)/options.json" ]; }
+stack_up() {
+  local again="sudo docker compose -f $compose_dir/compose.yml up -d"
+  ! has_options || docker compose -f "$compose_dir/compose.yml" up -d --quiet-pull --remove-orphans </dev/null ||
+    warn "not every container of the sandbox's services is up (see above). Bring them up again with: $again
+   Where Docker still cannot start one of them: sudo docker rm -f <container>, and then that command."
 }
-trap services_back EXIT
 
 # A sandbox with a Docker daemon of its own (a plugin's option, off by default) runs under Sysbox. The same check as
 # the run's (runtime.info): the binary alone is not enough, Docker must list the runtime.
@@ -181,8 +187,8 @@ else
       rm -rf "$tmp"
       die "Sysbox $SYSBOX_VERSION's .deb does not match --sysbox-sha256 $SYSBOX_SHA256 (it is $actual): not installed."
     # Its package restarts Docker, and installs beside no container: only right after finding none running but the services'
-    # (INST-15), which make way; with others, Sysbox is left as it is, and said (INST-108), pinned or not.
-    elif ! make_way; then
+    # (INST-15), which are removed for it and brought back however this ends (INST-151); with others, Sysbox is left as it is, and said (INST-108), pinned or not.
+    elif trap stack_up EXIT; ! python3 -I -B "$here/src/broker/stack.py" make-way remove; then
       rm -rf "$tmp"
       warn "$why, and installing it restarts Docker: containers are running, so Sysbox is left as it is; stop them (docker ps) and run this again."
     elif chmod 644 "$tmp/sysbox.deb" && sysbox_removed \
@@ -209,8 +215,6 @@ case $status in
   3) warn "Docker's build cache is set ($daemon_json), but Docker was not restarted (see above): it takes the setting once restarted." ;;
   *) warn "Docker's build cache is not set (see above): the image may be rebuilt from scratch on most session starts." ;;
 esac
-services_back
-trap - EXIT
 
 # The docker group is root on this host (`docker run --privileged -v /:/host …`): NAME goes through
 # the broker instead, a root service that runs only what claude-sandbox needs (src/broker/broker.py).
@@ -221,12 +225,12 @@ range_unset() {
   [ -z "${NETWORK_RANGE+x}" ] || warn "--network-range is the broker's, and there is none here: set CLAUDE_SANDBOX_NETWORK_RANGE=$range in the environment sandboxes are started in."
 }
 in_docker_group() { id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx docker; }
-# write_if_changed <file>: stdin into <file> (mode 644), unless it says that already; CHANGED=1 if not.
+# write_if_changed <file> [mode]: stdin into <file> (mode 644), unless it says that already; CHANGED=1 if not.
 write_if_changed() {
   local tmp
   tmp=$(mktemp)
   cat >"$tmp"
-  if [ ! -L "$1" ] && cmp -s "$tmp" "$1"; then rm -f "$tmp"; else : >"$unfinished" && mv "$tmp" "$1" && chmod 644 "$1" && CHANGED=1; fi
+  if [ ! -L "$1" ] && cmp -s "$tmp" "$1"; then rm -f "$tmp"; else : >"$unfinished" && chmod "${2:-644}" "$tmp" && mv "$tmp" "$1" && CHANGED=1; fi
 }
 if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; then
   warn "No systemd here, so no Docker broker: $USER_NAME needs the docker group, which is root on this host."
@@ -236,8 +240,7 @@ if ! have systemctl || [ ! -d "${SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]; t
   fi
 else
   # Both are there once on a machine: whose they were is said before they are another's (STK-18).
-  compose_dir=${SANDBOX_COMPOSE_DIR:-/etc/claude-sandbox}
-  before=$(sed -n '/^ *user: *"[0-9]*:/{s/^ *user: *"\([0-9]*\):.*/\1/p;q}' "$compose_dir/compose.yml" 2>/dev/null) || before=
+  before=$(stack_user) || before=
   if [ -n "$before" ] && [ "$before" != "$(id -u "$USER_NAME")" ]; then
     whose=$(id -nu "$before" 2>/dev/null) || whose="uid $before"
     warn "this machine's Docker broker and the services' stack are $USER_NAME's from now on, one user's at a time: the sandbox of $whose no longer works."
@@ -299,38 +302,18 @@ UNIT
     ok "Docker broker's socket (made anew: it was another user's, or an earlier version's)"
   fi
 
-  # The services' stack (ARCHITECTURE.md, The stack): root's compose file for NAME, written anew from this copy's template,
-  # and the unit that brings it up at each boot (STK-02, STK-03). It is not brought up here: ./install.sh says which images it runs.
+  # The services' stack (ARCHITECTURE.md, The stack): this copy's template, rendered for NAME, beside root's stack.py, and the compose file that this makes of it (STK-02).
   CHANGED=0
-  compose=$(python3 -I -B "$here/src/broker/stack.py" render "$here/src/broker/compose.yml" "$(id -u "$USER_NAME")" "$(id -g "$USER_NAME")" "$range") ||
-    die "the compose file of the services' stack could not be made (see above)."
+  version=
+  [ ! -e "$here/release" ] || version=$(<"$here/release")  # an archive's; a clone has none
+  template=$(python3 -I -B "$here/src/broker/stack.py" render "$here/src/broker/compose.yml" "$(id -u "$USER_NAME")" "$(id -g "$USER_NAME")" "$range" "$version") &&
+    compose=$(python3 -I -B "$here/src/broker/stack.py" file <<<"$template") || die "the compose file of the services' stack could not be made (see above)."
   mkdir -p "$compose_dir" && chmod 755 "$compose_dir"
-  write_if_changed "$compose_dir/compose.yml" <<<"$compose"
-  COMPOSE_CHANGED=$CHANGED CHANGED=$AGAIN
-  write_if_changed "$unit_dir/claude-sandbox-stack.service" <<UNIT
-# install-host.sh's: claude-sandbox's services (src/broker/stack.py), in containers, for $USER_NAME.
-[Unit]
-Description=claude-sandbox's services, for $USER_NAME
-Requires=docker.service
-After=docker.service remote-fs.target claude-sandbox-broker.socket
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=$(command -v python3) -I $broker_dir/stack.py up
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  if [ "$CHANGED" = 1 ]; then
-    systemctl daemon-reload
-    systemctl enable claude-sandbox-stack.service
-  else
-    systemctl is-enabled --quiet claude-sandbox-stack.service || systemctl enable claude-sandbox-stack.service
-  fi
+  write_if_changed "$broker_dir/compose.yml" <<<"$template"
+  write_if_changed "$compose_dir/compose.yml" 600 <<<"$compose"
   rm -f "$unfinished"
-  if [ "$CHANGED$COMPOSE_CHANGED" = 00 ]; then ok "The services' stack for $USER_NAME ($compose_dir/compose.yml)"
-  else ok "The services' stack for $USER_NAME (set up: $compose_dir/compose.yml; ./install.sh brings it up)"
+  if [ "$CHANGED" = 0 ]; then ok "The services' stack for $USER_NAME ($compose_dir/compose.yml)"
+  else ok "The services' stack for $USER_NAME (set up: $compose_dir/compose.yml)"
   fi
 
   if ! in_docker_group; then ok "$USER_NAME is not in the docker group"
@@ -339,6 +322,10 @@ UNIT
   else
     warn "$USER_NAME is in the docker group, which is root on this host, and the broker does without it: run this with --remove-from-docker-group (or: gpasswd -d $USER_NAME docker)."
   fi
+
+  step "The sandbox's containers"
+  trap - EXIT
+  if has_options; then stack_up; else ok "none is started yet: ./install.sh brings them up"; fi
 fi
 
 step "Done"

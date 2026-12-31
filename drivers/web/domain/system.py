@@ -6,16 +6,17 @@ from pathlib import Path
 from infra import paths
 
 UPDATE = ["git pull", "./install.sh"]  # run in the checkout, in a terminal: the server updates nothing itself; with the flags it was installed with
-# In place of the first, where the stack was brought up out of the archive of the host's part: the newest one fetched and unpacked, beside those of before, and its folder, which its commit names.
-NEWEST = ["curl -fLO https://github.com/ssvenb/claude-sandbox/releases/download/archive/claude-sandbox.tar.gz", "tar -xzf claude-sandbox.tar.gz",
+# In place of the first, where the stack is a release's: for a bugfix the stack's command (STK-47); else the newest archive fetched and unpacked, beside those of before, and its folder, which its version names.
+BUGFIX = ["# for a bugfix", "sudo docker compose -f /etc/claude-sandbox/compose.yml up -d"]
+NEWEST = ["# for a newer minor or major version", "curl -fLO https://github.com/ssvenb/claude-sandbox/releases/latest/download/claude-sandbox.tar.gz", "tar -xzf claude-sandbox.tar.gz",
           'cd "$(tar -tzf claude-sandbox.tar.gz | head -n 1 | cut -d / -f 1)"']
 CLIENT = ("OAUTH2_PROXY_CLIENT_ID", "OAUTH2_PROXY_CLIENT_SECRET", "OAUTH2_PROXY_COOKIE_SECRET")  # what ./install.sh takes from its environment beside --sign-in
 
 
-def installed_with(flags, from_archive=False):
-    """`flags`: [flag, value] each, as ./install.sh was last given them; what it takes from its environment beside them is named, in a line that a shell passes over."""
+def installed_with(flags, from_archive=""):
+    """`flags`: [flag, value] each, as ./install.sh was last given them; `from_archive`: the user whose stack a release's is, nothing in a clone. What it takes from its environment beside them is named, in a line that a shell passes over."""
     variables = [*(CLIENT if any(flag == "--sign-in" for flag, _ in flags) else ()), *(value for flag, value in flags if flag == "--env")]
-    UPDATE[:] = [*(NEWEST if from_archive else ["git pull"]), *([f"# with {', '.join(variables)} set as before"] if variables else []), shlex.join(["./install.sh", *(word for one in flags for word in one)])]
+    UPDATE[:] = [*([*BUGFIX, *NEWEST, f"sudo ./install-host.sh --user {shlex.quote(from_archive)}"] if from_archive else ["git pull"]), *([f"# with {', '.join(variables)} set as before"] if variables else []), shlex.join(["./install.sh", *(word for one in flags for word in one)])]
 
 
 def commit(root: Path) -> str:

@@ -168,8 +168,8 @@ def test_a_connection_goes_where_the_callers_own_environment_says(home, env):
 
 
 @pytest.mark.parametrize("name", ["plugin-data", "sandbox"])
-def test_SVC_08_where_to_look_is_roots_unit_and_the_services_lines_in_the_journal(name):
-    assert look(name) == f"systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{name}"
+def test_SVC_08_where_to_look_is_the_stacks_containers_and_the_services_lines_in_the_journal(name):
+    assert look(name) == f"sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all, sudo journalctl -t claude-sandbox-{name}"
 
 
 def test_SVC_08_a_service_known_by_its_name_on_a_runs_network_has_30_s(monkeypatch):

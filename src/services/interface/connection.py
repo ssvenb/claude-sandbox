@@ -45,8 +45,8 @@ class TimedOut(Error):
 
 
 def look(service: str) -> str:
-    """The commands that say more of a service that does not answer (SVC-08): root's unit and the service's own lines in the host's journal."""
-    return f"systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-{service}"
+    """The commands that say more of a service that does not answer (SVC-08): what Docker Compose says of the stack's containers, and the service's own lines in the host's journal."""
+    return f"sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all, sudo journalctl -t claude-sandbox-{service}"
 
 
 class Connection:

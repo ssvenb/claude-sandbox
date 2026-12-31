@@ -860,6 +860,23 @@ def test_STK_06_a_port_that_is_taken_fails_with_dockers_message_and_what_has_it_
         stack.run("systemctl stop cs-test-beside; systemctl reset-failed cs-test-beside")
 
 
+def test_STK_06_STK_05_an_image_of_a_clones_that_is_gone_is_asked_for_in_no_registry(stack):
+    """STK-06, STK-05: the image that install.sh built for the drivers has lost its name, and a container of it is gone: neither `stack.up`, which fails with Docker's message naming the image, nor the stack's command asks a registry for one of that name, which would be a stranger's; every other container goes on. The image there again, `stack.up` brings the container back."""
+    before, its = stack.ids(), images(stack)[DRIVERS_IMAGE]
+    stack.docker("tag", its, "cs-test:kept")
+    stack.docker("rm", "--force", "claude-sandbox-sweep-1")
+    stack.docker("image", "rm", DRIVERS_IMAGE)
+    try:
+        said, done = stack.ask("stack.up"), stack.stack_up()
+        assert "error" in said and not said.get("refused") and DRIVERS_IMAGE in said["error"] and done.status != 0, f"STK-06: {said}, {done.said[-800:]}"
+        assert not re.search("denied|unauthorized|Pulling|registry", said["error"] + done.said), f"STK-05: a registry was asked: {said}, {done.said[-800:]}"
+        assert stack.ids() == {n: i for n, i in before.items() if n != "sweep"}, "STK-06: another container was touched"
+    finally:
+        stack.docker("tag", its, DRIVERS_IMAGE)
+        stack.docker("image", "rm", "cs-test:kept")
+        assert "result" in stack.ask("stack.up")
+
+
 @pytest.mark.parametrize("name", ["delegation", "sandbox", "jobs", "sweep"])
 def test_STK_04_a_container_that_crashes_is_started_again_within_60_s(stack, name):
     """STK-04: a container's process killed: it runs again within 60 s, the container the same, and every service answers."""

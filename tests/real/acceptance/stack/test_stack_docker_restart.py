@@ -303,10 +303,10 @@ def test_INST_153_INST_108_beside_another_container_a_sysbox_only_begun_is_left_
 def cut_short(host) -> None:
     """install-host.sh killed, with what it started, after it had removed the stack's containers for Sysbox's package and before it had brought them back."""
     no_sysbox(host)
-    host.sh(f"cd / && setsid {shlex.quote(host.checkout)}/install-host.sh --user {NAME} {shlex.join(PINNED)} >/root/cut.said 2>&1 </dev/null & echo $! >/root/cut.pid")
+    host.sh(f"cd /; setsid {shlex.quote(host.checkout)}/install-host.sh --user {NAME} {shlex.join(PINNED)} >/root/cut.said 2>&1 </dev/null & echo $! >/root/cut.pid")
     assert host.until(lambda: not host_containers(host), 180, 0.1), f"the check itself: the stack's containers were never removed: {host.sh('cat /root/cut.said')}"
     host.sh("kill -9 -- -$(ps -o pgid= -p $(cat /root/cut.pid) | tr -d ' '); true")
-    assert host.run("kill -0 $(cat /root/cut.pid)").status != 0, "the check itself: it runs on"
+    assert host.run("pgrep -f '[i]nstall-host.sh --user'").status != 0, "the check itself: it runs on"
     assert not host_containers(host), f"the check itself: it had brought them back: {host.sh('cat /root/cut.said')}"
     host.sh("systemctl daemon-reload; systemctl reset-failed docker.service; systemctl start docker.socket docker.service")  # its package's scripts may have stopped Docker for a moment, and been killed then
 

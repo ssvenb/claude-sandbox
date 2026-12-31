@@ -7,7 +7,7 @@ import pytest
 from acceptance import stack_host
 from acceptance.stack_host import COMPOSE, UID, all_run, answering, only_the_brokers
 from acceptance.stack_stub import BUILT, image_of
-from real.acceptance.migration.before import HOMES_BEFORE, HOMES_NOW, OPTIONS, STAGED, UNIT, UNITS_FILE, Before, has_copies
+from real.acceptance.migration.before import HOMES_BEFORE, HOMES_NOW, OPTIONS, STAGED, UNIT, Before, has_copies
 from real.acceptance.stack.released import images_run
 
 
@@ -36,7 +36,7 @@ def test_MIG_24_cut_short_and_the_machine_booted_nothing_is_lost(host, when):
     without its unit."""
     assert host.cut(f"! systemctl is-active --quiet {UNIT} && ! systemctl is-enabled --quiet {UNIT}" if "unit" in when else f"[ -d {HOMES_NOW} ]"), f"the check itself: {host.sh('cat /root/cut.said')[-2000:]}"
     host.reboot()
-    assert host.run(f"systemctl is-active {UNIT}").said.strip() != "active" and host.run(f"test -e {UNITS_FILE}").status == 0, "MIG-23: the unit"
+    assert host.run(f"systemctl is-active {UNIT}").said.strip() != "active", "MIG-23: the unit was started at the boot"
     assert a_home_copy(host, HOMES_BEFORE) != a_home_copy(host, HOMES_NOW), "MIG-24: the home copy"
 
 

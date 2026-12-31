@@ -22,7 +22,7 @@ Code at `3fe72bbc`; [sources](../sources.md) accessed 2026-12-30.
 
 ## At the limit: refuse, and say so
 
-`vm up` exits 3 as gcp-vm's does for a full quota, naming which limit is reached. `vm quota` says whether there is room. `vm up --wait SECONDS`
+`kvm up` exits 3 as gcp-vm's does for a full quota, naming which limit is reached. `kvm quota` says whether there is room. `kvm up --wait SECONDS`
 asks again with a random pause. **No queue:** it needs an order that survives dead brokers, and an agent can do other work meanwhile.
 
 ## The race between brokers
@@ -70,7 +70,7 @@ no memory limit on any container (`create_body`). Two bounds need no change to t
   [063](../../../lab/063-qemu-address-limit/README.md)): most likely glibc's malloc reserves address space for each of QEMU's threads. With it QEMU took at most 4.44 of the 6 GiB, held for 611 s of load, and was refused 3 GiB more.
   That was **one run**, on an emulated host with one CPU: ASM-103. A limit that is hit ends the VM with the agent's work in it, so the VM's log must say why.
   A memory limit on the container (cgroup) would measure the right thing, but changes the Docker broker.
-- Before `vm up`, the broker reads `MemAvailable` and refuses if the VM would not fit. Containers see the host's `/proc/meminfo`. This is a courtesy, not a guarantee.
+- Before `kvm up`, the broker reads `MemAvailable` and refuses if the VM would not fit. Containers see the host's `/proc/meminfo`. This is a courtesy, not a guarantee.
 
 This machine shows the need: 22 GiB in all, 7 GiB available when read on 2026-12-30.
 

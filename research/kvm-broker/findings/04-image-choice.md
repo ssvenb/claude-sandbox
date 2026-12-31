@@ -2,20 +2,20 @@
 
 # How the agent says which image the VM boots
 
-The user's question of 2026-12-30: best would be a URL, `vm up --image URL`. Code at `3fe72bbc`; [sources](../sources.md) accessed 2026-12-30.
+The user's question of 2026-12-30: best would be a URL, `kvm up --image URL`. Code at `3fe72bbc`; [sources](../sources.md) accessed 2026-12-30.
 It assumes shape V, [the VM in a container of its own](01-device-and-container.md#two-shapes-of-the-broker).
 
 ## Recommendation
 
-**Decided by the user so (2026-12-30):** `vm up --image URL|FILE`, fetched by the `vm` command in the agent's container, with a default image from the project's settings. The command's name is still [open](05-changes.md).
+**Decided by the user so (2026-12-30):** `kvm up --image URL|FILE`, fetched by the `kvm` command in the agent's container, with a default image from the project's settings. The command was `vm` in the question; [its name](05-changes.md#the-commands-names) was decided a day later.
 
-**`vm up --image URL`, fetched by the `vm` command in the agent's own container and streamed through the broker to the VM's container.** Beside it a default image
+**`kvm up --image URL`, fetched by the `kvm` command in the agent's own container and streamed through the broker to the VM's container.** Beside it a default image
 that the project can set. The same command takes a file.
 
 ```
-vm up                                        the project's image (Debian 13 by default)
-vm up --image https://…/disk.qcow2 [--sha256 HEX]
-vm up --image ./disk.qcow2                   a file of the agent's; "-" reads standard input
+kvm up                                        the project's image (Debian 13 by default)
+kvm up --image https://…/disk.qcow2 [--sha256 HEX]
+kvm up --image ./disk.qcow2                   a file of the agent's; "-" reads standard input
       [--user-data FILE] [--iso URL|FILE] [--uefi]
 ```
 
@@ -26,7 +26,7 @@ vm up --image ./disk.qcow2                   a file of the agent's; "-" reads st
 
 ```mermaid
 flowchart LR
-  web(("URL")) -- "agent's network, proxies, certificates" --> vmc["vm, in the agent's container"]
+  web(("URL")) -- "agent's network, proxies, certificates" --> vmc["kvm, in the agent's container"]
   vmc -- "stream, secret of SBX-39" --> b["broker: passes it on, reads nothing of it"]
   b --> h["VM container: size, SHA-256, header check, then QEMU"]
 ```
@@ -35,7 +35,7 @@ flowchart LR
 
 | | Who fetches, over which network | Reaches more than the agent? | Kept across runs | Cost to build |
 |---|---|---|---|---|
-| **a1. URL, fetched by `vm`** | the agent's container | **No, by construction** | no | small: a download and an upload in `bin/vm`, a stream in the broker |
+| **a1. URL, fetched by `kvm`** | the agent's container | **No, by construction** | no | small: a download and an upload in `bin/kvm`, a stream in the broker |
 | a2. URL, fetched by the broker | the plugin's process: the run's own network and its way out | **Yes**: every service's port, and `host.docker.internal` (NET-01, NET-09). It would need address filters that hold against redirects and DNS answers that change | possible | medium, and a lasting risk |
 | a3. URL, fetched in the VM's container | its own outbound network | No more than the guest reaches anyway; but **less** than the agent: no VPN, none of its certificates | no | small to medium |
 | b. A shared directory | nobody; the agent writes to a volume both mount | No | no | small: `plugin_volume` with `pass_volume`. But the agent can change the file while QEMU reads it, so it must be copied first |
@@ -53,7 +53,7 @@ flowchart LR
 | qcow2 | yes | after the header check below; the format is always named to QEMU, never guessed |
 | raw | yes | only where the agent says `--format raw`, or the file has no known header |
 | cloud images | yes: these are qcow2 or raw with cloud-init | the default way in |
-| ISO | yes, `--iso`, as a read-only CD beside an empty disk | an installer needs `vm console`, or a user-data the installer reads |
+| ISO | yes, `--iso`, as a read-only CD beside an empty disk | an installer needs `kvm console`, or a user-data the installer reads |
 | vmdk, vhdx, vdi, compressed files | no | the agent converts them itself; `qemu-img` stays in its image. Nova refuses most vmdk kinds too (nova) |
 
 ## The login
@@ -61,15 +61,15 @@ flowchart LR
 | Image | How the agent gets in |
 |---|---|
 | With cloud-init | A seed disk labelled `CIDATA` (cloud-init-nocloud), made by the broker: the user `agent` with sudo, its key, the VM's host key. The agent's `--user-data` goes beside it; the broker's part goes in as vendor-data, over which user-data has the last word (cloud-init-vendor). An agent that overrides it locks out only itself |
-| Without cloud-init, with SSH | the image's own login. `vm up` returns once port 22 answers. The host key is not known beforehand, so `ssh` takes the first one; the path to it is the sandbox's own networks |
-| Without SSH | `vm console`, `vm connect <port>`; `vm up --no-wait` |
+| Without cloud-init, with SSH | the image's own login. `kvm up` returns once port 22 answers. The host key is not known beforehand, so `ssh` takes the first one; the path to it is the sandbox's own networks |
+| Without SSH | `kvm console`, `kvm connect <port>`; `kvm up --no-wait` |
 
 ## Checks and limits
 
 In the VM's container, in this order, by a small program that starts QEMU at the end:
 
 1. **Size and time while receiving**: at most `imageGb` (10 proposed); ended after 60 s without a byte, or 30 minutes in all. A free-space check first: the volumes have no quota.
-2. **SHA-256** over the bytes received. With `--sha256` a mismatch ends it **before anything parses the file**. Without it, `vm up` prints the sum. The sum
+2. **SHA-256** over the bytes received. With `--sha256` a mismatch ends it **before anything parses the file**. Without it, `kvm up` prints the sum. The sum
    guards against a wrong or changed download, not against the agent.
 3. **Header check of a qcow2**, in our own few lines: no backing file (offset 8 is 0) and no external data file (incompatible-feature bit 2 is off) (qcow2),
    and **no snapshot** (the count at offset 60 is 0). A crafted image with 65536 snapshots passed the other checks after about 24 s of CPU time; none of the three cloud images has one ([060](../../../lab/060-hostile-images/README.md)). The first two made

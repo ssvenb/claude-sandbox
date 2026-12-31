@@ -20,10 +20,10 @@ So **no change to the Docker broker or the runtime port is needed for the device
 ```mermaid
 flowchart LR
   subgraph P["P: one container, as gcp-vm"]
-    a1["agent"] -- "vm, ssh" --> b1["broker + QEMU: /dev/kvm, plugin's token, services"]
+    a1["agent"] -- "kvm, ssh" --> b1["broker + QEMU: /dev/kvm, plugin's token, services"]
   end
   subgraph V["V: broker and VM apart"]
-    a2["agent"] -- "vm, ssh" --> b2["broker: plugin's token, no device"]
+    a2["agent"] -- "kvm, ssh" --> b2["broker: plugin's token, no device"]
     b2 -- "SSH, control" --> v2["VM container: QEMU, /dev/kvm, no token, no service"]
   end
 ```

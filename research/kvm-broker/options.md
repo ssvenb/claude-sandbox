@@ -15,7 +15,7 @@
 ## Recommendation: V
 
 **Confidence: medium.** The code allows it, the outside facts agree, and the lab refuted nothing it rests on ([verdicts](lab-verdicts.md)). But it ran on an emulated host whose kernel went down five times, cause unknown:
-**the run on a real KVM host comes before the design is relied on.**
+**the [rerun with hardware KVM](lab-verdicts.md#the-rerun), now under way, comes before the design is relied on.**
 
 - **Why V and not P.** P is what modelling it on gcp-vm suggests. But gcp-vm's broker runs no guest and opens no disk image: Compute Engine does (`instance_body`, `plugins/gcp-vm/host/broker.py`).
   What it handles of the VM is the SSH stream, which it copies unread (`relay`), and the output of its own logins, of which it reads a number (`agent_busy`). P would run QEMU, with the
@@ -26,26 +26,26 @@
   - An escape from QEMU leaves Sysbox's user namespace behind and lands in the host's, unprivileged. The user accepts this.
   - One new kind of network in the core.
   - The guest no longer shares the sandbox's VPN and proxy routes.
-- **What would change our mind.** ASM-85 fails on a real host, or a guest brings that host down: then no container of the sandbox's can hold the device this way, and the ACL or gcp-vm are what is left. (ASM-87, the new network, is confirmed on an emulated host, so P is not needed for that.)
+- **What would change our mind.** ASM-85 fails with hardware KVM, or a guest brings the machine down there: then no container of the sandbox's can hold the device this way, and the ACL or gcp-vm are what is left. (ASM-87, the new network, is confirmed on an emulated host, so P is not needed for that.)
 - **Until it is built**, a run with both switches should say at its start that KVM cannot be opened. Today it says nothing (issue). That is a small change in the plugin alone.
 
 The work under way on OpenShell (PR #573, PR #590) expects `sudo` and KVM to leave the agent's container. V goes the same way. If OpenShell replaces our runtime port,
 `register_container` goes with it, so **part 1 is best decided after that PoC**; the plugin's part would mostly survive.
 
-## Decisions of the user (2026-12-30)
+## Decisions of the user (2026-12-30, the fifth 2026-12-31)
 
 | # | Question | Decision |
 |---|---|---|
 | 1 | Is a VM container outside Sysbox's user namespace acceptable? | yes |
 | 2 | How many VMs at once on this host, and how large? | 2, each 2 CPUs and 4 GiB, configurable in the host's settings ([03](findings/03-limit.md#where-it-is-configured)) |
 | 3 | Nested KVM? | none at all; ASM-92 is not pursued ([02](findings/02-reaching-the-vm.md#what-the-agent-loses-and-what-comes-back)) |
-| 4 | How is the image named? | `vm up --image URL\|FILE`, fetched by the `vm` command in the agent's container, with a default from the project's settings ([04](findings/04-image-choice.md)) |
+| 4 | How is the image named? | `kvm up --image URL\|FILE`, fetched by the `kvm` command in the agent's container, with a default from the project's settings ([04](findings/04-image-choice.md)) |
+| 5 | The command's name, since `vm` is gcp-vm's? | `kvm` and `ssh kvm`; gcp-vm's becomes `gcp` and `ssh gcp` ([05](findings/05-changes.md#the-commands-names)) |
 
 We had asked whether losing raw QEMU flags is acceptable, with nested KVM as the way out. Decision 3 closes that way, so the loss is final (inference; the user did not answer that question by itself).
 
-## Open questions for the user
+## Open question for the user
 
 | Question | Our proposal |
 |---|---|
-| The command's name, since `vm` is gcp-vm's? | another name than `vm`, such as `kvm` |
 | May the Docker broker set `ip_forward=0` and `rp_filter=1` for the VM's container, with `install-host.sh` run again? (new, from [05](findings/05-changes.md#the-vms-container-is-on-two-networks)) | yes, for every container on more than one network |

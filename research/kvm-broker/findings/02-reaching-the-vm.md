@@ -8,13 +8,13 @@ Code at `3fe72bbc`; [sources](../sources.md) accessed 2026-12-30.
 
 ```mermaid
 flowchart LR
-  agent["agent: vm up, ssh vm"] -- "R-agent, port and secret (SBX-39)" --> broker["broker (start_process)"]
+  agent["agent: kvm up, ssh kvm"] -- "R-agent, port and secret (SBX-39)" --> broker["broker (start_process)"]
   broker -- "new: an isolated network for these two" --> vm["VM container: QEMU"]
   vm -- "outbound network of its own (NET-04)" --> net(("internet"))
 ```
 
 - **Agent to broker:** exactly gcp-vm's. The process serves a port under the plugin's name, takes a request only with the secret (SBX-39, SEC-115), and
-  `ssh vm` runs over `vm proxy` as a relay (`plugins/gcp-vm/bin/vm`, `host/broker.py`, `serve`). No port of the host.
+  `ssh kvm` runs over `kvm proxy` as a relay (as `plugins/gcp-vm/bin/vm`, `host/broker.py`, `serve`). No port of the host.
 - **Broker to VM container: missing today.** A registered container is on an outbound network of its own, on one with the web UI (`served`) or with the credential
   proxy, and on no other (NET-03, `daemon.py:1587-1604`). Two containers without a common network cannot connect (RTM-07). A unix socket in a shared volume
   would break rule 45, and `workload.exec` carries no stream.
@@ -34,13 +34,13 @@ address on the `reached` network alone, and QEMU's control socket must be no TCP
 
 | Today, where `/dev/kvm` opens | With the broker | Given back by |
 |---|---|---|
-| Its own image | asks for one | [`vm up --image URL`](04-image-choice.md) |
+| Its own image | asks for one | [`kvm up --image URL`](04-image-choice.md) |
 | Any QEMU flag | typed fields: CPUs, memory, disk, UEFI, an ISO | not raw flags: `guestfwd=…-cmd:` and tap scripts run programs (qemu-opts), and a second QEMU would slip past the limit |
 | `/dev/kvm` in the sandbox | none | nothing: no nested KVM (below). QEMU without KVM still runs, much slower |
 | QEMU in containers of its own Docker (which #588 breaks) | none | Docker inside the VM, but without KVM |
-| `hostfwd` to its own `localhost` | — | `ssh -L`; `vm connect <port>` for a guest without SSH |
+| `hostfwd` to its own `localhost` | — | `ssh -L`; `kvm connect <port>` for a guest without SSH |
 | Files at hand | copy | `scp`, `rsync -e ssh`, as with gcp-vm; no shared folder |
-| Serial console, screen | — | `vm console` over the same relay; VNC could follow |
+| Serial console, screen | — | `kvm console` over the same relay; VNC could follow |
 | The guest uses the sandbox's VPN and its credential-proxy routes, being behind its network | not reached | `ssh -R` for a single port |
 | As many VMs as it likes | the limit | the setting |
 

@@ -3,16 +3,16 @@
 # What the lab verdicts change
 
 The PoC engineer tested ASM-85 to ASM-93 on 2026-12-30 ([PR #602](https://github.com/ssvenb/claude-sandbox/pull/602), [lab/README.md](../../lab/README.md), accessed 2026-12-30).
-No experiment has run on a real host with KVM yet. "Emulated" is a Debian 13 host in QEMU without KVM, with the product installed, about 15 times slower than a real one
+None of these ran with hardware KVM. "Emulated" is a Debian 13 host in QEMU without KVM, with the product installed, about 15 times slower than a real one
 ([what it shows and what not](../../lab/kvm-host/README.md#the-emulated-host)). "Sandbox" is the engineer's own, without KVM.
 
-**Result: 4 doable, 1 not doable, 4 inconclusive. Shape V stands** (confidence medium, unchanged): nothing it rests on was refuted, and ASM-91's failure has a remedy. But no VM should be relied on before the run on a real host.
+**Result: 4 doable, 1 not doable, 4 inconclusive. Shape V stands** (confidence medium, unchanged): nothing it rests on was refuted, and ASM-91's failure has a remedy. But no VM should be relied on before [the rerun](#the-rerun)'s verdicts.
 
 | ASM | Status | Seen | Not shown | Where |
 |---|---|---|---|---|
 | 85 | inconclusive | the device opened in 20 of 20 starts, by the group alone, through the unchanged broker | ten boots in a row, reliably: 19 of 20 booted, one guest hung for about 11 minutes | emulated, [056](../../lab/056-device-by-group/README.md) |
-| 86 | doable | the plugin's process registered the VM's container in 5 of 5 rounds; it was gone within 5 s of the session's end | a real host | emulated, [057](../../lab/057-broker-starts-vm/README.md) |
-| 87 | doable | SSH for 601 s over the isolated network; six others could not connect | a real host; the agent's container had a stand-in | emulated, [058](../../lab/058-reached-network/README.md) |
+| 86 | doable | the plugin's process registered the VM's container in 5 of 5 rounds; it was gone within 5 s of the session's end | real speed | emulated, [057](../../lab/057-broker-starts-vm/README.md) |
+| 87 | doable | SSH for 601 s over the isolated network; six others could not connect | real speed; the agent's container had a stand-in | emulated, [058](../../lab/058-reached-network/README.md) |
 | 88 | doable | 1000 VMs, never more than 2 at once, longest wait 9 s; ranking by name let 5 run | | sandbox, [062](../../lab/062-claims-limit/README.md) |
 | 89 | inconclusive | 2 GiB unchanged at 254 to 261 MB/s (sandbox); the image boots with the broker's seed (emulated) | the login within 120 s: it took 133 s, emulated | both, [059](../../lab/059-streamed-image/README.md) |
 | 90 | doable | hostile images refused or bounded, three cloud images pass | images other than the 15 crafted; no fuzzing | sandbox, [060](../../lab/060-hostile-images/README.md) |
@@ -25,7 +25,12 @@ No experiment has run on a real host with KVM yet. "Emulated" is a Debian 13 hos
 **Fact.** The emulated host's kernel went down five times while VMs ran, and before at least four of these something had already gone wrong
 ([its crashes](../../lab/kvm-host/README.md#its-crashes)). **The cause is unknown.** The emulated CPU is the first suspect, but a fault in KVM itself, which a guest could set off, is not ruled out.
 
-**Still to come:** [`lab/kvm-host/on-kvm.sh`](../../lab/kvm-host/on-kvm.sh) on a real KVM host, one that may crash. It can settle ASM-85, ASM-89 and ASM-93 and tell the two causes apart.
+## The rerun
+
+**Under way (2026-12-31).** The sandboxes now have hardware acceleration on KVM, and the PoC engineer runs these again with it: ASM-85, ASM-89, ASM-91 and ASM-93, and ASM-86 and ASM-87 at real speed. The user no longer
+plans a run on a host of their own. **The statuses here and in [assumptions.md](../assumptions.md) are those of the experiments merged with #602**; the new verdicts follow in a later update.
+
+It can settle the time limits, and whether guests boot reliably. If the crashes do not come back without the emulated CPU, that points to the emulator (inference); it does not prove it.
 
 ## Changes to the plan
 

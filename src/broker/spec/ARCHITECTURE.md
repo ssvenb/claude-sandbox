@@ -37,7 +37,7 @@ Of two that pass for one service's, the one with the lowest number counts, since
 
 **Docker's own restart** (INST-15, INST-49, INST-149..INST-151). `configure-build-cache.sh` resets the start count of Docker's unit before it restarts it, since Sysbox's package has just restarted it too and systemd
 refuses a unit started too often. Where Docker does not come up all the same, install-host.sh says that Docker is down, not that the build cache is not set, and goes on; the next run starts a Docker that systemd
-says has failed, and leaves one that somebody stopped. The services' containers always run, so they alone hold back neither
+says has failed. Where somebody stopped it, install-host.sh says so and stops, having installed packages at most (INST-146): without Docker it cannot tell the routes of the sandbox's own networks from others'. The services' containers always run, so they alone hold back neither
 the build cache nor Sysbox: `stack.py make-way` looks that no other container runs, and where one does, a run's for instance, it ends with status 1 and has touched nothing.
 
 | For | The stack's containers |
@@ -46,6 +46,8 @@ the build cache nor Sysbox: `stack.py make-way` looks that no other container ru
 | Sysbox | are removed first. Its package (0.6.7 and 0.7.1 alike) counts `docker ps -a`, and where it has to set Docker's networks, as on its first install, it ends with status 1 beside any container, running or not. The stack's command brings them back before install-host.sh ends, whatever came of the package and whatever stops the script after it |
 
 Nothing is lost with them: what a service keeps is in the stack's volume, which goes with no container, and its diagnostics in the journal. No note is kept of it: each run of install-host.sh ends with the stack's command (INST-165), so the next one brings back what one that was cut short had removed, and so does the command by itself. **A boot does not**: Docker starts only the containers there are.
+
+One thing nobody makes good: an `up` that is killed while it makes containers anew can leave some as `<id>_claude-sandbox-<name>-<n>`. The next `up` takes them for the stack's and ends with status 0, while `stack.py`, by the table above, does not. They are removed by hand, as the README says (STK-47, INST-166).
 
 <a id="what-the-sandbox-service-can-reach"></a>
 **What the sandbox service can reach** (SEC-111). It is the one container that can have others started. No plugin or agent code runs in it, and it takes what comes from a run's containers as hostile (SEC-08). Were it

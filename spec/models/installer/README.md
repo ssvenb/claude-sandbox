@@ -22,6 +22,7 @@ stateDiagram-v2
     Checks --> Range: checks pass, tools present
     Packages2 --> Range: packages installed (INST-11)
     Range --> [*]: Docker Engine older than 28.0 / status 1, no more changed (INST-146)
+    Range --> [*]: Docker stopped by somebody / says that it does not run, left so, status 1, no more changed (INST-146)
     Range --> [*]: range not allowed or over a route of the host narrower than half the address space, not the sandbox's own / status 1, no more changed (INST-145)
     Range --> Sysbox: the runs' address range set (INST-144)
     Sysbox --> DockerGroup: Sysbox missing or only begun (INST-153), no containers but the services' - those removed, install, pinned with --sysbox-version, those brought up again whatever stops the run after it (INST-11, INST-12, INST-151) · others running: left as is, said (INST-108)
@@ -30,7 +31,7 @@ stateDiagram-v2
     DaemonJson --> Docker: cache under 40 GB, no containers but the services' - set, Docker restarted, which starts those again itself (INST-15, INST-39, INST-49, INST-151)
     DaemonJson --> Units: cache under 40 GB, others running - unchanged, said (INST-41)
     DaemonJson --> Docker: enough or GC off - unchanged (INST-42), Docker's unit has failed - started (INST-150)
-    DaemonJson --> Units: enough or GC off, Docker runs or somebody stopped it - left as it is (INST-42, INST-150)
+    DaemonJson --> Units: enough or GC off, Docker runs - left as it is (INST-42)
     Docker --> Units: Docker runs
     Docker --> Units: Docker did not start - said that it is down (INST-149)
     Units --> Up: the broker's two units and no other (INST-158), the broker on this run's code, also after a run cut short (INST-154)

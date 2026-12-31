@@ -61,7 +61,7 @@
 (declare-datatype Docker ((d-runs) (d-failed) (d-stopped)))
 (declare-const docker Docker)        ; Docker's unit before the run: it runs (or gets installed), systemd says it has failed, or somebody stopped it
 (declare-const start-fails Bool)     ; a start of Docker that install-host.sh asks for does not succeed (INST-149)
-(declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146)
+(declare-const engine-old Bool)       ; Docker Engine is older than 28.0 (INST-146, which a Docker that somebody stopped has stop too: d-stopped)
 (declare-const range-bad Bool)        ; --network-range gives no range allowed, or the range overlaps a route of the host but those of a prefix of /0 or /1 (its default one, a VPN's two halves) and the sandbox's own networks' (INST-145)
 (declare-const ih-rerun Bool)        ; INST-18's re-run: same arguments, host unchanged since a run with status 0
 
@@ -97,7 +97,6 @@
 (assert (=> services-run has-options))   ; install.sh alone brings them up the first time (STK-27)
 ; The stack's command fails where Docker does not run once install-host.sh comes to it.
 (assert (=> start-fails up-fails))
-(assert (=> (and (= docker d-stopped) (not (= cache low))) up-fails))
 
 ; --- install-host.sh: where its steps are reached ----------------------------------------------------------
 
@@ -106,7 +105,7 @@
 ; INST-59 says a host without python3 gets its packages before their checks.
 ; ih-manifests-pass: neither INST-10 nor INST-59 has stopped it; ih-checks-pass: nor INST-145 and INST-146.
 (define-fun ih-manifests-pass () Bool (and ih root (not user-root) (not manifest-bad)))
-(define-fun ih-checks-pass () Bool (and ih-manifests-pass (not engine-old) (not range-bad)))
+(define-fun ih-checks-pass () Bool (and ih-manifests-pass (not engine-old) (not (= docker d-stopped)) (not range-bad)))
 (define-fun ih-reaches-packages () Bool (and ih root (not user-root) (or no-python3 (not manifest-bad))))
 ; Sysbox comes after those four alone: INST-12 installs it in a run none of them has stopped, so INST-11's
 ; "up to the first error that stops it" holds Sysbox back for those four only.
@@ -215,12 +214,13 @@
 (clause INST-144@74b13ef1cebe ih-checks-pass (net-range set))
 (clause INST-145@4ab083d2138a (and ih-manifests-pass range-bad)
   (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
-(clause INST-146@44609fabf9d1 (and ih-manifests-pass engine-old)
+(clause INST-146@c5291a07b01f (and ih-manifests-pass (or engine-old (= docker d-stopped)))
+  (docker-restart no)
   (ih-stops yes) (ih-status one) (sysbox as-was) (daemon as-was) (docker-group as-was) (net-range as-was))
 
-(clause INST-165@6295787cd460 (and ih-ups (not up-fails)) (stack brought-up))
-(clause INST-165@6295787cd460 (and ih-ups (not up-fails) stack-behind) (ih-changes some))
-(clause INST-166@e3737faac5a2 (and ih-ups up-fails) (up-said failed-and-what-to-do))
+(clause INST-165@fbac1ca5636e (and ih-ups (not up-fails)) (stack brought-up))
+(clause INST-165@fbac1ca5636e (and ih-ups (not up-fails) stack-behind) (ih-changes some))
+(clause INST-166@068697bb6671 (and ih-ups up-fails) (up-said failed-and-what-to-do))
 
 (not-modelled INST-13@f0bd273a705f "a standalone fact of the sandbox at large, not of an installer run")
 (clause INST-14@dd1ad8fd8ac3 (and ih-checks-pass remove-group in-group) (docker-group removed) (ih-changes some))
@@ -295,8 +295,7 @@
 (not-modelled INST-48@76128540518e "where the old file is saved, not whether the file changes")
 (clause INST-49@a9151ebef752 (and ih-checks-pass (= cache low) (not containers)) (docker-restart yes))
 (clause INST-149@b4f1ecdb54aa (and ih-checks-pass (= cache low) (not containers) start-fails) (daemon set) (docker-said is-down))
-(clause INST-150@2f2ed2e24375 ih-starts-docker (docker-restart yes) (ih-changes some))
-(clause INST-150@2f2ed2e24375 (and ih-checks-pass (= docker d-stopped) (or (= cache enough) (= cache gc-off))) (docker-restart no))
+(clause INST-150@c26122c617f0 ih-starts-docker (docker-restart yes) (ih-changes some))
 (clause INST-151@4034c4b1b9ce (and ih-checks-pass services-run (not containers) (not sysbox-ok)) (services-removed yes))
 (clause INST-151@4034c4b1b9ce (and ih-checks-pass services-run (not containers) (not sysbox-ok) (not up-fails)) (stack brought-up))
 (clause INST-151@4034c4b1b9ce (and ih-checks-pass services-run (not containers) sysbox-ok (= cache low)) (services-removed no))

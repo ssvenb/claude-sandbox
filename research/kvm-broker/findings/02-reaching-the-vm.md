@@ -45,7 +45,8 @@ address on the `reached` network alone, and QEMU's control socket must be no TCP
 | As many VMs as it likes | the limit | the setting |
 
 **Nested KVM: none at all** (the user's decision, 2026-12-30). ASM-92 is not pursued; the lab saw no nested boot ([064](../../../lab/064-nested-kvm/README.md)). With `-cpu host` alone the guest does get a
-`/dev/kvm` (064), so the VM's program must take the feature away: `-cpu host,vmx=off` on Intel (nested), and on AMD `svm=off` (inference, not tried). The broker offers no setting for it. This also
+`/dev/kvm` (064), so the VM's program must take the feature away. QEMU's documentation shows the form `-cpu host,vmx=off` (qemu-cpu), but does not say what the guest then lacks.
+**Inference, not tried:** that this on Intel, and `svm=off` on AMD, leaves the guest without a usable `/dev/kvm`. The broker's tests have to show it. The broker offers no setting for it. This also
 spares the guest's way to faults of nested virtualization alone, such as CVE-2026-99312. The raw QEMU flags so have no way back with KVM's speed.
 
 Background: the kernel's `nested` parameter has been on by default since 4.20 (nested, nested-src). It is `Y` on this machine, which is itself an OpenStack VM

@@ -27,8 +27,8 @@ None of these ran with hardware KVM. "Emulated" is a Debian 13 host in QEMU with
 
 ## The rerun
 
-**Under way (2026-12-31).** The sandboxes now have hardware acceleration on KVM, and the PoC engineer runs these again with it: ASM-85, ASM-89, ASM-91 and ASM-93, and ASM-86 and ASM-87 at real speed. The user no longer
-plans a run on a host of their own. **The statuses here and in [assumptions.md](../assumptions.md) are those of the experiments merged with #602**; the new verdicts follow in a later update.
+**Under way (2026-12-31).** The sandboxes now have hardware acceleration on KVM, and the PoC engineer runs these again with it: ASM-85, ASM-89, ASM-91 and ASM-93, and ASM-86 and ASM-87 at real speed. A run on a bare host
+is neither planned nor ruled out. **The statuses here and in [assumptions.md](../assumptions.md) are those of the experiments merged with #602**; the new verdicts follow in a later update.
 
 It can settle the time limits, and whether guests boot reliably. If the crashes do not come back without the emulated CPU, that points to the emulator (inference); it does not prove it.
 

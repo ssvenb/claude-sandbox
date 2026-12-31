@@ -17,6 +17,7 @@ All accessed 2026-12-30. The repository is read at `3fe72bbc`. "Source" files on
 | qemu-opts | https://github.com/qemu/qemu/blob/master/qemu-options.hx (`-netdev user`: `restrict`, `guestfwd`) |
 | qemu-blockdev | https://github.com/qemu/qemu/blob/master/qapi/block-core.json (`BlockdevOptionsGenericCOWFormat`, `BlockdevOptionsQcow2`) |
 | qcow2 | https://github.com/qemu/qemu/blob/master/docs/interop/qcow2.rst |
+| qemu-cpu | https://github.com/qemu/qemu/blob/master/docs/system/cpu-models-x86.rst.inc, "Host passthrough with feature customization" (accessed 2026-12-31) |
 | nested | https://github.com/torvalds/linux/blob/master/Documentation/virt/kvm/x86/running-nested-guests.rst |
 | nested-src | https://github.com/torvalds/linux/blob/master/arch/x86/kvm/vmx/vmx.c and `../svm/svm.c` (`nested = 1`, `nested = true`) |
 | CVE-2026-53359 | https://nvd.nist.gov/vuln/detail/CVE-2026-53359 (KVM shadow paging, use after free) |

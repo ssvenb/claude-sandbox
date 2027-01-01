@@ -51,7 +51,7 @@ Read 2027-01-01. Links are the sources; the full list is in [sources.md](../sour
 - **Training:** Anthropic's consumer plans [only if switched on](https://code.claude.com/docs/en/data-usage.md); OpenAI's Free, Plus and Pro [unless opted out](https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance); GitHub's individual plans [may, can be disabled](https://docs.github.com/en/copilot/how-tos/manage-your-account/manage-policies); Amp, Capy, Conductor: no.
 - **NetBird is named by none, AnyConnect by Tembo alone.**
 - **Dependence is no theory.** In half a year Jules and Charlie ended, Ona stopped its cloud, Conductor nearly did, and Cursor, Kilo, Augment and Superset changed owner or name (facts from the pages above, some by secondary sources; see [sources](../sources.md#weak)).
-- **Claude Code's cloud has gaps of its own:** GitHub's GraphQL [is refused](https://code.claude.com/docs/en/cloud-environments.md), so `gh pr` fails; a repository's hooks and permission rules [do not reach a project's threads](https://code.claude.com/docs/en/claude-projects.md); limits are reached "sooner".
+- **Claude Code's cloud has gaps of its own** ([in depth](06-claude-cloud.md)): GitHub's GraphQL [is refused](https://code.claude.com/docs/en/cloud-environments.md), so `gh pr` fails; a repository's hooks and permission rules [do not reach a project's threads](https://code.claude.com/docs/en/claude-projects.md); limits are reached "sooner".
 
 <a id="terms"></a>
 ## Whose subscription may be used where

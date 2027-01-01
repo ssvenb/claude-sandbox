@@ -7,6 +7,9 @@ All accessed **2027-01-01**. Each claim on the pages has its link beside it; thi
 **How they were read.** Five helpers read the pages, one for each tier and two for the first, and noted each price and refusal word for word. The prices and the quotes that the recommendation and the cost table rest on were then read a second time: Anthropic's, OpenAI's, GitHub's, Docker's, Amp's, Paradev's, Tembo's, Capy's, Devin's plan, exe.dev's, smolvm's,
 SlicerVM's, Scion's, agentgateway's, iron-proxy's, and the rates of E2B, Northflank, Modal, Fly, Vercel, Daytona, Cloudflare and microsandbox. The rest was read once.
 
+**Pages 06 and 07** were read by one agent, without helpers. All 238 pages that `llms.txt` of code.claude.com names, and those on Managed Agents and MCP of platform.claude.com, were fetched that day in their `.md` form and searched for each extension point and for what does not apply in cloud sessions or a project's threads.
+Read in full or nearly so: cloud sessions, Projects, cloud environments, scheduled tasks, Remote Control, messages between sessions, the overview of self-hosted environments and their session identity. Of the rest the parts linked. Where a page says "not found", that search found nothing.
+
 <a id="weak"></a>
 ## Weak ones
 
@@ -143,6 +146,21 @@ SlicerVM's, Scion's, agentgateway's, iron-proxy's, and the rates of E2B, Northfl
 - **platform.claude.com**: <https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers.md>
 - **vercel.com**: <https://vercel.com/docs/sandbox/pricing>
 
+### [Claude Code's cloud](findings/06-claude-cloud.md)
+
+- **anthropic.com**: <https://www.anthropic.com/legal/consumer-terms> · <https://www.anthropic.com/legal/aup>
+- **claude.com**: <https://claude.com/docs/claude-tag/admins/add-connections.md> · <https://claude.com/docs/connectors/custom/add-unlisted.md>
+- **code.claude.com**: <https://code.claude.com/docs/llms.txt> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/routines.md> · <https://code.claude.com/docs/en/cloud-environments.md> · <https://code.claude.com/docs/en/artifacts.md> · <https://code.claude.com/docs/en/data-usage.md> · <https://code.claude.com/docs/en/security.md> · <https://code.claude.com/docs/en/github-actions.md> · <https://code.claude.com/docs/en/sub-agents.md> · <https://code.claude.com/docs/en/mcp.md> · <https://code.claude.com/docs/en/permission-modes.md> · <https://code.claude.com/docs/en/hooks.md> · <https://code.claude.com/docs/en/plugins/install.md> · <https://code.claude.com/docs/en/cross-session-messaging.md> · <https://code.claude.com/docs/en/channels.md> · <https://code.claude.com/docs/en/remote-control.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/agent-sdk/overview.md> · <https://code.claude.com/docs/en/self-hosted-environments-identity.md> · <https://code.claude.com/docs/en/self-hosted-environments-testing.md> · <https://code.claude.com/docs/en/legal-and-compliance.md>
+- **docs.github.com**: <https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews>
+- **platform.claude.com**: <https://platform.claude.com/docs/en/api/claude-code/routines-fire.md> · <https://platform.claude.com/docs/en/api/ip-addresses.md> · <https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/claude-enterprise/overview.md>
+
+### [Roles there](findings/07-claude-cloud-roles.md)
+
+- **code.claude.com**: <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/sub-agents.md> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/routines.md> · <https://code.claude.com/docs/en/self-hosted-environments-testing.md> · <https://code.claude.com/docs/en/mcp.md> · <https://code.claude.com/docs/en/self-hosted-environments-identity.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/self-hosted-environments-deploy.md> · <https://code.claude.com/docs/en/remote-control.md>
+- **platform.claude.com**: <https://platform.claude.com/docs/en/api/claude-code/routines-fire.md> · <https://platform.claude.com/docs/en/managed-agents/overview.md> · <https://platform.claude.com/docs/en/managed-agents/permission-policies.md> · <https://platform.claude.com/docs/en/managed-agents/github.md> · <https://platform.claude.com/docs/en/managed-agents/webhooks.md> · <https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes.md>
+
 ### Our side
 
 The repository at `37e8cca0`: README, `spec/`, `agents/`, `plugins/`, `src/services/credproxy/spec/`, and [existing-projects](../existing-projects/index.md). The token measurement on [Costs](findings/05-costs.md) is from the session records of the run that wrote these pages; they are not kept.
+
+For pages 06 and 07 the repository at `1afcdaf0`, with `drivers/`, `src/services/`, `examples/roles/` and the specs of both orchestrator parts besides.

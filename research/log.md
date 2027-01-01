@@ -306,3 +306,11 @@ Corrected in existing-projects, 03, 08, 10, index and options: iron-proxy moved 
 
 Two findings, both right. smolvm has 113 published advisories, 6 critical and 44 high, not 30: that was the first page of GitHub's API. All counts on the pages were taken again over every page; the others hold. It is now named in the recommendation's trade-off.
 The light month of OpenAI's Agents API was priced with 4 GB, less than the profile: now 16 GB, $230. Looking for the same elsewhere: Claude Managed Agents has at most 8 GB, less than the heavy profile, now said.
+
+## [2027-01-01] query | alternatives: Claude Code's cloud in depth, and roles with an orchestrator there
+
+The user's four questions on the nearest managed candidate: what it lacks, whether it is extensible, our own MCP servers, roles and an orchestrator. Wrote findings/06 and 07; plan, index, sources and page 01's pointer follow. From Anthropic's documentation of the day alone, nothing was run.
+Found: every hosted session acts at GitHub as the user, so a reviewer there cannot approve a coder's pull request, and a session might approve in the user's name. A project's threads ignore a repository's MCP servers, hooks and permission rules. A server of ours can be reached over public HTTPS and can tell the environment that calls, not the session.
+Scripts may start scheduled tasks by HTTP and message sessions by the CLI, as documented, with a sign-in of 30 days at most. No documented way to read or end a session from outside.
+Recommended, not decided: a plain project first (ASM-118); then, only if rights by role are missed, a project for each role with one gateway of ours; threads in our containers by Remote Control where VPN and Docker must stay. Added ASM-119 to ASM-124 and two questions.
+Corrected in the index: the trial's reviewer can comment, not approve.

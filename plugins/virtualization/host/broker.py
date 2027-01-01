@@ -137,7 +137,7 @@ def seed(agent_key: str, broker_key: str, host: tuple[str, str], own: bool) -> d
     user = {"shell": "/bin/bash", "lock_passwd": True}
     data = {"users": [{"name": "agent", **user, "sudo": "ALL=(ALL) NOPASSWD:ALL", "ssh_authorized_keys": [agent_key]}, {"name": "broker", **user, "ssh_authorized_keys": [broker_key]}],
             "ssh_pwauth": False, "ssh_deletekeys": True, "ssh_keys": {"ed25519_private": host[0], "ed25519_public": host[1]},
-            **({"bootcmd": [["sh", "-c", RSYNC]]} if own else {})}
+            **({"bootcmd": [RSYNC]} if own else {})}
     return {"meta-data": json.dumps({"instance-id": f"kvm-{secrets.token_hex(8)}", "local-hostname": "kvm"}), "user-data": "#cloud-config\n" + json.dumps(data)}
 
 

@@ -15,7 +15,7 @@ gcp-vm plugin (its container's token, SVC-32), which the plugin's exit hook remo
 broker_ed25519, the broker's own (made on first start, kept for a resumed run), which the agent never
 sees, and agent_ed25519, the agent's, made anew for each VM it creates (VM-73); known_hosts, the VM's
 SSH host keys, learnt from its guest attributes before any login to it, which the broker's logins and
-the agent's `ssh vm` take alone (ssh reads the keys and known_hosts at the files the broker writes them
+the agent's `ssh gcp` take alone (ssh reads the keys and known_hosts at the files the broker writes them
 in, DATA-04); its log, broker.log (VM-106); and broker.json, which says that the run has a broker (VM-72),
 as the plugin's own entry brokers/<RUN_ID> says to the brokers of other runs (VM-83). It writes no file on
 the host itself.
@@ -46,7 +46,7 @@ The VM is deleted
 
 The agent's key is put with the credentials service (put_credential, CRED-02) as /run/credentials/
 gcp-vm-agent-key from the VM's creation, and removed (CRED-03) at its deletion; nowhere else in the
-sandbox (VM-73). `ssh vm` logs in with it.
+sandbox (VM-73). `ssh gcp` logs in with it.
 
 The VM is a chip on the run's session in the web UI while it exists: the run's
 entry `items` in the plugin data service (DATA-09), put as the plugin of the run, which its source
@@ -432,7 +432,7 @@ class Broker:
                 return self.quota()
             if op == "key":
                 if not self.vm:
-                    return {"error": "request", "message": "there is no VM: run `vm up` first"}
+                    return {"error": "request", "message": "there is no VM: run `gcp up` first"}
                 return {"key": self.keep.get(AGENT_KEY) or ""}
         except GceError as e:
             return {"error": e.kind, "message": e.message}
@@ -608,7 +608,7 @@ class Broker:
         each with its own key alone, and the agent with sudo."""
         return "\n".join([
             "#!/bin/bash",
-            "# claude-sandbox gcp-vm: the users ssh vm and the broker log in as.",
+            "# claude-sandbox gcp-vm: the users ssh gcp and the broker log in as.",
             "set -eu",
             "add() {",
             '  id -u "$1" >/dev/null 2>&1 || useradd -m -s /bin/bash "$1"',
@@ -911,7 +911,7 @@ def serve(broker: Broker, port: int, secret: str) -> Server:
         def _ssh(self):
             vm = broker.vm
             if not vm:
-                return self._answer({"error": "no-vm", "message": "this sandbox has no VM: run `vm up` first"})
+                return self._answer({"error": "no-vm", "message": "this sandbox has no VM: run `gcp up` first"})
             try:
                 upstream = socket.create_connection((vm["ip"], broker.ssh_port), timeout=TIMEOUT)
                 upstream.settimeout(None)

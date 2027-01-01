@@ -1,7 +1,7 @@
 """The gcp-vm plugin's host side. Starts this run's VM broker (host/broker.py) in a container of its own
 (SBX-38), which the agent's reaches at its address with a secret, and has nothing else of (SBX-39, VM-101): the identity
 that creates VMs stays in the broker, so
-the agent gets one VM, through `vm up`, and no way to make another or past the quota.
+the agent gets one VM, through `gcp up`, and no way to make another or past the quota.
 
     on_start      the run's broker, serving the agent at the port PORT of `gcp-vm`, and the agent's key for its VM in
                   /run/credentials while the VM exists (VM-73: the broker puts it with the
@@ -24,7 +24,7 @@ import time
 
 from common.host import failed_command, say, stamped, warn
 
-PORT = 7022  # where the broker serves the agent, in its own container (SEC-82); bin/vm knows it too
+PORT = 7022  # where the broker serves the agent, in its own container (SEC-82); bin/gcp knows it too
 READY = 30  # seconds the broker has to say it serves on its port once started (VM-117)
 LOOK = 0.2  # seconds between two looks at whether it runs, as somebody waits for it
 WATCH = 2.0  # and as nobody does

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""vm: this sandbox's Google Compute Engine VM, through the broker beside the sandbox.
+"""gcp: this sandbox's Google Compute Engine VM, through the broker beside the sandbox.
 
-  vm up       create the VM (or find it) and wait until `ssh vm` works
-  vm status   what the VM is, or that there is none
-  vm quota    whether the project's quota has room for a VM now: exit 0 if so, 3 if not
-  vm down     delete the VM
-  vm key      print the SSH key into the VM (the one in /run/credentials)
-  vm hostkeys the VM's SSH host keys as known_hosts lines for `vm` (ssh's KnownHostsCommand)
-  vm proxy    ssh's ProxyCommand: stdin/stdout to the VM's SSH port
+  gcp up       create the VM (or find it) and wait until `ssh gcp` works
+  gcp status   what the VM is, or that there is none
+  gcp quota    whether the project's quota has room for a VM now: exit 0 if so, 3 if not
+  gcp down     delete the VM
+  gcp key      print the SSH key into the VM (the one in /run/credentials)
+  gcp hostkeys the VM's SSH host keys as known_hosts lines for `gcp` (ssh's KnownHostsCommand)
+  gcp proxy    ssh's ProxyCommand: stdin/stdout to the VM's SSH port
 
-Exit codes: 0 done, 1 an error, 3 no room in the quota (poll `vm quota`), 4 no zone of the region
-has capacity for the machine type now (`vm up` tried each; try again later).
+Exit codes: 0 done, 1 an error, 3 no room in the quota (poll `gcp quota`), 4 no zone of the region
+has capacity for the machine type now (`gcp up` tried each; try again later).
 """
 import json
 import os
@@ -31,7 +31,7 @@ def asked(op: str) -> tuple:
         with open(SECRET) as f:
             secret = f.read().strip()
     except OSError as e:
-        sys.exit(f"vm: there is no secret for the broker at {WHERE}: {SECRET}: {e.strerror}")
+        sys.exit(f"gcp: there is no secret for the broker at {WHERE}: {SECRET}: {e.strerror}")
     line = b""
     try:
         s = socket.create_connection(BROKER, CONNECT)
@@ -40,9 +40,9 @@ def asked(op: str) -> tuple:
         while not line.endswith(b"\n") and (byte := s.recv(1)):  # what follows an `ssh`'s answer is the VM's
             line += byte
     except OSError as e:
-        sys.exit(f"vm: the broker does not answer at {WHERE}: {e}")
+        sys.exit(f"gcp: the broker does not answer at {WHERE}: {e}")
     if not line.endswith(b"\n"):
-        sys.exit(f"vm: the broker at {WHERE} closed the connection without an answer (its log says why)")
+        sys.exit(f"gcp: the broker at {WHERE} closed the connection without an answer (its log says why)")
     return json.loads(line), s
 
 
@@ -55,7 +55,7 @@ def ask(op: str) -> dict:
 def proxy() -> int:
     answer, s = asked("ssh")
     if not answer.get("ok"):
-        print(f"vm: {answer.get('message', 'the broker refused')}", file=sys.stderr)
+        print(f"gcp: {answer.get('message', 'the broker refused')}", file=sys.stderr)
         return 1
 
     def up():
@@ -76,20 +76,20 @@ def main(argv) -> int:
         print(__doc__, file=sys.stderr)
         return 1
     if op == "up":
-        print("vm: starting this sandbox's VM (a minute or two)…", file=sys.stderr)
+        print("gcp: starting this sandbox's VM (a minute or two)…", file=sys.stderr)
     answer = ask(op)
     if "error" in answer:
-        print(f"vm: {answer.get('message', answer['error'])}", file=sys.stderr)
+        print(f"gcp: {answer.get('message', answer['error'])}", file=sys.stderr)
         if answer["error"] == "quota":
-            print("vm: poll `vm quota` until it exits 0, then run `vm up` again.", file=sys.stderr)
+            print("gcp: poll `gcp quota` until it exits 0, then run `gcp up` again.", file=sys.stderr)
         elif answer["error"] == "capacity":
-            print("vm: no zone of the region has room for this machine type now; try `vm up` again in a few minutes.", file=sys.stderr)
+            print("gcp: no zone of the region has room for this machine type now; try `gcp up` again in a few minutes.", file=sys.stderr)
         return EXIT.get(answer["error"], 1)
     if op == "key":
         sys.stdout.write(answer["key"])
         return 0
     if op == "hostkeys":
-        sys.stdout.write("".join(f"vm {key}\n" for key in answer.get("hostkeys", [])))
+        sys.stdout.write("".join(f"gcp {key}\n" for key in answer.get("hostkeys", [])))
         return 0
     print(json.dumps(answer, indent=2))
     if op == "quota":

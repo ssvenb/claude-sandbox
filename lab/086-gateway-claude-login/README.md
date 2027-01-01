@@ -46,7 +46,7 @@ Raw: [results/run.log](results/run.log).
 
 ## Verdict
 
-**`inconclusive`**: no real token was there. Missing is the one command above.
+**`inconclusive`**: no real token was there. Asked for one on 2027-01-01, the answer was "Leave it open". Missing is the one command above.
 
 ## Limits
 

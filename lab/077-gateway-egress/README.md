@@ -50,7 +50,7 @@ The real push and pull request of session a: [results/push.log](results/push.log
 
 ## Verdict
 
-**`inconclusive`, for one clause:** everything held but that Claude Code *answers a prompt* at the real API, which needs a real login ([086](../086-gateway-claude-login/README.md)).
+**`inconclusive`, for one clause:** everything held but that Claude Code *answers a prompt* at the real API, which needs a real login ([086](../086-gateway-claude-login/README.md)); asked for one on 2027-01-01, the answer was "Leave it open".
 
 ## Limits
 

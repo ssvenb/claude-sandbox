@@ -55,4 +55,4 @@ On a kept-alive connection the next request is refused. A broken file is reporte
 
 ## Implications
 
-Put to the user as a question. ASM-111's "once it is taken away the connection ends" does not hold by agentgateway alone; with the one command beside it, it does.
+**Asked on 2027-01-01, the answer was "Accept it"**: a rule taken away counts for new connections alone, nothing of ours is written for it, and `ss -K` stays the known way should that change. ASM-111's "once it is taken away the connection ends" does not hold by agentgateway alone; with the one command beside it, it does.

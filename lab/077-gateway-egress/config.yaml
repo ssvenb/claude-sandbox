@@ -1,0 +1,56 @@
+# Session a may push to @REPO@ and open pull requests there, session b may only read it. Both have the open internet, unread.
+binds:
+- port: 3000                          # HTTPS_PROXY of every session
+  tunnelProtocol: connect
+  listeners: []
+- port: 443
+  mode: internal                      # no socket: what comes out of a CONNECT to port 443
+  listeners:
+  - name: rest                        # every host not named below: passed on unread, with its own certificate
+    hostname: "*"
+    protocol: TLS
+    tcpRoutes:
+    - backends: [{dynamic: {}}]
+  - name: github
+    hostname: github.com
+    protocol: HTTPS
+    tls: &ca {mode: dynamicCa, cert: /c/ca.pem, key: /c/ca.key}
+    policies: &caller                 # before a route is chosen: who calls, whatever the client wrote there
+      transformations: {request: {set: {x-caller: source.address}}}
+    routes:
+    - name: a-git
+      matches: [{path: {regex: "/@REPO@(\\.git)?/(info/refs|git-upload-pack|git-receive-pack)"}, headers: [{name: x-caller, value: {exact: "@NET@.1.10"}}]}]
+      policies:
+        requestHeaderModifier: {remove: [x-caller]}
+        backendAuth: {key: {value: {file: /c/a.basic}, location: {header: {name: authorization, prefix: "Basic "}}}}
+      backends: [{host: "github.com:443", policies: {backendTLS: {}}}]
+    - name: b-git
+      matches: [{path: {regex: "/@REPO@(\\.git)?/(info/refs|git-upload-pack)"}, headers: [{name: x-caller, value: {exact: "@NET@.2.10"}}]}]
+      policies:
+        authorization: {rules: [{require: '!request.pathAndQuery.contains("git-receive-pack")'}]}
+        requestHeaderModifier: {remove: [x-caller]}
+        backendAuth: {key: {value: {file: /c/b.basic}, location: {header: {name: authorization, prefix: "Basic "}}}}
+      backends: [{host: "github.com:443", policies: {backendTLS: {}}}]
+  - name: github-api
+    hostname: api.github.com
+    protocol: HTTPS
+    tls: *ca
+    policies: *caller
+    routes:
+    - name: a-api
+      matches: [{headers: [{name: x-caller, value: {exact: "@NET@.1.10"}}]}]
+      policies:
+        authorization: {rules: [{allow: 'request.path == "/graphql" || request.path.startsWith("/repos/@REPO@/")'}]}
+        requestHeaderModifier: {remove: [x-caller]}
+        backendAuth: {key: {value: {file: /c/a.token}}}
+      backends: [{host: "api.github.com:443", policies: {backendTLS: {}}}]
+    - name: b-api
+      matches: [{headers: [{name: x-caller, value: {exact: "@NET@.2.10"}}]}]
+      policies:                       # GraphQL has one path for reading and writing: the body has to be read
+        authorization:
+          rules:
+          - allow: 'request.method == "GET" && request.path.startsWith("/repos/@REPO@/")'
+          - allow: 'request.method == "POST" && request.path == "/graphql" && !json(request.body).query.contains("mutation")'
+        requestHeaderModifier: {remove: [x-caller]}
+        backendAuth: {key: {value: {file: /c/b.token}}}
+      backends: [{host: "api.github.com:443", policies: {backendTLS: {}}}]

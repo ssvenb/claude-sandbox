@@ -1,0 +1,1 @@
+{ "name": "lab-084", "private": true, "type": "module", "dependencies": { "playwright": "1.66.1" } }

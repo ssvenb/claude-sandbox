@@ -96,5 +96,17 @@ its own, since the sandbox could not open the machine's (#588). On 2026-12-31, a
 | [074-no-nested-kvm](074-no-nested-kvm/README.md) | – | a guest with `-cpu host,vmx=off` has no usable `/dev/kvm` (Intel; `svm=off` on AMD not tried) | confirmed | 2026-12-31 |
 | [075-main-tag](075-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
 | [076-web-server-last](076-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |
+| [077-gateway-egress](077-gateway-egress/README.md) | ASM-117 | agentgateway: TLS opened for GitHub alone, tokens from files, push and pull request by rule, npm | inconclusive (all but a prompt answered by Claude's real API) | 2027-01-01 |
+| [078-gateway-who-calls](078-gateway-who-calls/README.md) | the user's concept | agentgateway tells sessions apart by address, with a network for each and nothing minted | confirmed | 2027-01-01 |
+| [079-gateway-no-way-round](079-gateway-no-way-round/README.md) | the user's concept | sessions reach nothing but the gateway, and nothing with it stopped | confirmed (with three settings that are not the default) | 2027-01-01 |
+| [080-gateway-path-per-session](080-gateway-path-per-session/README.md) | the user's concept | one shared service, each session its own path, whatever the spelling (ASM-111's test with agentgateway) | confirmed (with `normalize`) | 2027-01-01 |
+| [081-gateway-rules-change](081-gateway-rules-change/README.md) | the user's concept | rules change by file in under a second, the others' connections go on | confirmed (what is open under a rule taken away goes on too) | 2027-01-01 |
+| [082-gateway-tcp](082-gateway-tcp/README.md) | the user's concept | `ssh` and `psql` into two VPNs with the same address, by name and by session | confirmed (VPNs are stand-ins) | 2027-01-01 |
+| [083-gateway-mcp-by-role](083-gateway-mcp-by-role/README.md) | the user's concept | MCP tools by caller and by argument, a list of roles for each lead, Claude Code unchanged | confirmed (no counting: `maxSessions` stays ours) | 2027-01-01 |
+| [084-gateway-inwards](084-gateway-inwards/README.md) | the user's concept | browser to each session's server and WebSocket at a name of its own, not from one session to another | confirmed (three browsers; a link may open the other) | 2027-01-01 |
+| [085-gateway-restart](085-gateway-restart/README.md) | the user's concept | sessions outlive the gateway's restart; a second one takes over without a failed request | confirmed (no cut connection only with a minimum deadline) | 2027-01-01 |
+| [086-gateway-claude-login](086-gateway-claude-login/README.md) | the user's concept | Claude Code with a placeholder, its token added by agentgateway | inconclusive (all but the real token works) | 2027-01-01 |
 
 [openshell-vm](openshell-vm/README.md) is no experiment but the virtual machine that 050 to 055 ran in: OpenShell does not run inside a Sysbox container. From 050 on the number is no longer the assumption's.
+
+077 to 086 ask whether agentgateway can be the one policy point; what they share, with the settings it needs, is in [agentgateway](agentgateway/README.md), no experiment either.

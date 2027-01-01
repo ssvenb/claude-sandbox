@@ -1,0 +1,15 @@
+# The session has a placeholder; the gateway writes the login in its place, for Claude's API host alone, on the paths Claude Code needs.
+binds:
+- {port: 3000, tunnelProtocol: connect, listeners: []}
+- port: 443
+  mode: internal
+  listeners:
+  - name: claude
+    hostname: api.anthropic.com
+    protocol: HTTPS
+    tls: {mode: dynamicCa, cert: /c/ca.pem, key: /c/ca.key}
+    routes:
+    - policies:
+        authorization: {rules: [{allow: 'source.address == "@NET@.1.10" && request.path.startsWith("/v1/messages")'}]}
+        backendAuth: {key: {value: {file: /c/claude.token}}}
+      backends: [{host: "api.anthropic.com:443", policies: {backendTLS: {}}}]

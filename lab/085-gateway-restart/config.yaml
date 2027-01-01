@@ -1,0 +1,19 @@
+# Everything of 077 to 084 that a restart could touch, in one gateway: the egress, a service by path, TCP, MCP and the way inwards.
+config: {connectionTerminationDeadline: 30s, statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+frontendPolicies:
+  http: {normalize: [decodeUnreserved, rejectEscapedSlash, mergeSlash, dotSegment]}
+binds:
+- {port: 3000, tunnelProtocol: connect, listeners: []}
+- {port: 443, mode: internal, listeners: [{hostname: "*", protocol: TLS, tcpRoutes: [{backends: [{dynamic: {}}]}]}]}
+gateways:
+  default: {port: 3001}
+  tcp: {port: 3002, frontendPolicies: {connect: {mode: route}}}
+  front: {port: 8080}
+routes:
+- matches: [{path: {pathPrefix: /mcp}}]
+  policies: {mcpAuthorization: {rules: [{allow: 'source.address == "@NET@.1.10"'}]}}
+  backends: [{mcp: {targets: [{name: o, mcp: {host: "http://orchestrator:8000/mcp"}}]}}]
+- policies: {authorization: {rules: [{allow: 'source.address == "@NET@.1.10" && request.path.startsWith("/sessions/a/")'}]}}
+  backends: [{host: "broker:8000"}]
+- {gateways: tcp, hostnames: [broker], policies: {authorization: {rules: [{allow: 'source.address == "@NET@.1.10"'}]}}, backends: [{host: "broker:8000"}]}
+- {gateways: front, hostnames: [a.demo.localhost], backends: [{host: "@NET@.1.10:8000"}]}

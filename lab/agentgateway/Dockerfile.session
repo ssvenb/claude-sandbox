@@ -1,0 +1,5 @@
+# The stand-in of a session's container (and of every small service beside it): what an agent uses, and the probes.
+FROM node:22-trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git gh curl openssh-client openssh-server postgresql-client python3 netcat-openbsd dnsutils socat iproute2 openssl procps && rm -rf /var/lib/apt/lists/*
+RUN npm install -g @anthropic-ai/claude-code@2.1.358 && mkdir -p /run/sshd
+COPY svc.py wsc.js /opt/

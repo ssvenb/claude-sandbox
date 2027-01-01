@@ -1,0 +1,10 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}   # by default both answer on every network
+# The open internet for everybody, as in 077: every host on port 443, by its name in TLS. Plain HTTP on a port of its own.
+binds:
+- {port: 3000, tunnelProtocol: connect, listeners: []}
+- port: 443
+  mode: internal
+  listeners:
+  - {hostname: "*", protocol: TLS, tcpRoutes: [{backends: [{dynamic: {}}]}]}
+- port: 3080                          # HTTP_PROXY
+  listeners: [{protocol: HTTP, routes: [{backends: [{dynamic: {}}]}]}]

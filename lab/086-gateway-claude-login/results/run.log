@@ -1,0 +1,10 @@
+086 Claude's login, a stand-in of the API — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:58:19Z
+config.yaml: 14 lines without comments
+in the session: CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-placeholder
+b, not allowed: "is_error":true "api_error_status":403 "result":"API Error: 403 authorization failed" 
+a, allowed: "is_error":false "api_error_status":null "result":"answer-of-the-stand-in" 
+a path outside the rule: 403
+the real token in the session's environment or files: 0 times; in the gateway's log: 0
+
+== what reached the API's stand-in
+      1 POST /v1/messages bearer: the real one beta: claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,conte

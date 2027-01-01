@@ -343,7 +343,7 @@ def merged_into_target(tmp_path, fetched):
     if fetched == "older":
         git("push", "-q", "--no-verify", "origin", f"main:refs/heads/{TARGET}", cwd=work, env=BASE)
     commit(work, BASE, ("src/x.py", "reviewed"))
-    git("push", "-q", "--no-verify", tmp_path / "origin.git", f"HEAD:refs/heads/{TARGET}", cwd=work, env=BASE)  # by path: not tracked
+    git("push", "-q", "--no-verify", f"file://{tmp_path}/origin.git", f"HEAD:refs/heads/{TARGET}", cwd=work, env=BASE)  # by a URL not origin's: not tracked
     if fetched == "newest":
         git("fetch", "-q", "origin", cwd=work, env=BASE)
     commit(work, BASE, ("docs/a.md", "edited"))

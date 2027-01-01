@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -299,6 +300,38 @@ def test_VIRT_27_a_kvm_up_that_is_killed_before_the_image_is_whole_leaves_nothin
         assert until(lambda: b.machine.files() == ["image.qcow2"])
         up.kill()
     assert until(lambda: b.broker.vm is None) and b.status()["vm"] is None and not b.sandbox.its.runs() and b.machine.files() == []
+
+
+@pytest.mark.parametrize("reset", [True, False], ids=["its connection reset", "its connection closed"])
+def test_VIRT_27_a_kvm_up_that_is_gone_before_it_is_asked_for_its_image_leaves_nothing(b, reset):
+    """Regression: it waited for an earlier VM to end and went meanwhile, so that nobody was left to send the image, and nobody to notice: the VM was "coming up" from then on, with a place on the host."""
+    before = b.broker.vm = broker.VM(KEY, False, None, time.monotonic)
+    before.state = "ending"
+    s = b.ask(op="up", key=KEY, image=True)
+    time.sleep(0.3)  # the broker has the request, and waits
+    if reset:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    s.close()
+    with b.broker.changed:
+        b.broker.vm = None
+        b.broker.changed.notify_all()
+    time.sleep(0.5)
+    assert until(lambda: b.broker.vm is None) and not b.sandbox.specs and ("plugin", f"vms/{RUN}") not in b.data.entries
+    assert b.kvm("up").returncode == 0
+
+
+def test_VIRT_27_a_kvm_up_that_goes_as_it_is_asked_for_its_image_leaves_nothing(b, monkeypatch):
+    """Regression: the same, the first lines to it still taken by a connection that nobody reads any more."""
+    say = broker.Talk.say
+
+    def gone(self, **what):
+        if "send" in what:
+            raise BrokenPipeError
+        say(self, **what)
+    monkeypatch.setattr(broker.Talk, "say", gone)
+    with b.ask(op="up", key=KEY, image=True):
+        time.sleep(0.5)
+        assert until(lambda: b.broker.vm is None) and not b.sandbox.specs and ("plugin", f"vms/{RUN}") not in b.data.entries
 
 
 def test_VIRT_27_a_kvm_up_that_ends_later_leaves_the_vm_coming_up(b):

@@ -258,6 +258,7 @@ class VM:
         self.state, self.began = "coming up", clock()
         self.phase, self.since = "looking for a place on the host", clock()
         self.wanted = self.offered = False  # the image: that it is to come, and that it does, `size` bytes long
+        self.fed = False  # whether _feed takes it, and hears where it does not come
         self.size, self.digest = None, None
         self.stream = None  # where it goes
         self.end = None  # an Over that somebody else wants of it
@@ -305,8 +306,9 @@ class Broker:
             vm = self.vm
         try:
             self._waited(talk, vm, mine and agents)
-        except OSError:  # whoever waited has gone: what comes up goes on, but for an image that is not whole (_feed)
-            pass
+        except OSError:  # whoever waited has gone: what comes up goes on, but for an image that is not whole, of which _feed hears once it has begun
+            if mine and agents and not vm.fed:
+                self._ends(vm, Over("image", "`kvm up` ended before its image was whole"))
 
     def _waited(self, talk: Talk, vm: VM, sends: bool) -> None:
         phase, until, told = None, 0.0, False
@@ -324,6 +326,7 @@ class Broker:
             if asks:
                 sends = False
                 talk.say(send=True)
+                vm.fed = True
                 threading.Thread(target=self._feed, args=(talk, vm), daemon=True, name="image").start()
             if now != phase or self.clock() >= until:
                 talk.say(says=f"{now}: {seconds} s")

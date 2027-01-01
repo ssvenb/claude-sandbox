@@ -322,7 +322,10 @@ def test_the_example_poc_engineer_runs_an_experiments_workflow_only_on_a_throwaw
     assert "Keep its files in that experiment's own directory under `lab/`." in part
     assert "on a throwaway branch of your own, which you never merge into any branch and which you delete once the run is recorded" in part
     assert "do not work around the refusal" in part
-    assert "cut from your branch, that gets no pull request, is never merged into any branch, yours included" in part
+    assert ("You may push the workflow's files under `lab/` and ask your user (a person, or the orchestrator that started "
+            "you) with your question tool to have a quality engineer add the workflow under `.github/` temporarily: on a "
+            "branch of the quality engineer's own, cut from your branch, that gets no pull request, is never merged into "
+            "any branch, yours included, and is deleted once the run is recorded.") in part
     assert "Your pull request holds nothing of this outside `lab/`." in part
     assert "Nothing that exists for an experiment goes under `.github/` on the repository's default branch" in part
     assert "still cannot be run, give the assumption the verdict `inconclusive`" in part

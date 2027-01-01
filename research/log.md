@@ -340,3 +340,9 @@ Recommended, not decided: stay on Sysbox; for a stronger wall Docker Sandboxes f
 ## [2027-01-01] lint | existing-projects, alternatives: pointers to microvm
 
 Page 16's sentence on OpenShell's MicroVM driver checked again: both halves hold. Page 07 called a Docker sidecar in a small VM "the same sidecar": with Kata not by a shared network namespace, corrected. alternatives' substitute for Docker Sandboxes, smolvm, now stands behind Kata.
+
+## [2027-01-01] lint | microvm: review round 1 of pull request #615
+
+One finding, right: OpenShell's #5932 is reviewed, not approved, and a user has run Docker in it on x86-64, where no container started. Its comments had been read cut off. Page 03 now gives the test's result; the condition to look again, and ASM-128, is a release in which Docker runs in the guest, not the closing of #5925.
+Two more points: Kata has two runtimes. Meant is the Rust one, the default; the page cited for Docker was the Go one's. Each claim now says which it is about, and ASM-126 names the runtime and its configuration. That Kata needs no restart of Docker was said too firmly: its own pages differ, Docker's reference speaks for a reload, ASM-126 tries it.
+Found while rereading: nested VMs in Docker Sandboxes are missing on Linux, not everywhere.

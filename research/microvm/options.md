@@ -13,8 +13,8 @@ Sizes are **estimates**, but for what goes with Sysbox, which is counted. In the
 | **Wall** | Shared kernel, root mapped to nobody | Kernel of its own | Kernel of its own | Kernel of its own |
 | **Docker for the agent** | Yes | Yes, with extra work | **Yes, built in** | **No** |
 | **Roles, rights, orchestration** | Ours | **Ours, untouched** | Ours. GitHub's rights by the App's permissions, as now | Ours; rules by path besides |
-| **Gets simpler in ours** | By B's own steps, not by the runtime | Installing: no Docker restart, no container to remove | No Sysbox, no start of an inner Docker; adding of keys outside | Adding of keys outside |
-| **Goes** | – | about 90 lines; INST-108, -151, -153 | the same 90 and about 50; **of the credential proxy and the GitHub minter, about 1,450 lines, a part** | of the same 1,450 a part |
+| **Gets simpler in ours** | By B's own steps, not by the runtime | Installing: no container to remove, and no Docker restart if a reload is enough (ASM-126) | No Sysbox, no start of an inner Docker; adding of keys outside | Adding of keys outside |
+| **Goes** | – | about 90 lines; INST-151, -153, and -108 if a reload is enough | the same 90 and about 50; **of the credential proxy and the GitHub minter, about 1,450 lines, a part** | of the same 1,450 a part |
 | **Comes** | B's steps | 100 to 150 lines | an adapter under the runtime port, not sized: networks, attached output (RTM-16), demo and VS Code | the same kind of adapter, a forward proxy, a sidecar for Docker, our own builds |
 | **Components touched** | as B says | 5, each a little | broker, orchestration, sandbox service, credential proxy, virtualization, and the plugins with containers of their own | the same and more |
 | **Host** | Nothing special | `/dev/kvm` | `/dev/kvm`, a daemon and a Docker sign-in on the host; Docker supports Ubuntu 24.04 or later | `/dev/kvm`, gateway and supervisors on the host |
@@ -34,7 +34,7 @@ Sizes are **estimates**, but for what goes with Sysbox, which is counted. In the
 |---|---|---|
 | First | **Docker Sandboxes** (ASM-113, ASM-114, as proposed before) | The only way that takes work off us: wall, inner Docker and keys in one. Your concern is met: roles and orchestrator stay above it |
 | Second | **Kata** (ASM-126, ASM-127) | The smallest change and open source: a second value beside `sysbox-runc`, for projects with Docker alone. Little gain besides the wall |
-| Not now | **OpenShell's MicroVM driver** | No Docker, no root, experimental. Look again when #5925 is done |
+| Not now | **OpenShell's MicroVM driver** | No Docker, no root, experimental. Look again at a release in which Docker runs in the guest; [the pull request for root](findings/03-openshell-vm.md#pr-5932) does not bring that yet |
 
 **So, between the two ways to a microVM that you asked about: a runtime of our own choice is better for us than OpenShell's.** It keeps Docker and leaves roles, rights and orchestration exactly as they are. But neither is worth doing for simplicity.
 This says nothing new on OpenShell with its **Docker** driver, which stays undecided as it was.
@@ -83,9 +83,9 @@ flowchart TB
 
 | ID | In short | Needs | If refuted |
 |---|---|---|---|
-| **ASM-126** | Kata under Docker with what our broker asks for: two networks, names, volume, `exec`, output, restarts | KVM; a GitHub runner will do | Kata is out |
+| **ASM-126** | Kata under Docker with what our broker asks for: two networks, names, volume, `exec`, output, restarts; whether a reload of Docker adds it | KVM; a GitHub runner will do | Kata is out |
 | **ASM-127** | Docker inside it, without `--privileged` | KVM | Kata is out: Docker is a must |
-| **ASM-128** | OpenShell's VM with root runs Docker inside | KVM, and a release with #5925 | its driver stays out |
+| **ASM-128** | OpenShell's VM with root runs Docker inside | KVM, and a release with root in the guest in which `docker run` is said to work | its driver stays out |
 
 Memory and start time are measured in ASM-126. For the rented machine that is the number that counts.
 

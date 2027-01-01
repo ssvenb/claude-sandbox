@@ -2,7 +2,7 @@
 
 # What a microVM would make simpler in ours, and what not
 
-Of 2027-01-01. Our side at `60cd60b1`; the KVM broker at `origin/main`, `a75cc8d0` (#606, merged the same day, not in this branch yet). Runtime meant: Kata with QEMU, the one that [fits](01-runtimes.md). Lines are counted; what would be added is **an estimate**.
+Of 2027-01-01. Our side at `60cd60b1`; the KVM broker at `origin/main`, `a75cc8d0` (#606, merged the same day, not in this branch yet). Runtime meant: Kata's Rust runtime with QEMU, the one that [fits](01-runtimes.md). Lines are counted; what would be added is **an estimate**.
 
 ## Verdict
 
@@ -14,7 +14,7 @@ Of 2027-01-01. Our side at `60cd60b1`; the KVM broker at `origin/main`, `a75cc8d
 
 | Today | With Kata |
 |---|---|
-| **`install-host.sh` installs Sysbox**: 63 lines, and `stack.py make-way remove`. The package wants Docker restarted and no container beside it, hence INST-108, INST-151, INST-153 | **Simpler, the one clear gain.** Unpack a pinned archive, one entry in `daemon.json`, a reload. INST-12 would name Kata. Docker's restart for the build cache stays (INST-49) |
+| **`install-host.sh` installs Sysbox**: 63 lines, and `stack.py make-way remove`. The package wants Docker restarted and no container beside it, hence INST-108, INST-151, INST-153 | **Simpler, the one clear gain.** Unpack a pinned archive and make one entry in `daemon.json`. No container is removed, and nothing is half installed: INST-151 and INST-153 go. **INST-108 goes only if a reload of Docker is enough**, which is [open](01-runtimes.md#kata) (ASM-126); if it must be restarted, no run may be open, as now. INST-12 would name Kata. Docker's restart for the build cache stays (INST-49) |
 | **Docker for the agent**: a daemon inside, started by `root-init.sh` (34 lines at `origin/main`) | **Kept, and harder.** Its storage needs a disk image of its own, and the container more capabilities. Compose, Testcontainers and ports at `localhost` as now, inside the guest |
 | **The name server for the inner Docker** (VIRT-10, VIRT-11) | **Kept, and a second one added**, since the guest cannot reach Docker's own |
 | **Root and `sudo`** | **The same.** The agent is root in its container wherever Docker is on (SEC-02). The boundary is the container's edge already (SEC-01) |
@@ -35,7 +35,7 @@ Of 2027-01-01. Our side at `60cd60b1`; the KVM broker at `origin/main`, `a75cc8d
 
 | | Product code |
 |---|---|
-| Goes | about 90 lines: the installer's step, `make-way remove`, its options. Tests of it besides: a few hundred, not counted closely |
+| Goes | about 90 lines: the installer's step, `make-way remove`, its options; a few less if Docker must be restarted. Tests of it besides: a few hundred, not counted closely |
 | Comes (estimate) | 100 to 150 lines: Kata's archive, its check and settings; a name server for each run; the disk for the inner Docker; the capabilities; a size for the VM |
 | **Net** | **around zero**, components touched: root, broker, orchestration, sandbox service, virtualization |
 | Could go later | the KVM broker, 1,305 lines, for the price of a guest kernel of ours and deep nesting |
@@ -56,7 +56,7 @@ Credentials and tokens, rights by role, orchestrator, web UI, VPN, mirrors, imag
 | Where | Can it run? |
 |---|---|
 | **In our own sandboxes** (Sysbox) | No: they have no `/dev/kvm`. A `gcp-vm` has |
-| In a microVM | Only with a guest kernel that has KVM. Docker Sandboxes does not offer it either ([sbx-497], open) |
+| In a microVM | Only with a guest kernel that has KVM. Docker Sandboxes does not offer it on Linux either ([sbx-497], open; by a user's report there is an experimental switch for newer Macs) |
 | **On GitHub's runners** | Yes: somebody ran Kata under Docker there ([kata-14103]). GitHub calls nested VMs "not officially supported" ([gh-nested]) |
 
 **Moving installations over** would need a script at the root, as `CLAUDE.md` says: remove Sysbox, install Kata, no run open meanwhile.

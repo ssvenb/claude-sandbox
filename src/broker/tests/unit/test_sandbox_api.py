@@ -103,7 +103,7 @@ def test_a_create_is_a_body_for_dockers_api_owned_by_the_caller():
     assert host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges"]
     assert host["ExtraHosts"] == ["host.docker.internal:host-gateway"]
     assert set(host) <= {"NetworkMode", "Binds", "CapAdd", "Devices", "Runtime", "ExtraHosts", "CapDrop",
-                         "SecurityOpt", "AutoRemove", "Init", "LogConfig"}  # never Privileged, PidMode, …
+                         "SecurityOpt", "AutoRemove", "Init", "LogConfig", "Sysctls"}  # never Privileged, PidMode, …
 
 
 def test_a_plain_create_leaves_dockers_defaults_be():
@@ -122,6 +122,18 @@ def test_SEC_110_SEC_107_STK_11_a_runs_own_container_is_confined_and_its_log_is_
     assert host["ReadonlyRootfs"] is True and host["Tmpfs"] == {"/tmp": ""} and host["CapDrop"] == ["ALL"] and host["SecurityOpt"] == ["no-new-privileges"]
     assert host["Sysctls"] == {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"}
     assert host["LogConfig"] == {"Type": "local", "Config": {"max-size": "10m", "max-file": "2", "compress": "false", "mode": "blocking"}}  # one full file at least: 10 MiB
+
+
+@pytest.mark.parametrize("more", [{}, {"features": ["kvm"], "networks": [{"name": "n1"}, {"name": "n2"}]}, {"features": ["net_admin", "kvm"]}])
+def test_SEC_148_a_container_with_the_feature_kvm_forwards_nothing_and_has_nothing_else_of_a_runs_own(more):
+    host = api.create_body(api.check("sandbox.create", {**CLEANUP, **more}), 7)["HostConfig"]
+    assert host.get("Sysctls") == ({"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"} if more else None)
+    assert "ReadonlyRootfs" not in host and "Tmpfs" not in host and host["LogConfig"] == api.LOG
+
+
+@pytest.mark.parametrize("feature", sorted(set(api.FEATURES) - {"kvm"}))
+def test_SEC_148_a_container_with_another_feature_forwards_as_docker_has_it(feature):
+    assert "Sysctls" not in api.create_body(api.check("sandbox.create", {**CLEANUP, "features": [feature]}), 7)["HostConfig"]
 
 
 def test_the_runs_own_containers_and_the_services_have_the_same_of_the_kernel():
@@ -317,7 +329,9 @@ def test_image_remove_removes_only_images_the_sandboxs_run_built_the_callers_or_
             return ""
     r = Recorded()
     assert r.execute("image.remove", {"ids": ["a" * 12, "b" * 12, "c" * 12, "d" * 12, "e" * 12, "f" * 12]}) == {
-        "removed": ["sha256:" + "a" * 64, "sha256:" + "b" * 64]}
+        "removed": ["sha256:" + "a" * 64, "sha256:" + "b" * 64],
+        "kept": [*({"id": n * 12, "reason": "it is not the sandbox's to remove: neither one that its run built for you, nor one without a name that was built for you"} for n in "cd"),
+                 {"id": "e" * 12, "reason": "conflict: image is being used by stopped container"}]}  # RTM-20; "f" is gone: in neither
     assert [c for c in r.calls if c[0] == "rmi"] == [["rmi", "sha256:" + n * 64] for n in "abe"]
 
 

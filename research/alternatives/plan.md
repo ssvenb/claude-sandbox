@@ -1,0 +1,47 @@
+**Feasibility:** no assumptions
+
+# Plan: the whole market, from managed products to single parts
+
+Written 2027-01-01, before the research, on `claude-code/20270101-f4c2f8` at `37e8cca0`.
+
+**Question.** Which projects and products of today could replace claude-sandbox, wholly or in part, and what would each cost a month?
+
+**Decision it serves.** Whether to keep developing our own, move to a product, rebuild on a foundation, or swap single parts, and which few candidates to look at next. Adopting OpenShell is undecided and stays so here.
+"Nothing fits, keep ours" is as good a result as "adopt X".
+
+**Why a topic of its own.** [existing-projects](../existing-projects/index.md) asks which project could replace our isolation, credentials and access control, and left hosted services out on purpose. This one asks about the whole product, hosted ones included, with a criterion
+that one has not: the price. What is written there is linked, not repeated; what is out of date there is corrected there.
+
+## What a candidate is held against
+
+| | Ours today | Source |
+|---|---|---|
+| 1 | A choice of agent: Claude Code, Copilot CLI, DeepSeek, with the user's **subscriptions** | `agents/` |
+| 2 | Several sessions side by side, each with a role (briefing, model, effort, rights); one session starts and steers others | `plugins/orchestrator`, README |
+| 3 | A web UI: chats, changes, demo of the project, VS Code | `drivers/web` |
+| 4 | No long-lived key in the agent's container; short-lived GitHub App and Google tokens for each role | SEC-09, SEC-10 |
+| 5 | Private networks: NetBird, AnyConnect | `plugins/vpn` |
+| 6 | Docker for the agent, open internet | [answers 1 and 3](../existing-projects/findings/10-users-answers.md#the-answers) |
+| 7 | One machine, one user, code and conversations on it | existing-projects' [plan](../existing-projects/plan.md) |
+
+**Criteria**, in this order: (1) how many of the seven it covers, and which it cannot; (2) where code and credentials go; (3) the price of a month, inference included; (4) licence, maturity, dependence on one vendor; (5) what we would still have to write.
+For a hosted product 7 is a loss to be named, not a reason to leave it out: the user asked for them.
+
+## The usage profile
+
+Assumed by us, not told by the user. One user. A **session-hour** is one agent session at work for an hour.
+
+| | Light | Heavy |
+|---|---|---|
+| Sessions side by side | 2 | 6 |
+| Hours a day · days a month | 4 · 20 | 10 · 26 |
+| Session-hours a month | 160 | 1,560 |
+| Sandbox | 2 vCPU, 8 GB, 20 GB disk | 4 vCPU, 16 GB, 40 GB disk |
+
+Backed by this repository: 715 commits and 66 pull requests from 2026-12-25 to 2027-01-01 (git and GitHub, 2027-01-01), each pull request by a coding and a reviewing session: nearer to heavy. The tokens of a session-hour are set in the page on costs, from a published figure and a measurement.
+
+## Method
+
+Four tiers: managed products, self-hosted wholes, foundations, parts. For each: search wide, then read the vendor's or the project's own pages; prices from the vendor's pricing page alone, with the date. A page that cannot be read is named as such, never filled in from memory.
+GitHub's API for licence, last release, recent commits and open issues. Agents of ours collect by tier; each price and each fact a recommendation rests on is read again against its source before it is written here. Nothing is run.
+Only recommended candidates get assumptions.

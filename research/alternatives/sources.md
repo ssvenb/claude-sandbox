@@ -1,0 +1,148 @@
+**Feasibility:** no assumptions
+
+# Sources
+
+All accessed **2027-01-01**. Each claim on the pages has its link beside it; this is the same list, by page, each address once. All answered that day. Licences, releases, commits since 2026-12-01, open issues and advisories are GitHub's API on that day (`repos/O/N`, `/releases/latest`, `/commits`, `/security-advisories`); the advisories counted over all its pages.
+
+**How they were read.** Five helpers read the pages, one for each tier and two for the first, and noted each price and refusal word for word. The prices and the quotes that the recommendation and the cost table rest on were then read a second time: Anthropic's, OpenAI's, GitHub's, Docker's, Amp's, Paradev's, Tembo's, Capy's, Devin's plan, exe.dev's, smolvm's,
+SlicerVM's, Scion's, agentgateway's, iron-proxy's, and the rates of E2B, Northflank, Modal, Fly, Vercel, Daytona, Cloudflare and microsandbox. The rest was read once.
+
+<a id="weak"></a>
+## Weak ones
+
+| Claim | Rests on |
+|---|---|
+| Cursor became Grok Build after SpaceX bought its maker | [an article](https://theinference.org/article/cursor-s-cloud-agents-exposed-secrets-in-plaintext-across-20-processes-and-spacex-renamed-it-grok-build); that its pages lead to grok.com was seen |
+| Augment's products are Harness's, Kilo is Anaconda's | the first by a search excerpt, the second by one reading of the vendor's page |
+| Terragon is a local app now, Kiro's and Antigravity's columns, all of "read less closely" | one reading each, mostly the price page |
+| Paradev's cloud runs Docker | inferred from "The disk holds [...] Docker data" |
+| agentgateway opens chosen hosts and passes the rest on | its examples' README; the two together with keys from files: inferred (ASM-117) |
+| Docker Sandboxes keeps Claude's login outside | its documentation's wording in the section on Claude in Chrome, and in general on "managed OAuth"; not said outright for `/login` (ASM-113) |
+
+**Not reached:** grok.com/pricing and codesandbox.io (403), portkey.ai/pricing and iron.sh/pricing (404), Conductor's price page (leads to the home page), and two reports of a theft of GitHub tokens from Codex's cloud (403, 429), which is therefore not claimed anywhere here.
+
+## By page
+
+### [Tier 1, managed](findings/01-managed.md)
+
+- **ampcode.com**: <https://ampcode.com/docs/markdown/orbs> · <https://ampcode.com/docs/markdown/model-selector> · <https://ampcode.com/docs/markdown/orbs/agent-to-agent> · <https://ampcode.com/docs/markdown/orbs/handling-secrets> · <https://ampcode.com/docs/markdown/orbs/customizing> · <https://ampcode.com/docs/markdown/orbs/self-hosted> · <https://ampcode.com/pricing>
+- **antigravity.google**: <https://antigravity.google/docs/remote-agents/> · <https://antigravity.google/pricing>
+- **augmentcode.com**: <https://www.augmentcode.com/pricing>
+- **blocks.team**: <https://www.blocks.team/pricing>
+- **boxes.dev**: <https://boxes.dev>
+- **builder.io**: <https://www.builder.io/pricing>
+- **capy.ai**: <https://capy.ai/llms.txt> · <https://capy.ai/resources/use-claude-subscription-for-cloud-coding-agents> · <https://capy.ai/pricing> · <https://capy.ai/security> · <https://capy.ai/blog/capy-docks>
+- **charlielabs.ai**: <https://charlielabs.ai/blog/>
+- **claude.com**: <https://claude.com/pricing>
+- **cloudcli.ai**: <https://cloudcli.ai/pricing>
+- **cloudroom.dev**: <https://www.cloudroom.dev/docs/cloud-threads.md> · <https://www.cloudroom.dev/docs/faq.md> · <https://www.cloudroom.dev/pricing>
+- **code.claude.com**: <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/cloud-environments.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/remote-control.md> · <https://code.claude.com/docs/en/data-usage.md> · <https://code.claude.com/docs/en/legal-and-compliance.md>
+- **conductor.build**: <https://www.conductor.build/docs/cloud/faq> · <https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta> · <https://www.conductor.build/changelog/0.94.2-conductor-is-back>
+- **developers.openai.com**: <https://developers.openai.com/api/docs/guides/agents-api/overview.md> · <https://developers.openai.com/api/docs/pricing.md> · <https://developers.openai.com/siwc/token-sharing-open-source.md>
+- **devin.ai**: <https://devin.ai/pricing>
+- **docs.devin.ai**: <https://docs.devin.ai/work-with-devin/advanced-capabilities.md> · <https://docs.devin.ai/onboard-devin/vpn.md> · <https://docs.devin.ai/cloud/outposts/overview.md> · <https://docs.devin.ai/admin/security.md>
+- **docs.factory.com**: <https://docs.factory.com/llms-full.txt>
+- **docs.github.com**: <https://docs.github.com/en/copilot/concepts/agents/cloud-agent/about-cloud-agent> · <https://docs.github.com/en/copilot/concepts/agent-capabilities/about-agents/about-third-party-coding-agents> · <https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations> · <https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/connect-to-a-private-network> · <https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/create-a-custom-environment> · <https://docs.github.com/en/copilot/get-started/plans> · <https://docs.github.com/en/billing/concepts/product-billing/cloud-and-local-sandboxes> · <https://docs.github.com/en/copilot/how-tos/manage-your-account/manage-policies>
+- **docs.grok.com**: <https://docs.grok.com/build/agents-window/cloud-agent.md> · <https://docs.grok.com/build/agents-window/cloud-agent/security.md> · <https://docs.grok.com/build/agents-window/cloud-agent/vpn.md> · <https://docs.grok.com/build/agents-window/cloud-agent/setup.md> · <https://docs.grok.com/build/agents-window/cloud-agent/self-hosted.md> · <https://docs.grok.com/x-subscription/pricing.md>
+- **docs.paradev.com**: <https://docs.paradev.com/cloud-workspaces.md> · <https://docs.paradev.com/supported-agents.md> · <https://docs.paradev.com/orchestration.md> · <https://docs.paradev.com/bring-your-own-cloud.md>
+- **docs.tembo.io**: <https://docs.tembo.io/features/sandbox/overview> · <https://docs.tembo.io/integrations/openconnect>
+- **envhaven.com**: <https://envhaven.com/pricing>
+- **factory.com**: <https://factory.com/pricing>
+- **help.openai.com**: <https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance>
+- **jetbrains.com**: <https://www.jetbrains.com/air/>
+- **jules.google**: <https://jules.google/docs/changelog/>
+- **kilo.ai**: <https://kilo.ai/pricing>
+- **kiro.dev**: <https://kiro.dev/docs/cloud-sessions.md> · <https://kiro.dev/pricing/>
+- **learn.chatgpt.com**: <https://learn.chatgpt.com/docs/environments/cloud-environments.md> · <https://learn.chatgpt.com/docs/pricing.md>
+- **mistral.ai**: <https://mistral.ai/pricing>
+- **niteshift.dev**: <https://niteshift.dev/pricing>
+- **noriagentic.com**: <https://noriagentic.com/#pricing>
+- **ona.com**: <https://ona.com/stories/ona-joins-openai>
+- **paradev.com**: <https://paradev.com/pricing>
+- **platform.claude.com**: <https://platform.claude.com/docs/en/managed-agents/overview.md> · <https://platform.claude.com/docs/en/managed-agents/vaults.md> · <https://platform.claude.com/docs/en/managed-agents/cloud-sandboxes-reference.md> · <https://platform.claude.com/docs/en/about-claude/pricing.md>
+- **replicas.dev**: <https://replicas.dev/pricing>
+- **replit.com**: <https://replit.com/pricing>
+- **superconductor.com**: <https://www.superconductor.com/pricing>
+- **support.claude.com**: <https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan>
+- **talyn.dev**: <https://www.talyn.dev/pricing> · <https://www.talyn.dev/docs/security>
+- **tembo.io**: <https://www.tembo.io/pricing>
+- **warp.dev**: <https://www.warp.dev/pricing>
+- **zuse.sh**: <https://www.zuse.sh/pricing>
+
+### [Tier 2, self-hosted, orchestrators and UIs](findings/02-self-hosted.md)
+
+- **coder.com**: <https://coder.com/pricing>
+- **docs.openhands.dev**: <https://docs.openhands.dev/openhands/usage/agent-canvas/acp-agents.md> · <https://docs.openhands.dev/openhands/usage/agent-canvas/backend-setup/docker.md>
+- **googlecloudplatform.github.io**: <https://googlecloudplatform.github.io/scion/supported-harnesses/> · <https://googlecloudplatform.github.io/scion/local/templates/> · <https://googlecloudplatform.github.io/scion/reference/security/> · <https://googlecloudplatform.github.io/scion/hosted/single-node/github-app/> · <https://googlecloudplatform.github.io/scion/local/agent-credentials/> · <https://googlecloudplatform.github.io/scion/local/docker-sandbox/>
+- **multica.ai**: <https://multica.ai/docs/security-model>
+- **openhands.dev**: <https://www.openhands.dev/pricing>
+- **vibekanban.com**: <https://vibekanban.com/blog/shutdown>
+- **github.com**: <https://github.com/GoogleCloudPlatform/scion> · <https://github.com/OpenHands/OpenHands> · <https://github.com/OpenHands/software-agent-sdk/security/advisories> · <https://github.com/coder/coder> · <https://github.com/coder/agentapi> · <https://github.com/adziendziolD/cocoon> · <https://github.com/open-inspect/background-agents> · <https://github.com/gitseed-dev/gitseed> · <https://github.com/omnigent-ai/omnigent> · <https://github.com/BerriAI/moyai> · <https://github.com/angristan/netclode> · <https://github.com/Abilityai/trinity> · <https://github.com/omnara-ai/omnara> · <https://github.com/coipond/coi> · <https://github.com/newsnowlabs/dockside> · <https://github.com/kelos-dev/kelos> · <https://github.com/Mng-dev-ai/agentrove> · <https://github.com/davidondrej/cloudroom> · <https://github.com/ParadevAI/Paradev> · <https://github.com/yourbuddyconner/valet> · <https://github.com/lambdaclass/tekton> · <https://github.com/getpaseo/paseo> · <https://github.com/pingdotgg/t3code> · <https://github.com/siteboon/claudecodeui> · <https://github.com/stablyai/orca> · <https://github.com/anomalyco/opencode> · <https://github.com/slopus/happy> · <https://github.com/multica-ai/multica> · <https://github.com/paperclipai/paperclip> · <https://github.com/generalaction/emdash> · <https://github.com/nimbalyst/nimbalyst> · <https://github.com/imbue-ai/sculptor> · <https://github.com/smtg-ai/claude-squad> · <https://github.com/mattpocock/sandcastle> · <https://github.com/rivet-dev/agents> · <https://github.com/kagent-dev/kagent> · <https://github.com/Agent-Field/agentfield> · <https://github.com/gastownhall/gastown> · <https://github.com/BloopAI/vibe-kanban> · <https://github.com/dagger/container-use> · <https://github.com/cline/kanban>
+
+### [Tier 3, foundations](findings/03-foundations.md)
+
+- **beam.cloud**: <https://www.beam.cloud/pricing>
+- **cloud.morph.so**: <https://cloud.morph.so/web/pricing>
+- **daytona.com**: <https://www.daytona.com/blog/updates/daytona-is-going-closed-source>
+- **daytona.io**: <https://www.daytona.io/docs/en/secrets.md> · <https://www.daytona.io/docs/en/vpn-connections.md> · <https://www.daytona.io/docs/en/limits.md>
+- **developers.cloudflare.com**: <https://developers.cloudflare.com/containers/guides/outbound-traffic/>
+- **docker.com**: <https://www.docker.com/legal/docker-subscription-service-agreement/>
+- **docs.aws.amazon.com**: <https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html> · <https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html>
+- **docs.blaxel.ai**: <https://docs.blaxel.ai/Sandboxes/Overview.md>
+- **docs.docker.com**: <https://docs.docker.com/sandboxes/> · <https://docs.docker.com/sandboxes-cli/configuration/credentials/secret-sources/> · <https://docs.docker.com/sandboxes/faq/> · <https://docs.docker.com/sandboxes/get-started/> · <https://docs.docker.com/sandboxes-cli/agents/claude-code/#remote-control> · <https://docs.docker.com/sandboxes/local-and-cloud/>
+- **docs.e2b.dev**: <https://docs.e2b.dev/secrets/inject.md>
+- **docs.fly.io**: <https://docs.fly.io/sprites/concepts/connectors.md> · <https://docs.fly.io/sprites/concepts/claude-linked-billing.md>
+- **docs.microsandbox.dev**: <https://docs.microsandbox.dev/sandboxes/secrets.md> · <https://docs.microsandbox.dev/how-to/docker/docker-in-sandbox.md>
+- **docs.primeintellect.ai**: <https://docs.primeintellect.ai/sandboxes/overview>
+- **docs.runloop.ai**: <https://docs.runloop.ai/docs/transitions/overview>
+- **docs.slicervm.com**: <https://docs.slicervm.com/proxy/secret-injection/> · <https://docs.slicervm.com/proxy/overview/>
+- **e2b.dev**: <https://e2b.dev/resources/introducing-e2b-embed>
+- **exe.dev**: <https://exe.dev/docs.md> · <https://exe.dev/docs/integrations-github.md> · <https://exe.dev/docs/integrations-http-proxy.md> · <https://exe.dev/docs/integrations-llm.md> · <https://exe.dev/docs/integrations-external-connections.md>
+- **freestyle.sh**: <https://www.freestyle.sh/pricing>
+- **microsandbox.dev**: <https://microsandbox.dev/pricing>
+- **modal.com**: <https://modal.com/docs/guide/sandbox-networking>
+- **northflank.com**: <https://northflank.com/product/sandboxes>
+- **railway.com**: <https://railway.com/pricing>
+- **sandboxes.azure.com**: <https://sandboxes.azure.com/docs/sandboxes/>
+- **slicervm.com**: <https://slicervm.com/pricing/> · <https://slicervm.com/eula/>
+- **superserve.ai**: <https://www.superserve.ai/pricing>
+- **together.ai**: <https://www.together.ai/pricing>
+- **upstash.com**: <https://upstash.com/pricing/box>
+- **vercel.com**: <https://vercel.com/docs/sandbox/concepts/firewall>
+- **github.com**: <https://github.com/smol-machines/smolvm> · <https://github.com/smol-machines/smolvm/blob/main/docs/credential-substitution.md> · <https://github.com/smol-machines/smolvm/blob/main/docs/docker-in-machine/README.md> · <https://github.com/superradcompany/microsandbox> · <https://github.com/opensandbox-group/OpenSandbox> · <https://github.com/opensandbox-group/OpenSandbox/blob/main/docs/guides/credential-vault.md> · <https://github.com/opensandbox-group/OpenSandbox/pull/2712> · <https://github.com/e2b-dev/runtime/blob/main/embed/README.md> · <https://github.com/boxlite-ai/boxlite> · <https://github.com/TencentCloud/CubeSandbox> · <https://github.com/trailofbits/coop> · <https://github.com/docker/docs/blob/5103ce13ce3cd0bf242f0bc278d2fe2f50e21e60/content/manuals/sandboxes-cli/agents/claude-code.md> · <https://github.com/docker/docs/blob/5103ce13ce3cd0bf242f0bc278d2fe2f50e21e60/content/manuals/sandboxes-cli/configuration/settings.md> · <https://github.com/docker/docs/blob/5103ce13ce3cd0bf242f0bc278d2fe2f50e21e60/content/manuals/sandboxes-cli/troubleshooting.md> · <https://github.com/ai-openshell/openshell/releases/tag/v0.1.15> · <https://github.com/ai-openshell/openshell/security/advisories> · <https://github.com/nolabs-ai/nono/security/advisories>
+
+### [Tier 4, parts](findings/04-parts.md)
+
+- **aembit.io**: <https://aembit.io/pricing/>
+- **code.claude.com**: <https://code.claude.com/docs/en/self-hosted-agent-proxy>
+- **deno.com**: <https://deno.com/blog/clawpatrol>
+- **docs.getbifrost.ai**: <https://docs.getbifrost.ai/cli-agents/claude-code>
+- **docs.litellm.ai**: <https://docs.litellm.ai/docs/tutorials/claude_code_max_subscription>
+- **docs.mitmproxy.org**: <https://docs.mitmproxy.org/stable/concepts/options/>
+- **infisical.com**: <https://infisical.com/docs/documentation/platform/agent-vault/overview> · <https://infisical.com/docs/self-hosting/ee> · <https://infisical.com/pricing>
+- **onecli.sh**: <https://onecli.sh/pricing>
+- **tailscale.com**: <https://tailscale.com/docs/aperture/how-to/use-claude-code>
+- **twingate.com**: <https://www.twingate.com/pricing>
+- **github.com**: <https://github.com/agentgateway/agentgateway> · <https://github.com/agentgateway/agentgateway/blob/main/schema/config.md> · <https://github.com/agentgateway/agentgateway/tree/main/examples/traffic-egress-proxy> · <https://github.com/agentgateway/agentgateway/security/advisories> · <https://github.com/denoland/clawpatrol> · <https://github.com/denoland/clawpatrol/issues/873> · <https://github.com/onecli/onecli> · <https://github.com/paradigmxyz/iron-proxy> · <https://github.com/paradigmxyz/iron-proxy/pull/296> · <https://github.com/cdalar/sandbox-proxy> · <https://github.com/stripe/smokescreen> · <https://github.com/coder/httpjail> · <https://github.com/pipelab-org/pipelock> · <https://github.com/wardgate/wardgate> · <https://github.com/imbue-ai/latchkey> · <https://github.com/earendil-works/gondolin> · <https://github.com/theagentrouter/agent-router> · <https://github.com/gravitational/teleport> · <https://github.com/octelium/octelium> · <https://github.com/octo-sts/app> · <https://github.com/martinbaillie/vault-plugin-secrets-github> · <https://github.com/rknightion/openbao-plugin-secrets-github> · <https://github.com/openabdev/octobroker> · <https://github.com/suzuki-shunsuke/ghtkn> · <https://github.com/wazum/openconnect-proxy> · <https://github.com/passteque/gluetun> · <https://github.com/windtf/wireproxy> · <https://github.com/openziti/ziti> · <https://github.com/fosrl/pangolin> · <https://github.com/docker/mcp-gateway> · <https://github.com/IBM/mcp-context-forge> · <https://github.com/CodesWhat/sockguard> · <https://github.com/wollomatic/socket-proxy>
+
+### [Costs](findings/05-costs.md)
+
+- **developers.openai.com**, container sizes: <https://developers.openai.com/api/docs/guides/agents-api/environments/openai-hosted.md>
+- **api-docs.deepseek.com**: <https://api-docs.deepseek.com/quick_start/pricing>
+- **aws.amazon.com**: <https://aws.amazon.com/bedrock/agentcore/pricing/>
+- **code.claude.com**: <https://code.claude.com/docs/en/costs.md>
+- **daytona.com**: <https://www.daytona.com/pricing>
+- **developers.cloudflare.com**: <https://developers.cloudflare.com/containers/platform/pricing/>
+- **docker.com**: <https://www.docker.com/c/sbx-promo/>
+- **e2b.dev**: <https://e2b.dev/pricing>
+- **exe.dev**: <https://exe.dev/docs/billing/personal.md>
+- **fly.io**: <https://fly.io/pricing/>
+- **hetzner.com**: <https://www.hetzner.com/dedicated-rootserver/ax102/>
+- **modal.com**: <https://modal.com/pricing>
+- **northflank.com**: <https://northflank.com/pricing>
+- **platform.claude.com**: <https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers.md>
+- **vercel.com**: <https://vercel.com/docs/sandbox/pricing>
+
+### Our side
+
+The repository at `37e8cca0`: README, `spec/`, `agents/`, `plugins/`, `src/services/credproxy/spec/`, and [existing-projects](../existing-projects/index.md). The token measurement on [Costs](findings/05-costs.md) is from the session records of the run that wrote these pages; they are not kept.

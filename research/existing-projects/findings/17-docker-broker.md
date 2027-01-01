@@ -2,84 +2,70 @@
 
 # The agent's Docker, without a sidecar
 
-Of 2027-01-01. What "we replace it with the sysbox broker" ([decision 6](15-levels.md#the-decisions)) can mean. Names in brackets are rows of [sources.md](../sources.md). Nothing was run.
+Of 2027-01-01. What "we replace it with the sysbox broker" can mean, and what the rule "all access through OpenShell" leaves of it ([decisions 6 and 7](15-levels.md#the-decisions)). Names in brackets are rows of [sources.md](../sources.md). Nothing was run.
 
 ## Verdict
 
-**Recommendation: reading A, with the network taken away.** When a run needs Docker, the broker starts one Sysbox container with a `dockerd` for that run. It has **no network**. The agent reaches it by a unix socket in the session's link volume, and its only way out is the agent's own sandbox, so **OpenShell's policy for the agent holds for its
-containers too**. That meets decision 4 in effect, though the container itself is not OpenShell's. **ASM-106.**
+**OpenShell offers nothing for Sysbox.** **Fact:** its Docker driver has no setting for another runtime ([os-docker-src15]). So every Sysbox container is outside its policies, whoever starts it: decisions 3 and 6 do not go together with 4 and 7.
 
-**The question for the user:** is a daemon of the run's own, started by the broker, what you mean? The readings differ much in what they need.
+**Recommendation: Docker in the agent's VM**, which runs in the agent's sandbox. Then no container is outside a policy, and no Sysbox, no broker for it, no port and no certificate is needed. **ASM-110.** For hosts without KVM: a GCP VM, or Sysbox as an exception.
 
-## The readings
+## The ways
 
-**Fact:** OpenShell's Docker driver starts containers without root and capabilities, with no setting for another runtime ([os-docker], [os-docker-src15]). So no Sysbox container can be an OpenShell sandbox.
+| | A. Docker in the agent's VM | B. Sysbox container for the run, its API on a port of the host | C. Sysbox container without a network | D. The broker starts single containers, no daemon for the agent |
+|---|---|---|---|---|
+| The user's decision 6 | no: no Sysbox broker | yes, the daemon for the run on request | yes, the same | yes, the other reading |
+| Who may reach it | nobody else: loopback in the agent's sandbox | OpenShell's rule, **and our certificates**, since others reach the host's port | whoever shares the volume: the agent alone | our check of each call |
+| What its containers reach | **the agent's policy** | **anything**: a network that OpenShell does not know | the agent's policy | networks that we make |
+| Against the rule | **nothing** | tokens of ours, and decision 4 | **one channel that OpenShell does not see**, within a session; no token, no network | networks and checks of ours |
+| `docker run`, `exec`, `build` | the real thing | the real thing (lab/051) | the real thing | **imitated by us**; `build` needs a daemon again |
+| Bind mounts of `/workspace` | the directory shared into the guest (9p), slower; all files belong to the agent | one volume (lab/051) | one volume (lab/051) | paths checked by us |
+| Ports | at `localhost`, by QEMU's forwarding | a list of ports for each run | at `localhost`, by a forwarder | by networks of ours |
+| Compose, Testcontainers | real daemon, untried | real daemon, untried | real daemon, untried | many more calls to imitate |
+| A mistake of ours | harmless | harmless | harmless | **root on the host** |
+| Costs | KVM, memory for a VM, 30 s or more to start (#606), gone with the gateway's restart | a daemon for each run | the same, and two small relays | a second Docker API to keep up |
+| Verdict | **recommended** | no | **the smallest exception** | no |
 
-| | A. The broker starts a Sysbox container with `dockerd` for the run | B. The broker starts single containers, the agent has no daemon | C. `dockerd` in the run's VM |
-|---|---|---|---|
-| What differs from the sidecar | started on request, by the broker, without a network | everything | no Sysbox for the agent at all |
-| `docker run`, `exec`, `-it` | the real thing (lab/051) | each call must be imitated and checked by us | the real thing |
-| `docker build` | the real thing | **needs a builder**: in the host's daemon, `RUN` steps of the agent would run outside Sysbox. So a daemon in Sysbox again | the real thing |
-| Bind mounts of the workspace | one volume at the same path on both sides (lab/051) | the broker must turn paths into parts of the volume, and check them | the workspace must be shared into the guest (9p), slower |
-| Ports | by the link, at `localhost` | by networks that the broker makes | by `ssh` |
-| Compose, Testcontainers | real daemon; not tried in lab/051 | many more calls to imitate (networks, volumes, events) | real daemon |
-| A mistake in our check | harmless: the daemon is in Sysbox | **root on the host**, as the broker speaks to the host's `dockerd` | harmless |
-| Decision 4 | in effect, by having no network | a network for each container would be ours to close | **to the letter**: the VM is a sandbox |
-| Costs | a daemon and its images for each run | a second Docker API, kept up by us | KVM on the host, memory, a boot of half a minute or more (#606), gone with each restart of the gateway |
-| Verdict | **recommended** | **no**: most logic, weakest wall | **ASM-110**, if the user wants no Sysbox, or as the way back |
+**Each test container as an OpenShell sandbox** fails at once: OpenShell refuses images that start as root ([os-docker]), as most database images do. **Inference**, high.
 
-**A fourth reading, each test container an OpenShell sandbox, fails at once:** OpenShell refuses images that start as root ([os-docker]), as most database images do. **Inference**, high.
-
-<a id="no-network"></a>
-## How A works without a network
+## How A works
 
 ```mermaid
 flowchart LR
-  subgraph as["agent sandbox"]
-    cli["docker client"]
-    lh["forwarder: localhost ports"]
-    out["forwarder: way out"]
+  subgraph as["agent sandbox: one policy"]
+    cli["docker client,<br/>tests at localhost"]
+    subgraph q["QEMU"]
+      d["dockerd"]
+      t["test containers"]
+    end
+    ws[("/workspace")]
   end
-  subgraph lk["link volume"]
-    s1["docker.sock"]
-    s2["ports.sock"]
-    s3["out.sock"]
-  end
-  subgraph sx["Sysbox container, no network"]
-    d["dockerd"]
-    t["test containers"]
-    r["relay"]
-  end
-  cli --> s1 --> d --> t
-  lh --> s2 --> r --> t
-  d & t -- "proxy address" --> r --> s3 --> out
-  out == "the agent's policy" ==> fp["forward proxy"] --> net(("internet"))
+  fp["forward proxy"]
+  cli -- "127.0.0.1" --> d --> t
+  ws -- "9p, same path" --> q
+  q == "the agent's policy" ==> fp --> net(("internet"))
 ```
 
 | Part | How |
 |---|---|
-| **The API** | `dockerd` listens at `/link/docker.sock`, `DOCKER_HOST=unix:///link/docker.sock`. Against lab/051: no port on the host, no certificates, and rule 45 stays |
-| **Published ports** | One forwarder in the agent's sandbox passes connections at `localhost:<port>` on, for each port that `dockerd` has published. Against lab/051: no range for each run, and `localhost` holds for tests |
-| **Way out** | The daemon and, by the client's `proxies` setting, builds and containers get a proxy address in the Sysbox container ([docker-dproxy], [docker-cproxy]). It leads through the link to a forwarder **in the agent's sandbox**, whose connection to the forward proxy is checked by the agent's policy |
-| **Everything else** | There is no other way: no route, no name server |
+| **The API** | `DOCKER_HOST=tcp://127.0.0.1:2375`, which QEMU passes on into the guest. Loopback in a sandbox is that sandbox's own, so no certificate is needed |
+| **Ports** | QEMU forwards single ports, which can be added while it runs by its monitor. A small program in the sandbox adds each port that `dockerd` publishes, or `ssh -L` does |
+| **Bind mounts** | `/workspace` in the guest at the same path. QEMU writes as the agent's user, so **`chown` in a container has no effect there**; a database should keep its data in a Docker volume, which lies in the guest |
+| **Images** | Pulled by the proxy. Kept in a volume over the gateway's restart, else pulled anew |
+| **When** | On the first use, as a VM's memory counts from its start. The memory must be allowed to the sandbox from its start on, VM included |
 
-**Why the agent may hold the forwarder:** it can stop or change it, and harms only itself. What leaves is what its own policy allows. So nothing has to be trusted here (**inference**, high).
+**Lost against today:** test containers without proxy settings have no internet; no UDP or ping; the first `docker` call waits for the VM.
 
-**What is lost against today and lab/051:** test containers without proxy settings have no internet, no UDP or ping, and VPN or GitHub's token are not there unless the project's own settings take them along. A `docker pull` and the package managers in a build work with the proxy.
+<a id="no-network"></a>
+## The exception C, where Sysbox is kept
 
-**If ASM-106 fails:** the Sysbox container on an isolated network of ours whose only other member is the forward proxy. The wall is then our network's, not OpenShell's policy.
+The container has `--network none`. `dockerd` listens at a unix socket in a volume that it shares with the agent's sandbox, and its one way out is a second socket there, served by a forwarder **in the agent's sandbox**. That forwarder's connection to the forward proxy is checked by the agent's policy, so containers reach what the agent may reach.
+**Fact:** OpenShell leaves unix sockets to the kernel ([os-broker]).
 
-**Root in these containers** is not root on the host (Sysbox), and a set-uid program in the workspace does not help the agent, as OpenShell sets `no-new-privileges` ([07](07-docker-sidecar.md#a-trap), seen once in lab/051).
-
-## The broker
-
-**Decision 3** keeps what [13](13-container-layout.md) called the small Docker broker. It starts: the Sysbox container of a run, the trusted containers of plugins, and the image builds. It takes **no image, mount or option from the agent**: the agent's side asks the sandbox service for "Docker for this run", and the rest is fixed. That keeps it small, and is
-the real difference to reading B.
-
-It holds Docker's socket, which is root on the host; the user allowed that for a trusted container ([10](10-users-answers.md#the-answers)). Sysbox is then needed on a host only where a project has Docker on.
+**Why it is an exception:** the sockets pass OpenShell by. It neither allows nor logs them. A later release may close this way ([landlock]). And Sysbox stays a part that the host must have, which the small Docker broker starts beside the trusted containers. **ASM-106.**
 
 ## Requirements that would change
 
-Beyond those of [07](07-docker-sidecar.md#requirements-that-would-change): NET-03 and NET-04 (a container of a run with no network at all), DEV-65 (the demo's Docker). Rule 45 would stay, against pages 07 and 12.
+For A: INST-09 and what else asks for Sysbox, VIRT-08, DEV-65 (the demo's Docker), and the changes named on [07](07-docker-sidecar.md#requirements-that-would-change). Rule 45 (no published port) would stay.
 
-**Confidence:** high that B is the wrong way; medium on ASM-106: each part is ordinary, the whole was never run.
+**Confidence:** high that Sysbox and the rule exclude each other; medium on A: each part is ordinary, the whole was never run.

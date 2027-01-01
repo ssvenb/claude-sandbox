@@ -135,3 +135,8 @@ https://github.com/ai-openshell/desktop at v0.1.15 (`c56a2d2e4de62136d64264a2d6c
 | gh-kvm | https://github.blog/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/ |
 | gh-image | https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md |
 | #606 | https://github.com/ssvenb/claude-sandbox/pull/606, branch `claude-code/20261231-3ce769`, open: `plugins/virtualization/host/vm.py`, `plugins/virtualization/spec/SECURITY.md` (SEC-150 to SEC-159 as numbered there) |
+| os-path | `crates/openshell-supervisor-network/src/l7/path.rs`, head comment and `canonicalize_request_target` |
+| os-spiffe | `docs/how-it-works/gateways/configuration.mdx`, `provider_spiffe_workload_api_socket_path` and "Sandbox identity through the SPIFFE Broker API" |
+| os-getcred | `docs/how-it-works/providers/overview.mdx`, "Retrieve Runtime Credentials"; `docs/how-it-works/gateways/authentication.mdx`, "mTLS Operators"; `proto/openshell.proto`, `GetProviderCredentials` |
+| os-profiles-15 | `providers/copilot.yaml`, `providers/claude-code.yaml` (an API key, not a subscription) |
+| os-auth | `docs/how-it-works/gateways/authentication.mdx`, "Sandbox service requests" and "Browser sessions" ("Sessions expire after ten minutes or the token's expiration, whichever comes first") |

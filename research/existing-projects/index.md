@@ -13,7 +13,7 @@ After the user's answers: [the answers and what they change](findings/10-users-a
 [towards a PoC of OpenShell, and its results](findings/12-poc-openshell.md) · [the container layout, if it is adopted](findings/13-container-layout.md) ·
 [plugins and agents then, a proposal](findings/14-plugin-agent-interfaces.md)
 
-The user's design of 2027-01-01, if it is adopted: [a container for each part, on three levels](findings/15-levels.md) · [KVM, networks and connections of a sandbox](findings/16-sandbox-limits.md) ·
+The user's design of 2027-01-01, if it is adopted: [a container for each part, all access by OpenShell](findings/15-levels.md) · [KVM, networks and connections of a sandbox](findings/16-sandbox-limits.md) ·
 [Docker through the broker](findings/17-docker-broker.md) · [a VPN for each credential](findings/18-vpn-per-credential.md)
 
 ## Answer
@@ -24,8 +24,8 @@ The user's design of 2027-01-01, if it is adopted: [a container for each part, o
 - **It would not save much code:** by our estimate (inference, medium) under a tenth of ours, with work for each of its weekly releases. What it saves is keeping up the wall around the agent ourselves ([costs](options.md#what-a-costs)).
 - **It cannot run in our own sandboxes** (Sysbox); work on it needs a virtual machine.
 
-**The user's design of 2027-01-01** ([15](findings/15-levels.md)) **holds by the sources; nothing of it is tested.** KVM can be had in a sandbox by a detour. The agent's Docker can be put under the agent's policy by taking its network away. OpenShell joins no two sandboxes, but unix sockets in a shared volume should. Each restart of the gateway
-ends the local VM.
+**The user's design of 2027-01-01** ([15](findings/15-levels.md)), **with all access through OpenShell, holds by the sources; nothing of it is tested.** Rules by path replace our secrets for shared brokers. The agent's VM belongs into the agent's own sandbox. Docker fits the rule only in that VM, not in Sysbox, against two of the user's own decisions.
+Exceptions left: the forward proxy, and a router from the second VPN on. Each restart of the gateway ends the local VM.
 
 **Without OpenShell: keep our architecture, move Docker, the VPN and the GitHub token out of the agent's container, and let trusted code share containers.**
 
@@ -57,7 +57,7 @@ The design of 2027-01-01 adds five of its own: [page 15](findings/15-levels.md#q
 
 ## What we could not find out
 
-- Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 ASM-82 to ASM-84, ASM-99 and ASM-104 to ASM-110.
+- Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 ASM-82 to ASM-84, ASM-99, ASM-104 and ASM-106 to ASM-112.
 - When OpenShell will allow any public host (#3856) or fix a crashed gateway (#4910); neither has a date.
 - Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
 - Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.

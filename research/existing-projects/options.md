@@ -35,11 +35,12 @@ different work off us ([below](#what-each-takes-off-us)). Which counts for more 
 
 ### The user's design of 2027-01-01
 
-It does not change the recommendation or the order above: gaps 1, 2 and 4 come first, whatever the layout. It changes **how A would look** ([15](findings/15-levels.md)) and adds [six things to show](findings/15-levels.md#poc), ASM-104 to ASM-109. Against the table below (inference, medium):
+It does not change the recommendation or the order above: gaps 1, 2 and 4 come first, whatever the layout. It changes **how A would look** ([15](findings/15-levels.md)) and adds [seven things to show](findings/15-levels.md#poc). Against the table below (inference, medium):
 
-- **Less:** no published ports and certificates for each run's Docker, `localhost` by one forwarder ([17](findings/17-docker-broker.md)).
-- **More:** a relay into sandboxes, a router and a name server for VPNs, the levels of containers in the sandbox service, a file that names `/dev/kvm` on the host.
+- **Less:** the credential proxy goes as a whole if ASM-47 holds, and so do the GitHub minter, the secrets for each run, the sidecar with its ports and certificates, and our relays to demo and VS Code.
+- **More:** `/dev/kvm` in the agent's sandbox and Docker in a VM there; containers on three levels in the sandbox service; a router, once there is a second VPN.
 - **Better in A than in B:** what the agent controls has no network but by a policy.
+- **Gap 2 weighs more:** without ASM-47 our credential proxy is an exception to the user's rule.
 
 <a id="what-a-costs"></a>
 ### What A costs
@@ -171,7 +172,7 @@ stronger wall.
 <a id="assumptions-for-a-poc"></a>
 ## Assumptions for a PoC
 
-**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. Before building, not before deciding: ASM-99, GitHub tokens minted by the gateway ([13](findings/13-container-layout.md#github-tokens-g1-to-g5)). **For the design of 2027-01-01:** ASM-104 to ASM-109, in that order, and ASM-110 only if Docker is to run in the VM ([15](findings/15-levels.md#poc)). [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
+**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. Before building, not before deciding: ASM-99, GitHub tokens minted by the gateway ([13](findings/13-container-layout.md#github-tokens-g1-to-g5)). **For the design of 2027-01-01:** ASM-104, 110, 107, 111, 109, 108 and 112, in that order, and ASM-106 only if Sysbox is kept ([15](findings/15-levels.md#poc)). [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
 
 **For both options:**
 

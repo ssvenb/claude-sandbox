@@ -1,16 +1,18 @@
-**Feasibility:** no assumptions
+**Feasibility:** open
 
-# A container for each part, on three levels
+# A container for each part, all access by OpenShell
 
 Of 2027-01-01. **Adopting OpenShell is still not decided** ([options](../options.md)); this is the design to examine if it is. OpenShell at v0.1.15, read and not run. Names in brackets are rows of [sources.md](../sources.md).
-Facts about OpenShell that could sink it: [16](16-sandbox-limits.md). Docker for the agent: [17](17-docker-broker.md). The VPN: [18](18-vpn-per-credential.md).
+More on: [KVM, a guest's network, connections into a sandbox](16-sandbox-limits.md) · [Docker for the agent](17-docker-broker.md) · [VPN](18-vpn-per-credential.md)
 
 ## Verdict
 
-**Nothing found in the sources sinks the design, and nothing of it is tested.** Three of its points need more than the decisions say:
+**The design holds by the sources, with few parts of ours; nothing of it is tested.**
 
-- **OpenShell's policy decides who reaches a shared container, not what the caller may do there.** That part stays in our container, by a secret for each sandbox as today.
-- **OpenShell cannot start a Sysbox container**, so the agent's Docker is not "a sandbox of its own". It can still be put under the agent's policy: without a network, with the agent's sandbox as its only way out.
+- **Shared containers work without secrets of ours**: OpenShell's rules by path let each sandbox reach only its own part of a broker.
+- **The agent's VM belongs into the agent's own sandbox**, as OpenShell joins no two sandboxes. Then the KVM broker is not needed.
+- **Docker fits the rule only inside that VM.** A Sysbox container is beyond OpenShell. So this page recommends **against** decisions 3 and 6 as they stand: the user has to choose ([question 1](#questions)).
+- **Two larger things of ours stay as exceptions**: the forward proxy for open internet, and what a VPN needs (a name server, and a router where there is more than one). The smaller ones are [listed](#exceptions).
 - **Each restart of the gateway ends the local VM**, as it ends every sandbox.
 
 <a id="the-decisions"></a>
@@ -26,8 +28,11 @@ Facts about OpenShell that could sink it: [16](16-sandbox-limits.md). Docker for
 | 4 | Everything the agent has access to or controls is put behind OpenShell as a sandbox of its own (demo, VS Code, and so on), so that no agent-controlled container has a network outside a policy |
 | 5 | QEMU runs inside an OpenShell sandbox. GCP VMs count as isolated already |
 | 6 | No Docker sidecar any more: "we don't need a docker sidecar, since we replace it with the sysbox broker" |
+| 7 | **The rule for the new architecture, later the same day: all access is handled through OpenShell. No more self-maintained tokens and no Docker networks of ours for access control. We adapt to OpenShell; we do not adapt OpenShell to our current setup.** |
 
-**The lead's reading of 6, not confirmed:** the agent gets Docker, or containers, through the broker. [17](17-docker-broker.md) works out what that can mean.
+**What follows from 7, as the lead passed it on:** where OpenShell can control the access of single sandboxes only with a container for each session, the container is session level. An identity that OpenShell itself adds counts, one that we mint does not.
+
+**The lead's reading of 6, not confirmed:** the agent gets Docker, or containers, through the broker ([17](17-docker-broker.md)).
 
 Everything below is **proposed here**, not decided.
 
@@ -35,185 +40,189 @@ Everything below is **proposed here**, not decided.
 
 ```mermaid
 flowchart TB
-  subgraph host["Plain dockerd on the host"]
-    subgraph stack["Stack, trusted, always there"]
-      svc["sandbox service<br/>gateway adapter, levels"]
-      web["web server"]
-      brk["container broker<br/>holds Docker's socket"]
-      gw["OpenShell gateway<br/>+ Docker driver"]
-      fwd["forward proxy<br/>open internet"]
-      rt["VPN router<br/>+ name server"]
-    end
-    subgraph m["Machine level, trusted"]
-      gcp["gcp-vm broker"]
-      kb["KVM broker"]
-    end
-    subgraph c["Config level, trusted"]
-      v1["VPN, credential A"]
-      v2["VPN, credential B"]
-    end
-    subgraph s["One session, untrusted"]
-      ag["agent sandbox"]
-      dk["Docker: Sysbox,<br/>no network"]
-      vm["VM sandbox<br/>QEMU, /dev/kvm"]
-      demo["demo sandbox"]
-      ed["VS Code sandbox"]
-      lk[("link volume:<br/>unix sockets")]
-    end
+  subgraph stack["Stack on plain dockerd, trusted"]
+    svc["sandbox service<br/>gateway adapter, levels"]
+    poll["polling, orchestrator"]
+    gw["OpenShell gateway + Docker driver<br/>policies, all credentials"]
+    fwd["forward proxy<br/>open internet, exception"]
+    rt["VPN router + name server<br/>exception, from the 2nd VPN on"]
   end
+  subgraph m["Machine level, trusted"]
+    gcp["gcp-vm broker"]
+    del["delegation service"]
+  end
+  subgraph c["Config level, trusted"]
+    v1["VPN, credential A"]
+    v2["VPN, credential B"]
+  end
+  subgraph s["One session, untrusted: OpenShell sandboxes"]
+    subgraph ag["agent sandbox"]
+      a["agent"]
+      vm["QEMU: the agent's VM,<br/>Docker in it"]
+    end
+    demo["demo"]
+    ed["VS Code"]
+  end
+  br["user's browser"]
   net(("internet"))
+  api["GitHub, model hosts"]
   pn(("private networks"))
   gvm["GCP VM"]
 
   svc --> gw
-  svc --> brk
-  svc --> web
-  gw -. "starts" .-> ag & vm & demo & ed
-  brk -. "starts" .-> dk & gcp & kb & v1 & v2
-  ag --- lk
-  dk --- lk
-  vm --- lk
-  ag == "policy" ==> fwd
-  ag == "policy" ==> rt
-  ag == "policy" ==> gcp
-  ag == "policy" ==> kb
-  vm == "policy" ==> fwd
-  demo == "policy" ==> fwd
-  kb -- "asks for a VM" --> svc
-  web -- "ForwardTcp of the gateway" --> demo & ed
-  fwd --> net
+  gw -. "starts" .-> s
+  svc -. "starts" .-> gcp & v1 & v2
+  a -- "localhost" --> vm
+  ag == "its path only" ==> gcp
+  ag == "its path only" ==> del
+  ag == "ssh, while the VM exists" ==> gvm
+  ag == "credential added" ==> api
+  ag == "named hosts" ==> rt
+  ag & demo & ed ==> fwd
+  br -- "service URL" --> gw
+  gw --> demo & ed
+  poll -- "asks for a token" --> gw
   rt --> v1 & v2
   v1 & v2 --> pn
+  fwd --> net
   gcp --> gvm
 ```
 
-A thick line goes through the sandbox's supervisor and its policy. GitHub and the model hosts, which the supervisor reaches itself, are not drawn; they are as on [page 13](13-container-layout.md).
+A thick line goes through the sandbox's supervisor and is allowed by its policy.
+
+<a id="callers"></a>
+## Telling callers apart with OpenShell alone
+
+**Facts:**
+
+- A rule names host, port and program, and for HTTP also **method, path and query** ([os-rules]). `enforcement: enforce` must be set; the default only logs ([os-schema]).
+- OpenShell brings each path into one form before it checks it, and sends on what it checked: `..`, `%2e%2e`, `//` and `;x` do not get round a rule ([os-path]).
+- A rule on TCP knows only host, port and program.
+- OpenShell can add a credential to HTTP requests. Its own **proof of identity** for a sandbox (SPIFFE) needs an identity service beside it ([os-spiffe]); not needed here.
+
+**So: a shared service of ours speaks HTTP and has one path for each session**, `/sessions/<id>/…`. The policy of that session's sandbox allows that path alone. The id is no secret: knowing another's helps nobody. The service looks up the project's settings by the id, from what the sandbox service told it. **ASM-111.**
+
+**What it rests on:** whoever does **not** come through OpenShell could name any path. Agent-controlled containers cannot: they have no network but by policy. What is left are trusted containers and programs on the host itself ([exceptions](#exceptions)).
+
+| Container | Can OpenShell tell and limit its callers? | Level |
+|---|---|---|
+| **gcp-vm's broker** | **Yes**, by path for `up`, `down` and `status`. `ssh` no longer goes through it: the VM has an address of its own (VM-77), and the sandbox service adds a rule "this address, port 22" to that one sandbox when the VM is up, and takes it away after. Rules can change while it runs ([16](16-sandbox-limits.md#change)) | **machine** |
+| **Delegation service** (the orchestrator's tools) | **Yes**, by path; for MCP even by tool ([os-rules]) | **machine** |
+| **KVM broker** | Falls away: QEMU runs in the agent's sandbox ([16](16-sandbox-limits.md#kvm)) | — |
+| **VPN** | **Yes, with the router**: the policy names each host and port inside ([18](18-vpn-per-credential.md)). As an explicit proxy no: OpenShell then sees only that the VPN is used, not for what | **config**, by credential |
+| **Demo, VS Code** | They are the agent's side: a sandbox each | **session** |
+| **Docker in a Sysbox container** | **No**: TCP only, and its own way out is beyond OpenShell | **session**, and an exception ([17](17-docker-broker.md)) |
+| Forward proxy | Whether a sandbox may use it: yes. What it asks for there: no | machine, as all may have the same |
+
+**What is lost at gcp-vm:** its broker no longer sees `ssh` connections, by which it knows that a VM is used (VM-79). It can count the logins in the VM itself, where it looks for processes already (VM-80).
 
 <a id="levels"></a>
 ## The three levels
 
-**Recommendation** (inference, medium): one list in the plugin's manifest, and one place that compares it with what runs, the sandbox service.
+**Recommendation** (inference, medium):
 
 | Question | Proposal |
 |---|---|
-| How a plugin declares it | `plugin.json`: `"containers": {"<name>": {"level": "machine" or "config" or "session", "key": [settings, for config], "trusted": true or false}}`. What it runs, and as what image, stays in `plugin.py` |
-| Who starts it | The sandbox service alone. `trusted: true` by the container broker; `trusted: false` by the gateway, as a sandbox with a policy. **A plugin cannot ask for an untrusted container from the broker**: that is decision 4 as a rule in one place |
-| Who starts the stack | `docker compose`, as now. The fixed parts only: no container of a plugin is in the compose file |
-| When one starts | Machine: with the first session whose project has the plugin on. Config: with the first session that uses the key. Session: with the session, or when asked for (VS Code, the VM) |
-| When one ends | Machine: when no project has the plugin on, or with the stack. **Config: 10 minutes after the last session that used it ended**, so that the next one need not log in again. Session: with the session |
-| How users are counted | From the sessions that are open, each time anew; no counter that a crash leaves wrong |
+| How a plugin declares it | In `plugin.json`: `"containers": {"<name>": {"level": "machine" or "config" or "session", "key": [the credential's setting], "trusted": true or false}}`. What it runs stays in `plugin.py` |
+| Who starts it | The sandbox service, which compares what the open sessions need with what runs. `trusted: false` always becomes a sandbox; no plugin can ask for an untrusted container outside OpenShell. Trusted ones are plain containers, as a sandbox cannot be reached from a sandbox; the small Docker broker of [13](13-container-layout.md) starts them, which also builds images |
+| Who starts the stack | `docker compose`, the fixed parts only |
+| When one starts | Machine and config: with the first session that needs it. Session: with the session, or on request |
+| When one ends | Machine: when no project uses the plugin. **Config: 10 minutes after the last session that used it**, so that the next need not log in again. Session: with the session |
+| How users are counted | Each time anew from the open sessions, no counter |
 
-Instead of starting machine level containers by need, compose could start them all. Simpler, but each plugin then costs a container on every host, also unused. Not recommended.
-
-**What the key of a config level one is.** A credential alone is too little. **Fact:** a NetBird service's `groups`, which decide what the peer reaches, are the project's setting, not the credential's (NB-03), and so are AnyConnect's `routes` and `domains` (AC-10, AC-11). Two projects with one credential and different groups would share
-the wider access. So the key is the credential **and** the settings that decide access, or these settings move to the credential. The second is simpler and is what "configured as a credential" suggests. **A question for the user.**
-
-**When a shared one restarts** (inference, high, but for the last row):
+**When a shared one restarts:**
 
 | Restarts | What the sessions notice |
 |---|---|
-| gcp-vm's broker | `ssh` connections break; the VM goes on. It must find its VMs again by their labels, as for a resumed run today (VM-84), and **must no longer delete the VMs of "runs without a broker"** (VM-83): a restart would delete all |
-| A VPN container | Connections into that VPN break and fail until it is back. Nothing falls back to the open way |
-| The VPN router | **Everything that OpenShell does not exempt** breaks for all, see [18](18-vpn-per-credential.md) |
-| The forward proxy | Open internet of all breaks for that moment |
-| The container broker | Nothing that runs |
-| **The gateway** | **All sandboxes stop and start anew** (ASM-72): agents go on from their notes, demo and VS Code start again, **the local VM is gone** with all that ran in it. Its disk can be kept in a volume |
+| gcp-vm's broker | Nothing but failed calls; `ssh` and the VM go on. It finds its VMs again by their labels (VM-84), and **must no longer delete VMs of "runs without a broker"** (VM-83): a restart would delete all |
+| A VPN container | Connections into that VPN break and fail until it is back |
+| Router, forward proxy | What goes through them breaks for all |
+| **The gateway** | **All sandboxes stop and start anew** (ASM-72): agents go on from their notes, demo and VS Code start again, **the local VM and its Docker are gone**; their disk can stay in a volume |
 
-So shared containers must keep their state in the plugin data service or a volume, and hold nothing in memory that only they know.
+<a id="exceptions"></a>
+## What of ours goes, and what would be an exception
 
-<a id="callers"></a>
-## Who is calling: shared containers and rights
-
-Our brokers serve sandboxes with different rights: one project may have another zone, service account or limit than the next.
-
-| Way | Carries | The agent can read it | Work | Verdict |
-|---|---|---|---|---|
-| **1. A secret for each sandbox, sent first**, as today (SBX-39, SEC-115) | any protocol whose client is ours: `gcp`, `kvm`, `ssh` by `ProxyCommand` | yes | none new | **Recommended** |
-| **2. OpenShell's provider adds it**: one profile for our service, one provider for each sandbox with its own value | HTTP only. Bearer, Basic, another header ([os-providers-doc]) | no | a provider for each sandbox | Where the agent must not know the secret |
-| **3. A port for each sandbox** on the shared container, which only its policy allows | any TCP, also clients that are not ours | nothing to read | ports to hand out; whoever else reaches the host's ports comes in too | For clients that cannot send anything |
-| 4. The supervisor's address | any TCP | — | in `bridge` mode each sandbox has a supervisor with an address of its own, but a port published on the host hides it | No |
-
-**Is it bad that the agent knows its secret (1)?** It gives the agent only what the agent may do anyway. It can hand it to an agent of another session, which then acts with the first one's rights, if its own policy lets it reach that container at all. The same is so today. **Inference**, high.
-
-**Databases and foreign `ssh` hosts need none of this** with the router of [18](18-vpn-per-credential.md): there the policy names the host itself, so reaching it is the right.
-
-**What this means for decision 1.** "Enforcement moves to OpenShell's policy" holds for: which sandbox reaches which container, host and port, and for HTTP which method and path. It does not hold for: which project's settings apply to a caller, limits such as the number of VMs, and anything in a protocol that is not HTTP.
+| Piece of ours | Verdict | Reason |
+|---|---|---|
+| **Per-run secrets** (SBX-39, SEC-115) | **Drop** | Rules by path |
+| **Credential proxy for agents' sign-ins** | **Drop, if ASM-47 holds** | The gateway keeps the credential, the agent has a placeholder. Claude by a token of `claude setup-token`; Copilot has an example profile ([os-profiles-15]); DeepSeek's key needs a profile of ours. No sign-in through OpenShell's own pages: that was declined (#3331). If ASM-47 fails, our proxy is an exception (ASM-75) |
+| **GitHub minter**, also for polling and the orchestrator | **Drop** | **Fact:** a trusted client with an operator's certificate gets a usable token from the gateway, refreshed when needed: `GetProviderCredentials` ([os-getcred]). The App's key then lies in the gateway alone. This **corrects [13](13-container-layout.md#github-tokens-g1-to-g5)**, which kept a small minter. **ASM-112** |
+| **Docker networks of ours** (NET-01 to NET-07) | **Drop as access control** | No agent-controlled container has a network |
+| **Tokens between our services** (SVC-25, SEC-116, SEC-117) | **Drop, if nobody else uses the host** | They kept runs and plugins apart, and trusted code may share ([10](10-users-answers.md#the-answers)). **What they still keep out: other programs and users of the host**, which reach a container's port. Question 3 |
+| VS Code's secret (SEC-114) | **Drop** | The gateway's service URL |
+| **Forward proxy for open internet** | **Exception** | OpenShell allows no "any public host" (#3856, open). Who may use the proxy is OpenShell's rule; that it refuses private addresses and the host is ours. Without it: no open internet, a list of hosts |
+| **Name server for VPN names**, with one line in the supervisor's image | **Exception**, with the first VPN | A supervisor resolves names itself and knows none of the VPN's (lab/054). The line is a setting that OpenShell reads, but the driver has no field for it |
+| **VPN router** | **Exception, only from the second VPN on** | OpenShell has one upstream proxy for a gateway. The router decides no access, it only finds the way |
+| The login of the upstream proxy | **Exception**, small | OpenShell's own setting (`proxy_auth_file`), one for the gateway. It tells no sandboxes apart, it keeps out others on the host. Falls with the tokens above |
+| **Our identity at Google** (signed by our key) | **Exception for now** | OpenShell's own way is in review (#5937). Else a service account's key in the gateway |
+| `ssh` key into a GCP VM | Stays | The VM's own sign-in, on the internet. Made by the agent, below |
+| Sysbox container for Docker | **Exception, or Docker in the VM** | [17](17-docker-broker.md) |
+| The web UI's own sign-in | Stays | It is for people, not for containers |
 
 <a id="secrets"></a>
-## Secrets that must be files
+## Secrets that must be files, and no root stage
 
-**Facts:** OpenShell can show files to a sandbox under `/run/openshell/providers/`, but only such made of non-secret settings ([os-files]). A file can be written into a running sandbox by `exec` or an upload ([os-sandboxes]).
+**gcp-vm's key: turn it round.** The agent's `gcp` makes the key pair in its sandbox and sends the public half, as pull request #606 does for its VM. Then no secret enters a running sandbox, and [page 14](14-plugin-agent-interfaces.md#a-secret-the-agent-must-hold)'s call for that is not needed. The private half must lie in what a resumed run keeps (VM-84). **Fact:** OpenShell
+can show files to a sandbox, but only non-secret ones ([os-files]). Of our plugins no other needs a secret file while the sandbox runs.
 
-**gcp-vm's key: turn it round.** The agent's `gcp` command makes the key pair in its sandbox and sends the public half, as pull request #606 does for the KVM VM (its SEC-158). Then no secret enters the sandbox, and the neutral call "put a secret file at run time" of
-[page 14](14-plugin-agent-interfaces.md#a-secret-the-agent-must-hold) is not needed for it. What changes: a resumed run needs the same private half again, so it must lie in what the run keeps (VM-84); and VM-73. **Inference**, high.
-
-Of our plugins none is then left that needs a secret file while the sandbox runs. The secret of way 1 above is known before the sandbox starts.
-
-**Without a root stage.** What page 14 left open:
-
-| | Now |
+| Without root | |
 |---|---|
-| The core's `entrypoint.sh` | Its work goes to three places. The user's ID: OpenShell starts the container as the user that image or policy names ([os-docker]), so **the image is built with the host user's ID**. The owner of `/workspace`: set on the volume by a short container of the broker's before the sandbox starts, as lab/051 did. `/run/credentials`: goes |
-| `ca-certs` | `additional_ca_bundle`, one for the gateway, as page 14 says |
-| `vpn`, `virtualization` | Out of the agent's sandbox: [18](18-vpn-per-credential.md), [16](16-sandbox-limits.md#kvm) |
-| **The demo** | **New:** today it has the `sudo` and the Docker daemon that other plugins bring (DEV-65), and `demoSetup` may use them (DEV-55). As a sandbox it has neither. Its Docker would be a second Sysbox container, as the agent's |
-
-## What is left of the parts of page 13
-
-| Page 13 | Now |
-|---|---|
-| One `jobs` container for the plugins' code | Stays: hooks are not containers of a level |
-| Small Docker broker on the host | The container broker, for Sysbox and for the trusted containers of plugins (`NET_ADMIN` for the VPN). Whether on the host or in a container is not changed by these decisions |
-| Docker sidecar with a network of its own, and [the gap it left](13-container-layout.md#a-gap-the-docker-sidecars-own-way-out) | Closed, if ASM-106 holds: no network |
-| VPN proxy | Router and one container for each credential |
-| Demo and VS Code as a sandbox each | Decided now |
+| The core's `entrypoint.sh` | OpenShell starts the container as the user that image or policy names ([os-docker]), so **the image is built with the host user's ID**. `/workspace` gets its owner from a short container before the start, as in lab/051. `/run/credentials` goes |
+| `ca-certs` | `additional_ca_bundle`, one for the gateway ([14](14-plugin-agent-interfaces.md#without-a-root-stage)) |
+| `vpn` | Out of the agent's sandbox |
+| `virtualization` | `/dev/kvm` comes with the sandbox; QEMU starts as the agent's user |
+| **The demo** | **New:** today it has the `sudo` and the Docker daemon that other plugins bring (DEV-65). As a sandbox it has no `sudo`, and Docker only with a VM of its own |
 
 <a id="poc"></a>
 ## What a PoC must show, in deciding order
 
 | Order | ID | In short | If refuted |
 |---|---|---|---|
-| 1 | **ASM-104** | QEMU with KVM in a sandbox with the stock driver | The device by a line of ours in the driver, which we build anyway; else decision 5 falls, and the VM runs beside OpenShell like Docker |
-| 2 | **ASM-105** | unix sockets in a shared volume join two sandboxes of a session | A relay of ours through the gateway's `ForwardTcp` |
-| 3 | **ASM-106** | the agent's Docker without a network, under the agent's policy | An isolated network of ours with the forward proxy alone: decision 4 is then our rule, not OpenShell's |
-| 4 | **ASM-107** | the guest's internet by the forward proxy alone | Decision 5 without open internet in the VM: of little use |
-| 5 | **ASM-108** | two VPNs with the same addresses, by policy | One VPN for a gateway (ASM-82), or an explicit proxy |
-| 6 | **ASM-109** | VS Code and a demo in a browser, through the gateway | The gateway's own service URLs |
-| — | ASM-110 | Docker in the VM instead of Sysbox | Only if the user chooses it ([17](17-docker-broker.md)) |
+| 1 | **ASM-104** | QEMU with KVM in the agent's sandbox, `ssh` at `localhost` | The device by a line of ours in the driver, against the rule; else no local VM, only GCP's |
+| 2 | **ASM-110** | Docker in that VM, used from the agent's shell | Sysbox as an exception: ASM-106 |
+| 3 | **ASM-107** | the VM's internet by the forward proxy | VM and Docker with listed hosts alone |
+| 4 | **ASM-111** | one shared HTTP service, each sandbox its own path; a TCP rule added while it runs | Session level for gcp-vm's broker and the delegation service |
+| 5 | **ASM-109** | VS Code and a demo by the gateway's service URL | Our relay as an exception |
+| 6 | **ASM-108** | two VPNs with the same addresses | One VPN for a gateway (ASM-82) |
+| 7 | **ASM-112** | the gateway's GitHub token for polling | Our minter as an exception |
+| — | ASM-106 | Docker in Sysbox without a network | Only if the user keeps Sysbox, or for hosts without KVM |
 
 **The earlier ones:**
 
 | ID | With these decisions |
 |---|---|
-| ASM-79, ASM-47 or ASM-75, ASM-84, ASM-99 | **Stand unchanged.** ASM-79, ASM-47 and ASM-84 still come first: if they fail, nothing of this page is needed |
-| ASM-83 | **Stands**, and is best run with the router of ASM-108 in place of lab/054's proxy |
-| ASM-73, `doable` | **Its way falls away** if ASM-105 and 106 hold: no published API, no list of ports. Its result, that Docker's client works from a sandbox, is what they build on, and it is the way back |
-| ASM-82, `doable` | Stays the base of ASM-108 |
-| ASM-66, ASM-67, ASM-69, ASM-76, ASM-77 | Only for option B, as before |
-| ASM-68 | Only for option B with a closed network; ASM-106 asks the like for this design |
+| ASM-79, ASM-84, ASM-99 | **Stand.** ASM-79 and ASM-84 still come before all of the above |
+| **ASM-47** | **Stands, and weighs more**: only it lets the credential proxy go |
+| **ASM-75** | **Falls away**, but as the exception if ASM-47 fails |
+| ASM-83 | **Stands**: the forward proxy stays |
+| ASM-73, `doable` | **Falls away as a way**: the API on the host's port, kept by certificates of ours, is against the rule |
+| ASM-82, `doable` | Stands: one VPN needs nothing more |
 | ASM-78 | Stands |
-| ASM-51, ASM-52 | The gap and its repair stand; ASM-109 would show the repair for a sandbox too |
+| ASM-51, ASM-52 | The gap closes by the service URL if ASM-109 holds; both matter for option B |
+| ASM-66 to ASM-69, ASM-76, ASM-77 | Only for option B, as before |
 
 <a id="where"></a>
 ## Where to develop and test
 
-| Place | OpenShell | ASM-104 and ASM-107 (KVM) | Note |
+| Place | OpenShell | KVM in a sandbox (ASM-104, 107, 110) | Note |
 |---|---|---|---|
 | Our sandbox under Sysbox | no ([lab/050](../../../lab/050-open-internet-proxy/README.md#the-machine)) | no | Unit tests of the adapter against a stand-in for the gateway |
-| **A VM in an agent's sandbox with `kvm`, as lab/050 to 055** | yes | **today yes, by nested KVM** (**inference**, high: this run's host has `nested` on, and the CPU flag is seen in the sandbox). **No more once #606 is merged** (its SEC-157 takes the flag away) | Everything but KVM stays testable there |
-| **A GCP VM of the gcp-vm plugin** | yes, if its image has Linux 6.2 or later with Landlock | **yes**: VM-50 has nested virtualization on | **The place for ASM-104 and 107 from then on.** Costs money, ends after 5 hours |
-| GitHub's hosted Linux runners | likely (**inference**, medium: kernel 7.0, Docker 28.0.4 ([gh-image]), older than CDI's default) | likely: `/dev/kvm` works there ([gh-kvm]) | For CI later. Docker must be updated first, for CDI with groups |
+| **A VM in an agent's sandbox with `kvm`, as lab/050 to 055** | yes | **today yes, by nested KVM** (**inference**, high: this run's host has `nested` on, and the CPU flag is seen in the sandbox). **No more once #606 is merged** (its SEC-157) | Everything but KVM stays testable there |
+| **A GCP VM of the gcp-vm plugin** | yes, if its image has Linux 6.2 or later with Landlock | **yes**: nested virtualization is on (VM-50) | **The place for KVM from then on.** Costs money, ends after 5 hours |
+| GitHub's hosted Linux runners | likely (**inference**, medium: kernel 7.0 ([gh-image])) | likely: `/dev/kvm` works there ([gh-kvm]) | For CI later. Their Docker 28.0.4 must be updated first ([16](16-sandbox-limits.md#kvm)) |
 | The user's own machine | yes | yes | For the last check |
 
-So SEC-157 need not change: **KVM tests go to a GCP VM, all others to a local one.**
+**Recommendation:** KVM tests in a GCP VM, all others in a local one. SEC-157 need not change for that.
+
+**And pull request #606:** in this design its broker and `vm.py` are not needed; its image, settings and the `kvm` command partly are. That is no reason to hold it back, as OpenShell is not decided.
 
 <a id="questions"></a>
 ## Questions only the user can answer
 
-1. **Docker: is a daemon of the run's own, in a Sysbox container without a network, what you mean by "replaced by the Sysbox broker"?** We recommend it. If you meant that the broker starts single containers and the agent has no daemon, `docker build`, `compose` and Testcontainers would need a program of ours that imitates Docker's API ([17](17-docker-broker.md)).
-2. **May test containers and the VM lose everything but HTTP and HTTPS through our proxy, and the hosts that a policy names?** That follows from decision 4. No ping, no UDP, no program that ignores proxy settings.
-3. **VPN: may the settings that decide what it reaches (NetBird's groups, AnyConnect's routes) belong to the credential, so that all projects that use it share them?** Else one container for each pair of credential and settings.
-4. **Is it acceptable that each restart or update of the gateway ends the local VMs?** A GCP VM goes on.
-5. **May a demo lose `sudo`?**
+1. **Docker: in the agent's VM, without Sysbox and its broker?** It is the one way that is wholly OpenShell's, but it needs KVM on the host, more memory and half a minute or more to start. It replaces your decisions 3 and 6. The other way keeps Sysbox as an exception to the rule ([17](17-docker-broker.md)).
+2. **Do you accept the forward proxy as an exception?** Without it agents have no open internet. With it: HTTP and HTTPS only; no UDP and no ping, also in the VM.
+3. **Does anybody but you, or any program you do not trust, run on the host?** If not, the tokens between our services can go. If so, they stay as an exception, as OpenShell guards only what sandboxes do.
+4. **How do you open demo and VS Code from another machine?** OpenShell's service URLs have no sign-in on the host itself. From elsewhere its browser sign-in asks for a token by hand and lasts 10 minutes ([16](16-sandbox-limits.md#into)), or your browser gets a client certificate. Else our relay behind your sign-in is one more exception.
+5. **Is it acceptable that each restart or update of the gateway ends the local VMs, and that a demo loses `sudo`?**
 
-**Confidence:** high on what OpenShell does, medium on the levels (our code was read for its requirements, not for the effort).
+**Confidence:** high on what OpenShell does; medium on the levels and on what can be dropped (our requirements were read, not each use in the code).

@@ -95,10 +95,11 @@ def test_SEC_154_real_images_by_the_real_qemu_img(tmp_path):
             vm.looked_at(image(name, *args), 1)
 
 
-def test_check_says_why_it_refuses_the_projects_image(tmp_path, capsys):
+def test_check_says_why_it_refuses_the_projects_image(tmp_path):
     (tmp_path / "i").write_bytes(b"no")
-    assert vm.main(["check", str(tmp_path / "i"), "4"]) == 1 and "no qcow2" in capsys.readouterr().err
-    assert vm.main(["what"]) == 2
+    for args, said in ((["check", str(tmp_path / "i"), "4"], "no qcow2"), (["what"], "vm.py serve")):
+        done = subprocess.run([sys.executable, "-I", str(made.PROGRAM), *args], capture_output=True, text=True, timeout=20)
+        assert done.returncode == 1 and said in done.stderr and "Traceback" not in done.stderr
 
 
 # --- QEMU ---------------------------------------------------------------------------------------------------------------------------

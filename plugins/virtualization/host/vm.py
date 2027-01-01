@@ -387,7 +387,7 @@ def probe() -> dict:  # in a container alone (SVC-50)
         return {"kvm": why, "forwards": f.read().strip()}
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str]) -> None:
     if argv == ["serve"]:
         Program(os.environ.pop("KVM_SECRET"), address()).serve()
     elif argv == ["probe"]:
@@ -396,13 +396,10 @@ def main(argv: list[str]) -> int:
         try:
             looked_at(argv[1], int(argv[2]))
         except Refused as e:
-            print(f"REFUSED: the project's image (.plugins.virtualization.image): {e}", file=sys.stderr)
-            return 1
+            sys.exit(f"REFUSED: the project's image (.plugins.virtualization.image): {e}")
     else:
-        print(__doc__, file=sys.stderr)
-        return 2
-    return 0
+        sys.exit(__doc__)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    main(sys.argv[1:])

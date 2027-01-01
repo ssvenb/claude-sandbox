@@ -578,7 +578,7 @@ def test_agt25_connector_requests_go_to_claude_ais_mcp_proxy_on_the_allowed_conn
     ({"connectors": "Notion"}, "connectors"),
     ({"connectors": [1]}, "connectors"),
     ({"connectors": [""]}, "connectors"),
-], ids=["a list", "another key", "the servers of before", "not a list", "not names", "an empty name"])
+], ids=["a list", "another key", "servers", "not a list", "not names", "an empty name"])
 def test_agt86_an_mcp_setting_not_of_its_form_is_taken_by_no_run(machine, https, setting, said):
     """AGT-86: the mcp setting is not an object holding only connectors, a list of names: it says what is wrong, be it as the setting is saved (USR-19), after which no run has it, or as the run starts."""
     machine.login("claude")

@@ -1,7 +1,7 @@
-"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-13, STK-15 to STK-17, STK-21, STK-28, STK-30, STK-38, STK-39; ›
+"""What install.sh does of the services' stack, and in which order (REQUIREMENTS.md › Services › The services' containers: STK-05, STK-06, STK-09, STK-15, STK-16, STK-21, STK-28, STK-30, STK-38, STK-39; ›
 Service daemons: SVC-05; › Image build: INST-135; › Jobs: JOB-03), for stage 4, steps 5.3, 5.6 and 5.7 of stage 5 and step 6.3 of stage 6, over a host of stand-ins (installers.py) whose Docker broker and services are
-stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. From a clone of the repository (`user`), where it builds the images, and out of CI's archive (`unpacked`), whose images.json,
-`{<image>: "sha256:…"}`, says that it is one, where it hands their digests over as the option `images` of the stack's. What it hands over besides: test_stack_options.py. The same on a real Docker: test_stack.py, test_stack_archive.py. What moves an installation of the version before over is the migration script's (test_migration.py)."""
+stack_stub.py's: every request the broker had is known there, so what is done before it stops is too. From a clone of the repository (`user`), where it builds the images, and out of a release's archive (`unpacked`), whose file
+`release`, the version, says that it is one, where it builds none and says nothing of the images: which they are the compose file says. What it hands over besides: test_stack_options.py. The same on a real Docker: test_stack.py, test_stack_archive.py."""
 import json
 import os
 import re
@@ -15,10 +15,10 @@ from support.harness import REPO
 
 from acceptance.installers import EXECUTOR_UNIT, SWEEP_UNITS, calls, tree
 from acceptance.services import EXECUTORS_LINES, where_to_look
-from acceptance.stack_stub import BUILT, DRIVERS_IMAGE, IN_THE_STACK, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, template_version, texts
+from acceptance.stack_stub import DRIVERS_IMAGE, IN_THE_STACK, OF_THE_SANDBOX, RUNS_IMAGE, SERVICES_IMAGE, template_version, texts
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="install.sh runs as a user that is not root")
-UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers any more
+UNITS = [*(f"claude-sandbox-{n}.service" for n in IN_THE_STACK), EXECUTOR_UNIT, *sorted(SWEEP_UNITS)]  # what no installation registers
 CHANGES = ("image.build", "image.remove", "stack.up", "stack.restart")
 STATE, WORKSPACES, DATA = ".local/state/claude-sandbox", ".agent-workspaces", ".local/share/claude-sandbox"
 
@@ -56,15 +56,12 @@ def is_the_store(text: str) -> bool:
     return there <= handed and "\0" not in text and b"\0" not in left
 
 
-DIGESTS = {image: "sha256:" + f"{n}{n}" * 32 for n, image in enumerate(BUILT, 1)}
-
-
 @pytest.fixture
 def unpacked(host):
-    """The host of `user`, whose checkout is what CI's archive of this repository is unpacked to, with DIGESTS as its list of images."""
+    """The host of `user`, whose checkout is what the archive of a release of this repository is unpacked to."""
     host.session()
     archive, there = host.tmp / "claude-sandbox.tar.gz", host.tmp / "unpacked"
-    made = subprocess.run([sys.executable, "-I", REPO / ".github/archive.py", "make", archive, json.dumps(DIGESTS)], capture_output=True, text=True)
+    made = subprocess.run([sys.executable, "-I", REPO / ".github/archive.py", "make", archive, "0.1.3"], capture_output=True, text=True)
     assert made.returncode == 0, f"{made.stderr}"
     there.mkdir()
     subprocess.run(["tar", "-xzf", archive, "-C", there], check=True)
@@ -95,20 +92,21 @@ def stops(done, *named) -> str:
 
 # --- STK-05, STK-06: out of the archive ----------------------------------------------------------------------------------------------------------------
 
-def test_STK_05_STK_28_out_of_the_archive_it_hands_the_digests_over_and_builds_nothing(unpacked):
-    """STK-05, STK-06, STK-28: no image is built and none is asked for; `stack.up` is asked for once, on the stack's own socket (SEC-123), with the digest of each image as images.json has it, the web server's among them, in the option `images`; it ends well, with nothing made in the home (STK-21)."""
+def test_STK_06_STK_28_out_of_the_archive_it_builds_nothing_and_says_nothing_of_the_images(unpacked):
+    """STK-05, STK-06, STK-28, SEC-122: no image is built and none is asked for; `stack.up` is asked for once, on the stack's own socket (SEC-123), and none of the options says which image a container runs, so that an older archive's brings none back; it ends well, with nothing made in the home (STK-21)."""
     done = ok(unpacked.go())
     asked = [a for a in unpacked.stack.asked if a["op"] in CHANGES]
-    assert [a["op"] for a in asked] == ["stack.up"], f"STK-05: {[a['op'] for a in asked]}\n{done.stdout[-1500:]}"
-    assert asked[0]["args"].get("images") == DIGESTS, f"STK-05, STK-28: the options have of the images {asked[0]['args'].get('images')}"
+    assert [a["op"] for a in asked] == ["stack.up"], f"STK-06: {[a['op'] for a in asked]}\n{done.stdout[-1500:]}"
+    its = json.dumps({k: v for k, v in asked[0]["args"].items() if k not in ("environment", "flags", "authorities")})
+    assert "images" not in asked[0]["args"] and "sha256:" not in its and "ghcr.io" not in its and "0.1.3" not in its, f"STK-28: {its[:1500]}"
     assert not (unpacked.home / STATE).exists(), "STK-21"
 
 
-def test_STK_05_an_image_that_cannot_be_fetched_stops_it_with_what_roots_program_says(unpacked):
-    """STK-05: `stack.up` answers with the kind `failed`, naming the image and why: exit status 1 and that message; nothing is built in its place."""
+def test_STK_06_a_stack_that_does_not_come_up_stops_it_with_what_docker_says(unpacked):
+    """STK-06: `stack.up` answers with the kind `failed`, Docker's message in it, here of an image that cannot be fetched: exit status 1 and that message; nothing is built in its place."""
     unpacked.stack.fails["stack.up"] = {"error": f"the image {RUNS_IMAGE} cannot be fetched: dial tcp: i/o timeout"}
     stops(unpacked.go(), RUNS_IMAGE, "i/o timeout")
-    assert not unpacked.stack.built, f"STK-05: built were {builds(unpacked)}"
+    assert not unpacked.stack.built, f"STK-06: built were {builds(unpacked)}"
 
 
 def test_STK_16_STK_28_the_hosts_authorities_are_handed_over(unpacked):
@@ -121,13 +119,14 @@ def test_STK_16_STK_28_the_hosts_authorities_are_handed_over(unpacked):
 # --- STK-39, STK-06, STK-30: from a clone ----------------------------------------------------------------------------------------------------------------
 
 def test_STK_39_STK_06_in_a_clone_it_builds_the_three_images_then_brings_the_stack_up(user):
-    """STK-39, STK-06: with no image yet: the broker is asked for one build of each of the three (this clone's drivers have no image of their own; the web server's: test_web_options.py), each from a context whose recipe is its Dockerfile, and then for `stack.up`, with no digest among the
-    options, and with the host's authorities (STK-16). No image of the agent's is built or removed; in the home install.sh makes nothing of what the services keep (STK-21)."""
+    """STK-39, STK-06: with no image yet: the broker is asked for one build of each of the three (this clone's drivers have no image of their own; the web server's: test_web_options.py), each from a context whose recipe is its Dockerfile, and then for `stack.up`, with nothing among the
+    options that says which image a container runs (STK-28), and with the host's authorities (STK-16). No image of the agent's is built or removed; in the home install.sh makes nothing of what the services keep (STK-21)."""
     ok(user.go())
     asked = [a for a in user.stack.asked if a["op"] in CHANGES]
     assert sorted(builds(user)) == sorted(OF_THE_SANDBOX) and [a["op"] for a in asked] == [*["image.build"] * 3, "stack.up"], f"STK-39: {[a['op'] for a in asked]}, {builds(user)}"
     assert all("Dockerfile" in built(user, image)["context"] for image in OF_THE_SANDBOX)
-    assert "sha256:" not in json.dumps({k: v for k, v in asked[-1]["args"].items() if k not in ("environment", "flags")}), f"STK-39: {asked[-1]['args'].get('images')}"
+    assert "sha256:" not in json.dumps({k: v for k, v in asked[-1]["args"].items() if k not in ("environment", "flags")}), f"STK-28: {sorted(asked[-1]['args'])}"
+    assert "images" not in asked[-1]["args"], "STK-28, SEC-122: an option says which image a container runs"
     assert [t for t in texts(asked[-1]["args"]) if isinstance(t, str) and is_the_store(t)], f"STK-16: no option has the host's store: {sorted(asked[-1]['args'])}"
     assert "mounts" not in asked[-1]["args"] and {"certificates", "environment"} <= set(asked[-1]["args"]), f"STK-28: {sorted(asked[-1]['args'])}"
     there = sorted(p.name for p in (user.home / STATE).rglob("*"))
@@ -226,38 +225,50 @@ def test_STK_30_INST_25_an_install_registers_no_unit_of_a_service_the_stacks_exe
 
 
 @pytest.mark.parametrize("image, source", [(SERVICES_IMAGE, "src/services/credentials/host/daemon.py"), (RUNS_IMAGE, "src/interfaces/driver/host/executor.py"), (DRIVERS_IMAGE, "drivers/a/main.py")])
-def test_STK_13_INST_135_an_earlier_image_goes_but_one_that_is_used_and_no_other_image(user, image, source):
-    """STK-13, INST-135: after another of the three images is built, each earlier one of it that is the user's and that no container uses is removed; one a container of the user's uses stays, and so do the other two, the agents' images and one built by hand."""
-
+def test_INST_135_install_sh_removes_no_image(user, image, source):
+    """INST-135: after another of the three images is built the earlier one of it is there still, as are the other two, the agents' images and one built by hand: old ones go by the user's own hand (ARCHITECTURE.md, From the registry)."""
     def now(name: str) -> str:
         return next((i["id"] for i in user.stack.images if f"{name}:latest" in i["tags"]), "")
     user.stack.image(None, **{"claude-sandbox.inputs": "hand"})  # an old one of the run's, untagged
-    agents = user.stack.image("claude-agent:claude-1", **{"claude-sandbox.inputs": "1"})
+    user.stack.image("claude-agent:claude-1", **{"claude-sandbox.inputs": "1"})
     ok(user.go())
-    first, others = now(image), {i["id"] for i in user.stack.images} - {now(image)}
+    first, there = now(image), {i["id"] for i in user.stack.images}
     assert first, f"STK-39: there is no {image}"
     change(source)(user.root_)
     ok(user.go())
-    second, there = now(image), {i["id"] for i in user.stack.images}
-    assert second != first and first not in there, "STK-13: the image of before is there still"
-    assert others <= there and agents in there, "INST-135: install.sh removed another image"
-    user.stack.containers.append({"id": "c1", "name": "x", "image": second})
-    change(source)(user.root_)
-    ok(user.go())
-    assert now(image) != second and second in {i["id"] for i in user.stack.images}, "STK-13: an image a container uses was removed"
+    assert now(image) != first and there <= {i["id"] for i in user.stack.images} and "image.remove" not in user.stack.ops(), f"INST-135: {user.stack.ops()}"
 
 
-# --- what stops it: STK-09, STK-15, STK-17, STK-06, SVC-05 -------------------------------------------------------------------------------------------
+# --- what stops it: STK-09, STK-15, STK-06, SVC-05 -------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("how", ["no-broker", "no-compose-file", "an-older-template", "a-newer-template"])
 def test_STK_09_without_a_broker_or_a_compose_file_of_this_checkouts_it_stops_with_the_command_to_run(user, how):
-    """STK-09: no Docker broker, no compose file, or one whose template has another version than this checkout's: exit status 1, a message with `sudo DIR/install-host.sh --user NAME`, before an image is built or the stack changed."""
+    """STK-09: in a clone: no Docker broker, no compose file, or one whose template has another version than this checkout's: exit status 1, a message with `sudo DIR/install-host.sh --user NAME`, before an image is built or the stack changed."""
     if how == "no-broker":
         user.stack.env["CLAUDE_SANDBOX_BROKER"] = str(user.tmp / "none.sock")
     else:
         user.stack.template = {"no-compose-file": None, "an-older-template": user.stack.template - 1, "a-newer-template": user.stack.template + 1}[how]
     stops(user.go(), f"sudo {user.root_}/install-host.sh --user ")
     assert not [op for op in user.stack.ops() if op in CHANGES], f"STK-09: {user.stack.ops()}"
+
+
+@pytest.mark.parametrize("how", ["no-broker", "no-compose-file"])
+def test_STK_09_out_of_an_archive_too_it_stops_without_a_broker_or_a_compose_file(unpacked, how):
+    """STK-09: exit status 1, a message with `sudo DIR/install-host.sh --user NAME`, the stack as it was."""
+    if how == "no-broker":
+        unpacked.stack.env["CLAUDE_SANDBOX_BROKER"] = str(unpacked.tmp / "none.sock")
+    else:
+        unpacked.stack.template = None
+    stops(unpacked.go(), f"sudo {unpacked.root_}/install-host.sh --user ")
+    assert not [op for op in unpacked.stack.ops() if op in CHANGES], f"STK-09: {unpacked.stack.ops()}"
+
+
+@pytest.mark.parametrize("other", [-1, 1], ids=["an older template", "a newer one"])
+def test_STK_09_STK_06_out_of_an_archive_the_templates_version_is_no_matter(unpacked, other):
+    """STK-09 ("where install.sh is run from a clone"), STK-06: the machine has the stack of another minor than this older, or newer, archive's folder: its install.sh hands its options over and goes on: which images run the compose file says."""
+    unpacked.stack.template += other
+    ok(unpacked.go())
+    assert [op for op in unpacked.stack.ops() if op in CHANGES] == ["stack.up"], f"STK-09: {unpacked.stack.ops()}"
 
 
 @pytest.mark.parametrize("where", ["user", "unpacked"], ids=["a clone", "the archive"])
@@ -289,12 +300,12 @@ def test_STK_06_SVC_08_containers_that_do_not_answer_within_60_s_are_each_named(
 
 
 def test_SVC_05_without_systemd_nothing_of_the_stack_is_touched_and_it_goes_on(user):
-    """SVC-05, STK-05, STK-06: systemd does not run: no image is built and no stack brought up, it says that the services need systemd and no run will start without them; exit status 0."""
+    """SVC-05, STK-05, STK-06: systemd does not run: no image is built and no stack brought up, it says that the services need the Docker broker, which needs systemd, and that no run will start without them; exit status 0."""
     user.no_systemd()
     done = ok(user.go())
     said = (done.stdout + done.stderr).lower()
     assert not [op for op in user.stack.ops() if op in CHANGES], f"SVC-05: {user.stack.ops()}"
-    assert "no run" in said and [ln for ln in said.splitlines() if "systemd" in ln and "services" in ln], f"SVC-05: {said[-1500:]}"
+    assert "no run" in said and [ln for ln in said.splitlines() if "systemd" in ln and "services" in ln and "broker" in ln], f"SVC-05: {said[-1500:]}"
 
 
 def test_STK_05_help_builds_nothing(user):

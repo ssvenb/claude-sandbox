@@ -1,0 +1,289 @@
+=== A. the version before the stack (4aba9d06), by its own two installers, with lingering, as it asks for
+=== units of ours: A. the version before the stack
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.config/systemd/user/claude-sandbox-agent.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-credentials.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-credproxy.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-orchestrator.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-plugin-data.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-poll.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-sandbox.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-sweep-runs.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-sweep-runs.timer
+  file    /home/nina/.config/systemd/user/claude-sandbox-web.service
+  file    /home/nina/.config/systemd/user/claude-sandbox-web.service.d/bind.conf
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-agent.service -> /home/nina/.config/systemd/user/claude-sandbox-agent.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-credentials.service -> /home/nina/.config/systemd/user/claude-sandbox-credentials.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-credproxy.service -> /home/nina/.config/systemd/user/claude-sandbox-credproxy.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-orchestrator.service -> /home/nina/.config/systemd/user/claude-sandbox-orchestrator.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-plugin-data.service -> /home/nina/.config/systemd/user/claude-sandbox-plugin-data.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-poll.service -> /home/nina/.config/systemd/user/claude-sandbox-poll.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-sandbox.service -> /home/nina/.config/systemd/user/claude-sandbox-sandbox.service
+  file    /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-web.service -> /home/nina/.config/systemd/user/claude-sandbox-web.service
+  file    /home/nina/.config/systemd/user/timers.target.wants/claude-sandbox-sweep-runs.timer -> /home/nina/.config/systemd/user/claude-sandbox-sweep-runs.timer
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-agent.service -> 5b509b6310f94f93aa18b66da4368381
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-credentials.service -> 568fc61f08b54919a26291907d37f6a4
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-credproxy.service -> e579ab7a9a614b20afe8f116daf73538
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-orchestrator.service -> 85be23b11de940d88ead912e11bf190a
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-plugin-data.service -> 8091e600eb9747ef833efd96158cf386
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-poll.service -> 6e354b610b984077a8df93114d9c30a6
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-sandbox.service -> aa70ae1cdee040e6a5a68ac0da8cf7cb
+  file    /run/user/1234/systemd/units/invocation:claude-sandbox-web.service -> 6ec1c73ff22b416d83fce780e93cf303
+  (468 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 261 units looked at)
+  loaded  user nina: claude-sandbox-agent.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-credentials.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-credproxy.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-orchestrator.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-plugin-data.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-poll.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-sandbox.service: loaded active/running enabled; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  user nina: claude-sandbox-sweep-runs.service: loaded inactive/dead static; by ExecStart, ExecStartEx, Id, Names
+  loaded  user nina: claude-sandbox-sweep-runs.timer: loaded active/waiting enabled; by Unit, Id, Names, Description
+  loaded  user nina: claude-sandbox-web.service: loaded active/running enabled; by ControlGroup, Id, Names, Description
+  (user nina: 68 units looked at)
+  not ours: 0 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: ['nina']
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /home/nina/.config/systemd/user/claude-sandbox-agent.service, /home/nina/.config/systemd/user/claude-sandbox-credentials.service, /home/nina/.config/systemd/user/claude-sandbox-credproxy.service, /home/nina/.config/systemd/user/claude-sandbox-orchestrator.service, /home/nina/.config/systemd/user/claude-sandbox-plugin-data.service, /home/nina/.config/systemd/user/claude-sandbox-poll.service, /home/nina/.config/systemd/user/claude-sandbox-sandbox.service, /home/nina/.config/systemd/user/claude-sandbox-sweep-runs.service, /home/nina/.config/systemd/user/claude-sandbox-sweep-runs.timer, /home/nina/.config/systemd/user/claude-sandbox-web.service, /home/nina/.config/systemd/user/claude-sandbox-web.service.d/bind.conf, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-agent.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-credentials.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-credproxy.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-orchestrator.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-plugin-data.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-poll.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-sandbox.service, /home/nina/.config/systemd/user/default.target.wants/claude-sandbox-web.service, /home/nina/.config/systemd/user/timers.target.wants/claude-sandbox-sweep-runs.timer, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, /run/user/1234/systemd/units/invocation:claude-sandbox-agent.service, /run/user/1234/systemd/units/invocation:claude-sandbox-credentials.service, /run/user/1234/systemd/units/invocation:claude-sandbox-credproxy.service, /run/user/1234/systemd/units/invocation:claude-sandbox-orchestrator.service, /run/user/1234/systemd/units/invocation:claude-sandbox-plugin-data.service, /run/user/1234/systemd/units/invocation:claude-sandbox-poll.service, /run/user/1234/systemd/units/invocation:claude-sandbox-sandbox.service, /run/user/1234/systemd/units/invocation:claude-sandbox-web.service, user nina: claude-sandbox-agent.service, user nina: claude-sandbox-credentials.service, user nina: claude-sandbox-credproxy.service, user nina: claude-sandbox-orchestrator.service, user nina: claude-sandbox-plugin-data.service, user nina: claude-sandbox-poll.service, user nina: claude-sandbox-sandbox.service, user nina: claude-sandbox-sweep-runs.service, user nina: claude-sandbox-sweep-runs.timer, user nina: claude-sandbox-web.service
+
+=== B. today's three commands: migrate-to-stack.py, install-host.sh, install.sh of the base branch, unchanged
+
+▸ The running sessions
+  This ends 0 running sessions: what their agents have not pushed from /workspace is lost.
+
+▸ What is left running
+
+▸ What the sandbox keeps
+  Copying 0 bytes into the volume claude-sandbox-1234.
+
+▸ The units, the command, the keys and the Docker broker of the version before
+
+▸ Done
+  Removed:
+    claude-sandbox-orchestrator.service
+    claude-sandbox-sweep-runs.timer
+    claude-sandbox-sweep-runs.service
+    claude-sandbox-agent.service
+    claude-sandbox-credentials.service
+    claude-sandbox-credproxy.service
+    claude-sandbox-plugin-data.service
+    claude-sandbox-poll.service
+    /home/nina/.config/claude-sandbox/environment
+    /home/nina/.local/state/claude-sandbox/service.key
+    claude-sandbox-broker.socket
+    claude-sandbox-broker.service
+    /usr/local/lib/claude-sandbox
+    claude-sandbox-web.service
+    claude-sandbox-sandbox.service
+  Left as they were, and read by nothing any more:
+    /home/nina/.local/state/claude-sandbox  (28.7 kB)
+  Once you want nothing out of them any more, this removes them: sudo rm -rf /home/nina/.local/state/claude-sandbox
+  Lingering is on for nina, which the sandbox needs no longer. Where nothing else of yours does, this switches it off: sudo loginctl disable-linger nina
+  Now, in the checkout: sudo ./install-host.sh --user nina
+  and then, as nina: ./install.sh
+
+▸ What you had entered
+  Nothing reads /home/nina/.config/claude-sandbox any more. Once you want nothing out of it, this removes it: rm -rf /home/nina/.config/claude-sandbox
+
+=== units of ours: B. after migrate-to-stack.py
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (438 files looked at in 10 directories)
+  (system: 259 units looked at)
+  (user nina: 58 units looked at)
+  not ours: 0 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: ['nina']
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+=== units of ours: B. today's installation
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service -> /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (479 files looked at in 10 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: claude-sandbox-stack.service: loaded inactive/dead enabled; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 316 units looked at)
+  loaded  user nina: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (user nina: 100 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: ['nina']
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /etc/systemd/system/claude-sandbox-stack.service, /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: claude-sandbox-stack.service, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-sessions.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount, user nina: run-claude\x2dsandbox\x2dstack-agent.mount, user nina: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, user nina: run-claude\x2dsandbox\x2dstack-certificates.mount, user nina: run-claude\x2dsandbox\x2dstack-credentials.mount, user nina: run-claude\x2dsandbox\x2dstack-credproxy.mount, user nina: run-claude\x2dsandbox\x2dstack-data.mount, user nina: run-claude\x2dsandbox\x2dstack-delegation.mount, user nina: run-claude\x2dsandbox\x2dstack-driver.token.mount, user nina: run-claude\x2dsandbox\x2dstack-environment.mount, user nina: run-claude\x2dsandbox\x2dstack-executor.token.mount, user nina: run-claude\x2dsandbox\x2dstack-homes.mount, user nina: run-claude\x2dsandbox\x2dstack-mirrors.mount, user nina: run-claude\x2dsandbox\x2dstack-passwd.mount, user nina: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, user nina: run-claude\x2dsandbox\x2dstack-runs.mount, user nina: run-claude\x2dsandbox\x2dstack-service.key.mount, user nina: run-claude\x2dsandbox\x2dstack-sessions.mount, user nina: run-claude\x2dsandbox\x2dstack-volumes.mount
+PASS  today's stack after a boot, by its unit: active
+
+=== C. to level 2, step by step
+--- 1. the new host part: the broker's new code, no stack unit written any more
+    $ cd / && '/home/nina/sandbox checkout/install-host.sh' --user nina >/dev/null
+    exit 0
+--- 2. the containers that write to the home copies stopped
+    $ docker stop claude-sandbox-agent-1 claude-sandbox-sandbox-1 >/dev/null
+    exit 0
+    root's files, and state/agent/homes to state/homes: moved state/agent/homes to state/homes
+PASS  3. the one command: exit 0 after 17 s
+=== units of ours: C3. the stack runs the level-2 way, nothing removed yet
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service -> /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (478 files looked at in 10 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: claude-sandbox-stack.service: loaded active/exited enabled; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 316 units looked at)
+  loaded  user nina: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (user nina: 100 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: ['nina']
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /etc/systemd/system/claude-sandbox-stack.service, /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: claude-sandbox-stack.service, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-sessions.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount, user nina: run-claude\x2dsandbox\x2dstack-agent.mount, user nina: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, user nina: run-claude\x2dsandbox\x2dstack-certificates.mount, user nina: run-claude\x2dsandbox\x2dstack-credentials.mount, user nina: run-claude\x2dsandbox\x2dstack-credproxy.mount, user nina: run-claude\x2dsandbox\x2dstack-data.mount, user nina: run-claude\x2dsandbox\x2dstack-delegation.mount, user nina: run-claude\x2dsandbox\x2dstack-driver.token.mount, user nina: run-claude\x2dsandbox\x2dstack-environment.mount, user nina: run-claude\x2dsandbox\x2dstack-executor.token.mount, user nina: run-claude\x2dsandbox\x2dstack-homes.mount, user nina: run-claude\x2dsandbox\x2dstack-mirrors.mount, user nina: run-claude\x2dsandbox\x2dstack-passwd.mount, user nina: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, user nina: run-claude\x2dsandbox\x2dstack-runs.mount, user nina: run-claude\x2dsandbox\x2dstack-service.key.mount, user nina: run-claude\x2dsandbox\x2dstack-sessions.mount, user nina: run-claude\x2dsandbox\x2dstack-volumes.mount
+--- 4. the unit: only its file removed, to see what is left then
+    $ cp /etc/systemd/system/claude-sandbox-stack.service /root/; rm /etc/systemd/system/claude-sandbox-stack.service; systemctl daemon-reload
+    exit 0
+=== units of ours: C4. the unit's file alone removed
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service -> /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (478 files looked at in 10 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: claude-sandbox-stack.service: not-found active/exited -; by Id, Names, Description, LoadError
+  loaded  system: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 316 units looked at)
+  loaded  user nina: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (user nina: 100 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: ['nina']
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: claude-sandbox-stack.service, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-sessions.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount, user nina: run-claude\x2dsandbox\x2dstack-agent.mount, user nina: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, user nina: run-claude\x2dsandbox\x2dstack-certificates.mount, user nina: run-claude\x2dsandbox\x2dstack-credentials.mount, user nina: run-claude\x2dsandbox\x2dstack-credproxy.mount, user nina: run-claude\x2dsandbox\x2dstack-data.mount, user nina: run-claude\x2dsandbox\x2dstack-delegation.mount, user nina: run-claude\x2dsandbox\x2dstack-driver.token.mount, user nina: run-claude\x2dsandbox\x2dstack-environment.mount, user nina: run-claude\x2dsandbox\x2dstack-executor.token.mount, user nina: run-claude\x2dsandbox\x2dstack-homes.mount, user nina: run-claude\x2dsandbox\x2dstack-mirrors.mount, user nina: run-claude\x2dsandbox\x2dstack-passwd.mount, user nina: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, user nina: run-claude\x2dsandbox\x2dstack-runs.mount, user nina: run-claude\x2dsandbox\x2dstack-service.key.mount, user nina: run-claude\x2dsandbox\x2dstack-sessions.mount, user nina: run-claude\x2dsandbox\x2dstack-volumes.mount
+--- 5. put back, and as it has to be: disabled and stopped, then the file, then systemd told
+    $ cp /root/claude-sandbox-stack.service /etc/systemd/system/ && systemctl daemon-reload && systemctl disable --now claude-sandbox-stack.service && rm /etc/systemd/system/claude-sandbox-stack.service && systemctl daemon-reload && { systemctl reset-failed claude-sandbox-stack.service 2>/dev/null || true; }
+    exit 0: Removed '/etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service'.
+    the containers after the unit's stop: {"agent": "running healthy", "credentials": "running healthy", "credproxy": "running healthy", "delegation": "running healthy", "jobs": "running healthy", "orchestrator": "running healthy", "plugin-data": "running healthy", "poll": "running healthy", "sandbox": "running healthy", "sweep": "running healthy", "web": "running healthy", "web-server": "running healthy"}
+=== units of ours: C5. the unit gone, the staged mounts still there
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (477 files looked at in 10 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 315 units looked at)
+  loaded  user nina: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (user nina: 100 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: ['nina']
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-sessions.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount, user nina: run-claude\x2dsandbox\x2dstack-agent.mount, user nina: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, user nina: run-claude\x2dsandbox\x2dstack-certificates.mount, user nina: run-claude\x2dsandbox\x2dstack-credentials.mount, user nina: run-claude\x2dsandbox\x2dstack-credproxy.mount, user nina: run-claude\x2dsandbox\x2dstack-data.mount, user nina: run-claude\x2dsandbox\x2dstack-delegation.mount, user nina: run-claude\x2dsandbox\x2dstack-driver.token.mount, user nina: run-claude\x2dsandbox\x2dstack-environment.mount, user nina: run-claude\x2dsandbox\x2dstack-executor.token.mount, user nina: run-claude\x2dsandbox\x2dstack-homes.mount, user nina: run-claude\x2dsandbox\x2dstack-mirrors.mount, user nina: run-claude\x2dsandbox\x2dstack-passwd.mount, user nina: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, user nina: run-claude\x2dsandbox\x2dstack-runs.mount, user nina: run-claude\x2dsandbox\x2dstack-service.key.mount, user nina: run-claude\x2dsandbox\x2dstack-sessions.mount, user nina: run-claude\x2dsandbox\x2dstack-volumes.mount
+--- 6. what was staged: unmounted first, then the directory
+    $ for m in $(findmnt -rno TARGET | grep '^/run/claude-sandbox-stack/' | sort -r); do umount $m || exit 1; done; ! findmnt -rno TARGET | grep '^/run/claude-sandbox-stack/' && rm -r --one-file-system /run/claude-sandbox-stack
+    exit 0
+--- 7. lingering, which migrate-to-stack.py left on and only names: ours to switch off only where nothing else of NAME's needs it
+    $ loginctl disable-linger nina; for i in $(seq 100); do systemctl is-active -q user@1234 || break; sleep 0.1; done; systemctl is-active user@1234 || true
+    exit 0: inactive
+=== units of ours: C7. so far
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (473 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+--- 8. what migrate-to-stack.py leaves of the version before: the stamp of its timer
+    $ rm -f /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer; rmdir --ignore-fail-on-non-empty /home/nina/.local/share/systemd/timers
+    exit 0
+=== units of ours: C8. migrated
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  C8. migrated: only claude-sandbox-broker.socket and claude-sandbox-broker.service
+PASS  what the volume held is there, all healthy
+
+=== D. and on from there
+=== units of ours: while a run is open
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 301 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  while a run is open: only claude-sandbox-broker.socket and claude-sandbox-broker.service
+    units of our names seen for moments while that run started: run-claude\x2dsandbox\x2dbroker-49de0d837aa3a377-1.mount                                              loaded    active     mounted   /run/claude-sandbox-broker/49de0d837aa3a377/1
+run-claude\x2dsandbox\x2dbroker-9cf7f3c0682b19e5-1.mount                                              loaded    active     mounted   /run/claude-sandbox-broker/9cf7f3c0682b19e5/1
+PASS  an update by the one command, the run goes on
+=== units of ours: after an update
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 301 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  after an update: only claude-sandbox-broker.socket and claude-sandbox-broker.service
+PASS  Docker restarted, all healthy
+=== units of ours: after Docker's restart
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  after Docker's restart: only claude-sandbox-broker.socket and claude-sandbox-broker.service
+PASS  booted, all healthy 9 s after
+=== units of ours: after a boot
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 9 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  after a boot: only claude-sandbox-broker.socket and claude-sandbox-broker.service
+
+VERDICT confirmed (existing)

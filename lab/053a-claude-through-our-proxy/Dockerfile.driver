@@ -1,0 +1,11 @@
+# The stock Docker driver of ai-openshell/desktop, tag v0.1.15, source unchanged: no binary of it is
+# published since OpenShell v0.1.13 (https://github.com/ai-openshell/openshell/issues/6705).
+FROM rust:1.99.1-bookworm AS build
+RUN apt-get update -qq && apt-get install -y -qq protobuf-compiler libprotobuf-dev cmake clang pkg-config
+RUN git clone -q https://github.com/ai-openshell/desktop /src && git -C /src checkout -q c56a2d2e4de62136d64264a2d6cf8e2041525326
+ENV CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+RUN cd /src && cargo build --locked --release -j6 -p openshell-driver-docker
+FROM quay.io/ai-openshell/sandbox:0.1.15 AS sandbox
+FROM quay.io/ai-openshell/gateway:0.1.15
+COPY --from=build /src/target/release/openshell-driver-docker /usr/libexec/openshell/openshell-driver-docker
+COPY --from=sandbox /openshell-sandbox /usr/libexec/openshell/openshell-sandbox

@@ -438,6 +438,32 @@ def test_STK_18_it_warns_where_it_takes_another_users_sandbox_away_and_goes_on(h
     assert len(said := replaces(done)) == 1 and "1002" in said[0], f"STK-18: a user that is no more: {done.stderr}"
 
 
+# --- INST-154 ---------------------------------------------------------------------------------------
+
+def test_INST_154_a_first_install_that_was_cut_short_is_made_whole_by_the_next_run(host):
+    """INST-154: on a host with nothing of the sandbox's install-host.sh is killed once it has put its first file, its second and so on in place, so that root's copy of the broker
+    may lack a part of it: the next run goes on, exit status 0, and all is there. On a real host, of an installation that is there: test_stack_docker_restart.py."""
+    host.root()
+    real = os.path.realpath(host.system / "mv")
+    cut = []
+    for n in range(1, 12):
+        for folder in (host.broker, host.compose):
+            shutil.rmtree(folder, ignore_errors=True)
+        for unit in host.units.iterdir():
+            unit.unlink()
+        count = host.tmp / "moved"
+        count.write_text("")
+        host.stub("mv", f'"{real}" "$@" || exit\necho x >>"{count}"\n[ "$(wc -l <"{count}")" != {n} ] || kill -9 $PPID\n')
+        if host.install_host().returncode == 0:
+            break
+        cut.append(sorted(p.name for p in host.broker.iterdir()) if host.broker.exists() else [])
+        (host.stubs / "mv").unlink()
+        done = host.install_host()
+        assert done.returncode == 0, f"INST-154: cut short with {cut[-1]} in {host.broker}: {done.stderr[-1500:]}"
+        assert {"broker.py", "stack.py"} <= {os.path.basename(path) for path in tree(host.broker)}, f"INST-154: cut short with {cut[-1]}"
+    assert [names for names in cut if "broker.py" in names or "stack.py" in names], f"the check itself: it was never cut short between two files: {cut}"
+
+
 # --- SECURITY.md: INST-13, INST-14 -----------------------------------------------------------------
 
 def test_inst_13_install_host_does_not_put_name_in_the_docker_group(host):

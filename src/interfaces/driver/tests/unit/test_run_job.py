@@ -211,7 +211,7 @@ def test_a_run_job_leaves_no_descriptor_open_opened_or_not(sandbox_home, tmp_pat
     sandbox_home.stop()
     for i in range(5):
         job = run_job.RunJob(env, f"0a1b2c-1000000{i}", [], AGENT)
-        with pytest.raises(Die, match="systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-sandbox"):
+        with pytest.raises(Die, match="sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all, sudo journalctl -t claude-sandbox-sandbox"):
             job.open()
         if i % 2:
             job.close()

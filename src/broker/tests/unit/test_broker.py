@@ -32,11 +32,14 @@ class Recorded(broker.Connection):
                           binding=False)
         super().__init__(b, None, ME)
         self.calls, self.streams, self.images, self.bodies = [], [], {"claude-agent:an-agent": AGENTS, **(images or {})}, []
+        self.jobs = None  # the image that the stack's executor runs, by its ID
 
     def run(self, argv):
         self.calls.append(argv)
         if argv[0] == "ps":
             return MINE["Id"] + "\n" if f"label={api.OWNER}={ME}" in argv else ""
+        if argv == ["inspect", "--type", "container", "claude-sandbox-jobs-1"] and self.jobs:
+            return json.dumps([{"Image": self.jobs}])
         if argv[:3] == api.INSPECT_CONTAINERS:
             found = [c for ref in argv[3:] for c in (MINE, THEIRS) if ref in (c["Id"], c["Name"][1:]) or c["Id"].startswith(ref)]
             if len(found) < len(argv[3:]):
@@ -208,9 +211,9 @@ RUNS = {"Id": "sha256:" + "5" * 64, "RepoTags": [f"{api.RUNS_IMAGE}:latest"], "C
 
 
 def runs_own(tmp_path, images, image, kind="run", kept=None, **more):
-    r = Recorded([str(tmp_path)], {api.RUNS_IMAGE: RUNS, RUNS["Id"]: RUNS, **images})
-    r.broker.kept = str(kept or tmp_path / "nothing")
-    r.allow_image = lambda image: r.images[image]  # whichever containers there are of it
+    r = Recorded([str(tmp_path)], {RUNS["Id"]: RUNS, **images})
+    r.broker.kept, r.jobs = str(kept or tmp_path / "nothing"), RUNS["Id"]
+    r.inspected = lambda ids: [{"Image": image} for image in r.images if image.startswith("sha256:")]  # the caller has containers of each
     r.execute("sandbox.create", {"name": "claude-sandbox-run-x", "image": image, "user": f"{ME}:7", "drop_capabilities": True, "labels": {api.KIND: kind}, **more})
     return r.bodies
 
@@ -234,6 +237,15 @@ def test_SEC_110_without_an_image_of_the_runs_no_other_passes_for_it(tmp_path):
     assert Recorded([str(tmp_path)]).runs_image() is None
 
 
+def test_STK_07_a_runs_own_container_is_of_the_image_that_the_stacks_executor_runs_whatever_the_name_leads_to(tmp_path):
+    """Regression: an older image of that name, which a clone had built, or a newer one not yet in use."""
+    other = {**RUNS, "Id": "sha256:" + "7" * 64}
+    [(_, body)] = runs_own(tmp_path, {api.RUNS_IMAGE: other}, api.RUNS_IMAGE)
+    assert body["Image"] == RUNS["Id"]
+    with pytest.raises(broker.Refused, match="of the runs' image"):
+        runs_own(tmp_path, {api.RUNS_IMAGE: other, other["Id"]: other}, other["Id"])
+
+
 @pytest.mark.parametrize("kind", [*api.OWN_KINDS, "project"])
 @pytest.mark.parametrize("store", ["the authorities\n", ""], ids=["a store", "none"])
 def test_STK_40_STK_16_a_runs_own_container_is_handed_its_account_and_the_hosts_authorities_and_no_other_is(tmp_path, kind, store):
@@ -251,7 +263,7 @@ def test_SEC_110_no_image_makes_its_containers_a_runs_own(tmp_path):
     """The kind would be the container's, and nothing of what one of it has to be was looked at."""
     image = {**RUNS, "Config": {"Labels": {**RUNS["Config"]["Labels"], api.KIND: "executor"}}}
     with pytest.raises(broker.Refused, match="by its request alone"):
-        runs_own(tmp_path, {api.RUNS_IMAGE: image}, api.RUNS_IMAGE, labels={})
+        runs_own(tmp_path, {RUNS["Id"]: image}, api.RUNS_IMAGE, labels={})
 
 
 # --- mounts --------------------------------------------------------------------------------------
@@ -281,7 +293,7 @@ def kept(tmp_path):
     return Kept()
 
 
-@pytest.mark.parametrize("place, part", zip(broker.MOUNTED, ("workspaces", "data", "state/sessions", "state/agent/homes", "state/credentials/runs"), strict=True))
+@pytest.mark.parametrize("place, part", zip(broker.MOUNTED, ("workspaces", "data", "state/sessions", "state/homes", "state/credentials/runs"), strict=True))
 def test_SEC_118_a_mount_comes_from_below_the_sandboxs_own_directories_in_the_stacks_volume(kept, place, part):
     (kept.home / place / "x").mkdir(parents=True)  # what lies in the home is nothing to it
     with pytest.raises(broker.Refused, match="No such file") as e:

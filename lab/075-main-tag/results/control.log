@@ -1,0 +1,4 @@
+=== a machine without an image, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always`: exit 0, 62 s, all 12 healthy 2.6 s later
+    0 of 28 commands failed, each of which made the seven services' containers anew
+
+VERDICTS 

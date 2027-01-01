@@ -103,7 +103,7 @@ class Poll:
         auth.chmod(0o600)
         # HOME's environment file as install.sh writes it (INST-88): the daemon's settings directory.
         env = home / ENVIRONMENT
-        env.write_text(f"PATH={os.environ['PATH']}\nSANDBOX_SETTINGS_DIR={self.settings}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")  # the second for a version before step 6.2
+        env.write_text(f"PATH={os.environ['PATH']}\nSANDBOX_SETTINGS_DIR={self.settings}\n{ADDRESSES}={os.environ[ADDRESSES]}\n")
         env.chmod(0o600)
         self.env = {"PATH": os.environ["PATH"], "HOME": str(home), "LANG": "C.UTF-8",
                     "SANDBOX_SETTINGS_DIR": str(self.settings), "TMPDIR": str(tmp)}

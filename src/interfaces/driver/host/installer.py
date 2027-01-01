@@ -362,14 +362,13 @@ class Install:
             self.launchers()
         if systemd:
             step("The sandbox's containers")
-            if not options["images"]:  # a clone (STK-39): the archive says which there are in the registry, and root's program fetches those (STK-05)
-                self.program(STACK, "build", input=json.dumps({"without": self.args.skip}))
+            self.program(STACK, "build", input=json.dumps({"without": self.args.skip}))  # in a clone (STK-39)
             self.program(STACK, "up", input=json.dumps(options))
             self.program(STACK, "ready")
             for flag, value in left_out(told["flags"], self.args.holds, self.repeated):
                 say(f"  {flag} {value}: the last ./install.sh had it and this one had not, so it holds no longer; to have it, give it again.")
         else:  # SVC-05
-            host.warn(COMPONENT, "no systemd here: the sandbox's services need systemd, and no run will start without them.")
+            host.warn(COMPONENT, "no systemd here: the sandbox's services need the Docker broker, which needs systemd, and no run will start without them.")
 
     def given(self) -> dict:
         """What the drivers' flags say about the stack: {option: {"flag", "values"}}."""

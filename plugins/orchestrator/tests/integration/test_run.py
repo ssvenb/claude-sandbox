@@ -35,5 +35,5 @@ def test_without_the_delegation_service_an_orchestrator_does_not_start_and_says_
     """ORC-63, SVC-08: where to look is named."""
     done = run_sh("--group", "test", config={**BASE, "orchestrates": True, "plugins": {"orchestrator": {"enabled": True}}})
     assert done.returncode == 1 and "the delegation service does not answer" in done.stderr
-    assert "sudo journalctl -t claude-sandbox-delegation" in done.stderr and "systemctl status claude-sandbox-stack.service" in done.stderr
+    assert "sudo journalctl -t claude-sandbox-delegation" in done.stderr and "sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all" in done.stderr
     assert calls(done, "run") == []

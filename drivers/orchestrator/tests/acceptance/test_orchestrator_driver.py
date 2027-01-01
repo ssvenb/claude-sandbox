@@ -250,7 +250,7 @@ def read_by_the_driver(opened, settings, home) -> list[str]:
 
 def test_USR_01_USR_19_the_driver_opens_none_of_the_users_files_for_an_orchestrators_tools(apart, tmp_path):
     """USR-01, USR-19: which projects the group has, which roles there are and which of them orchestrate it, and a project's repo, the driver asks the sandbox service for: each tool is
-    answered by what is entered as it is called, and the driver's own process opened and listed nothing in the settings directory of before, nor of what the services keep."""
+    answered by what is entered as it is called, and the driver's own process opened and listed nothing in the settings directory, nor of what the services keep."""
     settings, opened = tmp_path / "settings", Opened(tmp_path / "heard")
     apart.service.start()
     apart.orchestrator.start(**opened.env)

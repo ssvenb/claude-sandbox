@@ -1,0 +1,218 @@
+The docker-init fault at a first start (./install.sh of 0.1.0, images of 0935e14b), container poll, 2026-12-30; the host was left standing. The error as ./install.sh gave it:
+❌ install.sh:  Container claude-sandbox-poll-1 Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "/usr/local/bin/docker-init" to rootfs at "/sbin/docker-init": create mountpoint for /sbin/docker-init mount: make mountpoint "/sbin/docker-init": openat docker-init: no such file or directory 
+ Container claude-sandbox-web-server-1 not started: interrupted by the failure of Container claude-sandbox-poll-1 
+ Container claude-sandbox-plugin-data-1 interrupted by the failure of Container claude-sandbox-poll-1 
+ Container claude-sandbox-delegation-1 interrupted by the failure of Container claude-sandbox-poll-1 
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "/usr/local/bin/docker-init" to rootfs at "/sbin/docker-init": create mountpoint for /sbin/docker-init mount: make mountpoint "/sbin/docker-init": openat docker-init: no such file or directory
+
+$ docker ps -a
+claude-sandbox-web-server-1 Created
+claude-sandbox-web-1 Up 9 minutes (unhealthy)
+claude-sandbox-poll-1 Created
+claude-sandbox-plugin-data-1 Created
+claude-sandbox-delegation-1 Created
+claude-sandbox-credentials-1 Up 9 minutes (healthy)
+claude-sandbox-credproxy-1 Up 9 minutes (healthy)
+claude-sandbox-agent-1 Up 9 minutes (healthy)
+claude-sandbox-sandbox-1 Up 9 minutes (healthy)
+claude-sandbox-orchestrator-1 Up 9 minutes (unhealthy)
+claude-sandbox-sweep-1 Up 9 minutes (healthy)
+claude-sandbox-jobs-1 Up 9 minutes (unhealthy)
+$ docker inspect: state, driver
+{"Status":"created","Running":false,"Paused":false,"Restarting":false,"OOMKilled":false,"Dead":false,"Pid":0,"ExitCode":127,"Error":"failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting \"/usr/local/bin/docker-init\" to rootfs at \"/sbin/docker-init\": create mountpoint for /sbin/docker-init mount: make mountpoint \"/sbin/docker-init\": openat docker-init: no such file or directory","StartedAt":"0001-01-01T00:00:00Z","FinishedAt":"0001-01-01T00:00:00Z"} {"Data":{"ID":"847c861e7802244aa58ab47b1fa8392c84aa0f7b501e985666ce016ab1cdc980","LowerDir":"/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff:/var/lib/docker/overlay2/ed5b087700fcb4b547fc722f3f054a09a78baeb089fa3166e26e77818d5fae6f/diff:/var/lib/docker/overlay2/bfeb24d918aa576ccb5c7c020bba897e509b0d9dd44ccf712aa3c0f465d4e25b/diff:/var/lib/docker/overlay2/9470f4bdc68e11392f13b5d170f9737ba6c7bdeee4b0df190eb8c01738570dbd/diff:/var/lib/docker/overlay2/dede21cec935ddcd377846901437e9e7432d86a02c736f79392e2c18174b0ad4/diff:/var/lib/docker/overlay2/e22a6d47b226f3010312aa755d3e03899371cb622033b09bf0c46c43c728f536/diff:/var/lib/docker/overlay2/16c15b3f65b4822adf78c27d3612aa4855b131ba87bcdd9642c8d982b307139a/diff:/var/lib/docker/overlay2/7f58d0008d54bcf3901f658c37be7160411ceab0f9dd80e9ee801bce00f33272/diff:/var/lib/docker/overlay2/6912db9c923104f394c22e8921eca5956b553856e6b2f914fd8e9f1482ddc442/diff:/var/lib/docker/overlay2/71bd77948806668da9f28a216dd6e6e99f9ca1d5cde8792be5d71e0103892180/diff:/var/lib/docker/overlay2/c329e8d120605b38ddda9902b59b3d51f6b7a305cde965712dc233689abaea79/diff:/var/lib/docker/overlay2/4b82833b9e5cdacae70ed3778c6c1e91d404289a1eedf8aaf1baa5aa93b21f05/diff","MergedDir":"/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27/merged","UpperDir":"/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27/diff","WorkDir":"/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27/work"},"Name":"overlay2"}
+$ the same of agent, which started
+{"Data":{"ID":"d95acb48409de770f9af9efd7bd1e1e7207e167015da58b0607dbdfe8fe87425","LowerDir":"/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff:/var/lib/docker/overlay2/ed5b087700fcb4b547fc722f3f054a09a78baeb089fa3166e26e77818d5fae6f/diff:/var/lib/docker/overlay2/bfeb24d918aa576ccb5c7c020bba897e509b0d9dd44ccf712aa3c0f465d4e25b/diff:/var/lib/docker/overlay2/9470f4bdc68e11392f13b5d170f9737ba6c7bdeee4b0df190eb8c01738570dbd/diff:/var/lib/docker/overlay2/dede21cec935ddcd377846901437e9e7432d86a02c736f79392e2c18174b0ad4/diff:/var/lib/docker/overlay2/e22a6d47b226f3010312aa755d3e03899371cb622033b09bf0c46c43c728f536/diff:/var/lib/docker/overlay2/16c15b3f65b4822adf78c27d3612aa4855b131ba87bcdd9642c8d982b307139a/diff:/var/lib/docker/overlay2/7f58d0008d54bcf3901f658c37be7160411ceab0f9dd80e9ee801bce00f33272/diff:/var/lib/docker/overlay2/6912db9c923104f394c22e8921eca5956b553856e6b2f914fd8e9f1482ddc442/diff:/var/lib/docker/overlay2/71bd77948806668da9f28a216dd6e6e99f9ca1d5cde8792be5d71e0103892180/diff:/var/lib/docker/overlay2/c329e8d120605b38ddda9902b59b3d51f6b7a305cde965712dc233689abaea79/diff:/var/lib/docker/overlay2/4b82833b9e5cdacae70ed3778c6c1e91d404289a1eedf8aaf1baa5aa93b21f05/diff","MergedDir":"/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/merged","UpperDir":"/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff","WorkDir":"/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/work"},"Name":"overlay2"}
+$ upper and work of claude-sandbox-poll-1
+/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27/diff:
+total 8
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 .
+drwx--x--- 5 root root 4096 Dec 30 17:17 ..
+
+/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27/work:
+total 12
+drwx------ 3 root root 4096 Dec 30 17:17 .
+drwx--x--- 5 root root 4096 Dec 30 17:17 ..
+d--------- 2 root root 4096 Dec 30 17:17 work
+
+/var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27/work/work:
+total 8
+d--------- 2 root root 4096 Dec 30 17:17 .
+drwx------ 3 root root 4096 Dec 30 17:17 ..
+init layer:
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/.dockerenv
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/dev
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/dev/console
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/dev/pts
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/dev/shm
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/etc
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/etc/hostname
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/etc/hosts
+lrwxrwxrwx 1 root root   12 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/etc/mtab -> /proc/mounts
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/a97acc50d101c0244669b63bd7b3dd02798f63ee1f1adfa344774259e4a31d27-init/diff/etc/resolv.conf
+$ upper and work of claude-sandbox-agent-1
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff:
+total 24
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 .
+drwx--x--- 5 root root 4096 Dec 30 17:17 ..
+drwxr-xr-x 3 root root 4096 Dec 29 14:21 home
+drwxr-xr-x 3 root root 4096 Dec 18 00:00 usr
+
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff/home:
+total 16
+drwxr-xr-x 3 root root 4096 Dec 29 14:21 .
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 ..
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 sandbox
+
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff/home/sandbox:
+total 16
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 .
+drwxr-xr-x 3 root root 4096 Dec 29 14:21 ..
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 .local
+
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff/home/sandbox/.local:
+total 12
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 .
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 ..
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 state
+
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff/home/sandbox/.local/state:
+total 12
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 .
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 ..
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 claude-sandbox
+
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff/home/sandbox/.local/state/claude-sandbox:
+total 8
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 .
+drwxr-xr-x 3 root root 4096 Dec 30 17:17 ..
+
+/var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1/diff/usr:
+total 16
+drwxr-xr-x 3 root root 4096 Dec 18 00:00 .
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 ..
+init layer:
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/.dockerenv
+drwxr-xr-x 4 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/dev
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/dev/console
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/dev/pts
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/dev/shm
+drwxr-xr-x 2 root root 4096 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/etc
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/etc/hostname
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/etc/hosts
+lrwxrwxrwx 1 root root   12 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/etc/mtab -> /proc/mounts
+-rwxr-xr-x 1 root root    0 Dec 30 17:17 /var/lib/docker/overlay2/6c09b5d01b853400579a9037e94d25581043351864d33f8e2f6c229ce4f153c1-init/diff/etc/resolv.conf
+$ /sbin in each lower layer of claude-sandbox-poll-1
+drwxr-xr-x 2 root root 4096 Dec 29 14:21 /var/lib/docker/overlay2/c329e8d120605b38ddda9902b59b3d51f6b7a305cde965712dc233689abaea79/diff/usr/sbin
+lrwxrwxrwx 1 root root    8 Nov  8 20:20 /var/lib/docker/overlay2/4b82833b9e5cdacae70ed3778c6c1e91d404289a1eedf8aaf1baa5aa93b21f05/diff/sbin -> usr/sbin
+drwxr-xr-x 2 root root 4096 Dec 18 00:00 /var/lib/docker/overlay2/4b82833b9e5cdacae70ed3778c6c1e91d404289a1eedf8aaf1baa5aa93b21f05/diff/usr/sbin
+$ kernel and dockerd
+Dec 30 17:17:05.013721 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:05+00:00 WARNING job executor: taking the poll service's jobs failed: the poll service does not answer at poll:17816 (No address associated with hostname): see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-poll; it tries again
+Dec 30 17:17:05.013738 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:05+00:00 WARNING job executor: taking the sandbox service's jobs failed: the sandbox service does not answer at sandbox:17810 (No address associated with hostname): see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-sandbox; it tries again
+Dec 30 17:17:05.019593 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:05+00:00 WARNING job executor: taking the agent service's jobs failed: the agent service does not answer at agent:17811 (No address associated with hostname): see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-agent; it tries again
+Dec 30 17:17:06.032152 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:06+00:00 WARNING job executor: taking the sandbox service's jobs failed: the sandbox service does not answer at sandbox:17810 (Connection refused): see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-sandbox; it tries again
+Dec 30 17:17:06.347391 box claude-sandbox-sandbox[1103]: 2026-12-30T17:17:06+00:00 INFO sandbox service: serving (version 0935e14b0dca), at 127.0.0.1:17810
+Dec 30 17:17:06.546417 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:06+00:00 INFO job executor: taking the sandbox service's jobs succeeded after failing for 2 s: connected
+Dec 30 17:17:07.039374 box claude-sandbox-credproxy[1103]: 2026-12-30T17:17:07+00:00 INFO credential proxy: serving (version 0935e14b0dca), at 127.0.0.1:17814
+Dec 30 17:17:07.044132 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:07+00:00 INFO job executor: taking the credproxy service's jobs succeeded after failing for 2 s: connected
+Dec 30 17:17:07.695046 box claude-sandbox-orchestrator[1103]: 2026-12-30T17:17:07+00:00 WARNING orchestrator driver: connecting to the delegation service failed: the delegation service does not answer at delegation:17815 (No address associated with hostname): see systemctl status claude-sandbox-stack.service, sudo journalctl -t claude-sandbox-delegation; tried again every 1 s, and no event is delivered meanwhile
+Dec 30 17:17:08.492015 box claude-sandbox-sweep[1103]: 2026-12-30T17:17:08+00:00 INFO sweep: sweeps the kept runs once an hour, and when it is asked to
+Dec 30 17:17:10.019198 box claude-sandbox-web[1103]: 2026-12-30T17:17:10+00:00 INFO web UI server: serves the web server (10.213.255.224/28, eth1, port 8787)
+Dec 30 17:17:10.518880 box claude-sandbox-credentials[1103]: 2026-12-30T17:17:10+00:00 INFO credentials: serving (version 0935e14b0dca), at 127.0.0.1:17812
+Dec 30 17:17:10.626074 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:10+00:00 INFO job executor: taking the credentials service's jobs succeeded after failing for 6 s: connected
+Dec 30 17:17:11.505709 box claude-sandbox-agent[1103]: 2026-12-30T17:17:11+00:00 INFO agent service: serving (version 0935e14b0dca), at 127.0.0.1:17811
+Dec 30 17:17:11.657859 box claude-sandbox-jobs[1103]: 2026-12-30T17:17:11+00:00 INFO job executor: taking the agent service's jobs succeeded after failing for 7 s: connected
+Dec 30 17:17:11.840290 box dockerd[1103]: time="2026-12-30T17:17:11.840171574Z" level=error msg="failed to delete task" error="rpc error: code = NotFound desc = container not created: not found" id=847c861e7802244aa58ab47b1fa8392c84aa0f7b501e985666ce016ab1cdc980 spanID=d087540e1a1d5455 traceID=22589e6c1e1dcf41e4a8ecdb77b4228a
+Dec 30 17:17:11.887115 box dockerd[1103]: time="2026-12-30T17:17:11.881196582Z" level=warning msg="warnings while cleaning up dead shim" id=847c861e7802244aa58ab47b1fa8392c84aa0f7b501e985666ce016ab1cdc980 namespace=moby spanID=d087540e1a1d5455 traceID=22589e6c1e1dcf41e4a8ecdb77b4228a warnings="time=\"2026-12-30T17:17:11Z\" level=warning msg=\"failed to read init pid file\" error=\"open /run/docker/containerd/daemon/io.containerd.runtime.v2.task/moby/847c861e7802244aa58ab47b1fa8392c84aa0f7b501e985666ce016ab1cdc980/init.pid: no such file or directory\" runtime=io.containerd.runc.v2\n"
+Dec 30 17:17:11.887115 box dockerd[1103]: time="2026-12-30T17:17:11.885331026Z" level=error msg="copy shim log" error="read /proc/self/fd/160: file already closed" namespace=moby spanID=d087540e1a1d5455 traceID=22589e6c1e1dcf41e4a8ecdb77b4228a
+Dec 30 17:17:11.887357 box dockerd[1103]: time="2026-12-30T17:17:11.887170901Z" level=error msg="copy stream failed" error="reading from a closed fifo" stream=stdout
+Dec 30 17:17:11.891757 box dockerd[1103]: time="2026-12-30T17:17:11.890770487Z" level=error msg="copy stream failed" error="reading from a closed fifo" stream=stderr
+6.8.0-163-generic
+/dev/sda1       193G  117G   77G  61% /var/lib/docker
+/dev/sda1      26083328 1967215 24116113    8% /var/lib/docker
+
+$ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d   (the first thing tried, 10 minutes after the fault)
+Wed Dec 30 17:26:36 UTC 2026
+ Container claude-sandbox-credproxy-1 Running 
+ Container claude-sandbox-jobs-1 Running 
+ Container claude-sandbox-sweep-1 Running 
+ Container claude-sandbox-agent-1 Running 
+ Container claude-sandbox-sandbox-1 Running 
+ Container claude-sandbox-credentials-1 Running 
+ Container claude-sandbox-orchestrator-1 Running 
+ Container claude-sandbox-web-1 Running 
+ Container claude-sandbox-delegation-1 Starting 
+ Container claude-sandbox-plugin-data-1 Starting 
+ Container claude-sandbox-poll-1 Starting 
+ Container claude-sandbox-delegation-1 Started 
+ Container claude-sandbox-plugin-data-1 Started 
+ Container claude-sandbox-poll-1 Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "/usr/local/bin/docker-init" to rootfs at "/sbin/docker-init": create mountpoint for /sbin/docker-init mount: make mountpoint "/sbin/docker-init": openat docker-init: no such file or directory 
+ Container claude-sandbox-web-server-1 not started: interrupted by the failure of Container claude-sandbox-poll-1 
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error mounting "/usr/local/bin/docker-init" to rootfs at "/sbin/docker-init": create mountpoint for /sbin/docker-init mount: make mountpoint "/sbin/docker-init": openat docker-init: no such file or directory
+exit 1
+claude-sandbox-web-server-1 Created
+claude-sandbox-web-1 Up 9 minutes (unhealthy)
+claude-sandbox-poll-1 Created
+claude-sandbox-plugin-data-1 Up 8 seconds (healthy)
+claude-sandbox-delegation-1 Up 9 seconds (healthy)
+claude-sandbox-credentials-1 Up 9 minutes (healthy)
+claude-sandbox-credproxy-1 Up 9 minutes (healthy)
+claude-sandbox-agent-1 Up 9 minutes (healthy)
+claude-sandbox-sandbox-1 Up 9 minutes (healthy)
+claude-sandbox-orchestrator-1 Up 9 minutes (unhealthy)
+claude-sandbox-sweep-1 Up 9 minutes (healthy)
+claude-sandbox-jobs-1 Up 9 minutes (unhealthy)
+containers with another ID than before:
+claude-sandbox-web-server-1 Created
+claude-sandbox-web-1 Up 10 minutes (unhealthy)
+claude-sandbox-poll-1 Created
+claude-sandbox-plugin-data-1 Up 38 seconds (healthy)
+claude-sandbox-delegation-1 Up 39 seconds (healthy)
+claude-sandbox-credentials-1 Up 10 minutes (healthy)
+claude-sandbox-credproxy-1 Up 10 minutes (healthy)
+claude-sandbox-agent-1 Up 10 minutes (healthy)
+claude-sandbox-sandbox-1 Up 10 minutes (healthy)
+claude-sandbox-orchestrator-1 Up 10 minutes (unhealthy)
+claude-sandbox-sweep-1 Up 10 minutes (healthy)
+claude-sandbox-jobs-1 Up 10 minutes (unhealthy)
+
+# by hand: the same layers mounted, and an empty file made at /usr/sbin/docker-init, as runc does. t: this container's lower layers with a new writable one; a: agent's (it started); o: this container's own writable layer
+poll lower:  l/CO66TWTLGNUJD64P4XZXTGFNJZ:l/BO3ILREO5AFPK3EAYLQMTQLWZO:l/KMKVWCEIYP3SJJBFGJ3JU6OUAD:l/DVIF2IOQZGXRIXHHWG4R4ZQAYU:l/AHCCHEEQF6JR337JQYEAFB4AZM:l/QUNYWGTIXCK2JJYG42CORY444K:l/MGRD3XETD2AME67R7K2XT2Z2Z7:l/PT4E634C2W6LB3OPKJC5SCYQLV:l/BK6G3VIF3B7REGI2D53DLADULG:l/5SIQQY7NAUNBOEDL4EAI5WZ4V5:l/T6X227KTAC3TOKX5BD2O2JFZAK:l/RDUMGYMYBECODBQKDBJO3SILQW
+agent lower: l/L3OGBPNESTG7TAEJZ4AKCBRNXL:l/BO3ILREO5AFPK3EAYLQMTQLWZO:l/KMKVWCEIYP3SJJBFGJ3JU6OUAD:l/DVIF2IOQZGXRIXHHWG4R4ZQAYU:l/AHCCHEEQF6JR337JQYEAFB4AZM:l/QUNYWGTIXCK2JJYG42CORY444K:l/MGRD3XETD2AME67R7K2XT2Z2Z7:l/PT4E634C2W6LB3OPKJC5SCYQLV:l/BK6G3VIF3B7REGI2D53DLADULG:l/5SIQQY7NAUNBOEDL4EAI5WZ4V5:l/T6X227KTAC3TOKX5BD2O2JFZAK:l/RDUMGYMYBECODBQKDBJO3SILQW
+mount: /tmp/m: permission denied.
+       dmesg(1) may have more information after failed mount system call.
+mount: /tmp/m: permission denied.
+       dmesg(1) may have more information after failed mount system call.
+mount: /tmp/m: permission denied.
+       dmesg(1) may have more information after failed mount system call.
+mount: /tmp/m: permission denied.
+       dmesg(1) may have more information after failed mount system call.
+$ docker start of it, three times
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: 
+failed to start containers: claude-sandbox-poll-1
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: 
+failed to start containers: claude-sandbox-poll-1
+Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: 
+failed to start containers: claude-sandbox-poll-1
+$ docker rm -f claude-sandbox-poll-1, and the command
+claude-sandbox-poll-1
+ Container claude-sandbox-poll-1 Creating 
+ Container claude-sandbox-poll-1 Created 
+ Container claude-sandbox-poll-1 Starting 
+ Container claude-sandbox-poll-1 Started 
+ Container claude-sandbox-web-server-1 Starting 
+ Container claude-sandbox-web-server-1 Started 
+exit 0
+claude-sandbox-poll-1 Up 36 seconds (healthy)
+claude-sandbox-web-server-1 Up 35 seconds (healthy)
+claude-sandbox-web-1 Up 10 minutes (healthy)
+claude-sandbox-plugin-data-1 Up About a minute (healthy)
+claude-sandbox-delegation-1 Up About a minute (healthy)
+claude-sandbox-credentials-1 Up 10 minutes (healthy)
+claude-sandbox-credproxy-1 Up 10 minutes (healthy)
+claude-sandbox-agent-1 Up 10 minutes (healthy)
+claude-sandbox-sandbox-1 Up 10 minutes (healthy)
+claude-sandbox-orchestrator-1 Up 10 minutes (healthy)
+claude-sandbox-sweep-1 Up 10 minutes (healthy)
+claude-sandbox-jobs-1 Up 11 minutes (healthy)

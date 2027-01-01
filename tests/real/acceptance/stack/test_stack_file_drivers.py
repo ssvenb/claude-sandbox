@@ -51,13 +51,16 @@ JOINED = {
 
 
 def installed(host, webs: dict, second: dict | None):
-    """install-host.sh run from a checkout with these two drivers: (how it ended, the compose file as it wrote it, None: there is none)."""
+    """install-host.sh run from a checkout with these two drivers: (how it ended, the compose file's template as it was rendered, which has the sign-in too (ARCHITECTURE.md, The stack: beside root's stack.py), None: no compose file was written)."""
     host.root()
     root = host.checkout(web=(webs, {}), **({"zebra": (second, {})} if second else {}))
     (root / "src").unlink()  # a link to this checkout's, whose drivers root's program would take
     shutil.copytree(REPO / "src", root / "src", ignore=shutil.ignore_patterns("tests", "__pycache__"))
     done, file = host.install_host("--network-range", "10.77.0.0/16", root=root), host.compose / "compose.yml"
-    return done, yaml.safe_load(file.read_text()) if file.is_file() else None
+    if not file.is_file():
+        return done, None
+    [rendered] = [p for p in host.broker.glob("*.yml") if "\nservices:\n" in p.read_text()] or [file]
+    return done, yaml.safe_load(rendered.read_text())
 
 
 def test_CMP_14_NET_10_a_second_driver_with_names_of_its_own_is_beside_the_web_ui_and_on_none_of_its_networks(host):

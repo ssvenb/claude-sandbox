@@ -1,0 +1,18 @@
+=== 1. published by `docker compose publish -y` of Compose 5.8.1, no terminal, by `ci`, who has the registry's one login (release.py)
+    sha256:528bac3f844e5ccbc3802982eb5836e7470750a22ac1e156d978ec4ef4ad9694
+    artifact type application/vnd.docker.compose.project, layers [('application/vnd.docker.compose.file+yaml', 15110)]
+PASS  without the login nobody publishes: push access denied, repository does not exist or may require authorization: authorization failed: no basic auth credentials
+
+=== 2. root on another machine, without a login and without a terminal
+    root's docker login: cat: /root/.docker/config.json: No such file or directory
+PASS  exit 0 after 28 s, nothing asked: []
+
+=== 3. ghcr.io itself, without a login: Compose reads a manifest of our public package there, and says only that it is no compose file
+    exit 1: ghcr.io/ssvenb/claude-sandbox-services:main is not a compose project OCI artifact, but
+PASS  no login is asked for
+
+=== 4. the guard: a release that needs a newer host part (HOST_PART_2)
+    exit 1: error while interpolating x-host-part: required variable CLAUDE_SANDBOX_HOST_PART_2 is missing a value: this release needs a newer host part: run install-host.sh of its archive
+PASS  it says so, and nothing is touched
+
+VERDICT what could be run here holds; UNTESTED: a workflow's GITHUB_TOKEN publishing to ghcr.io

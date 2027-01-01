@@ -1,0 +1,17 @@
+=== a machine without an image, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always`: exit 0, 62 s, all 12 healthy 1.5 s later
+    on this machine alone, registry.lab (172.18.0.4) is cut off by the firewall; `main` of services has moved
+
+=== (d) the registry refuses the connection: exit 1 after 1 s
+      Error response from daemon: Get "https://registry.lab/v2/": dial tcp 172.18.0.4:443: connect: connection refused
+PASS  the command fails and says why; every container of the stack and the run goes on untouched
+
+=== (d) the registry answers nothing (packets dropped): exit 1 after 16 s
+      Error response from daemon: Get "https://registry.lab/v2/": context deadline exceeded
+PASS  the command fails and says why; every container of the stack and the run goes on untouched
+
+=== (d) one image of the four is not to be had, another has moved: exit 1, 2 s
+      Error response from daemon: manifest for registry.lab/t050away/claude-sandbox-web-server:main not found: manifest unknown: manifest unknown
+PASS  no container is touched; `main` of services leads on this machine to: first
+    the same command without --pull then: exit 0, made anew: none
+
+VERDICTS (d) confirmed

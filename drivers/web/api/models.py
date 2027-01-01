@@ -186,7 +186,7 @@ class PluginSuggestions(RootModel[Dict[str, Any]]):
 
 class ServerInfo(Shape):
     commit: str = Field(description='The commit the server runs; "unknown" where nothing says')
-    update: List[str] = Field(description="The commands that update it, run in the checkout in this order")
+    update: List[str] = Field(description="The commands that update it, in this order, each under a line that says what it is for where there is more than one way")
 
 
 class PluginResult(Shape):

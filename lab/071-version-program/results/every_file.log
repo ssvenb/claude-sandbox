@@ -1,0 +1,6 @@
+=== every_file: decide() for a change of each file of the repository alone, against page 10's list written down here once more, and against what the archive and the images have by the product's own code
+PASS  2062 files: {'a minor': 39, 'a bugfix': 442, 'none': 1581}; wrong: none
+    files of tests or specifications that an image or the archive has: none
+    (16 s)
+
+VERDICTS (each file alone) confirmed

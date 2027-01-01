@@ -110,7 +110,7 @@ def test_SBX_34_JOB_12_a_run_whose_executor_is_killed_has_no_job_any_more_and_it
 
 @pytest.mark.parametrize("how", ["killed while the service was away", "the machine booted"])
 def test_SBX_34_WEB_37_a_container_that_ended_while_the_service_was_away_is_taken_so_as_it_is_back(stack, how):
-    """SBX-34, WEB-37, SBX-33, STK-03: a run's container ends while the sandbox service is stopped, or as the machine is booted anew: once the service is back the session is over and `lost`, for the web UI to resume; nothing of its containers, networks and secrets is left; and resumed it runs."""
+    """SBX-34, WEB-37, SBX-33, STK-46: a run's container ends while the sandbox service is stopped, or as the machine is booted anew: once the service is back the session is over and `lost`, for the web UI to resume; nothing of its containers, networks and secrets is left; and resumed it runs."""
     s = stack.runs.start().up()
     if how == "the machine booted":
         stack.reboot()

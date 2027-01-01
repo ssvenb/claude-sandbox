@@ -1,0 +1,223 @@
+=== a first installation of 0.1.0. sudo ./install-host.sh --user nina: exit 0, 2 s; containers of the stack: 0; it says: ✓ not brought up yet: ./install.sh does it
+=== units of ours: after the first install-host.sh
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (436 files looked at in 6 directories)
+  loaded  system: claude-sandbox-broker.service: loaded inactive/dead static; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: claude-sandbox-broker.socket: loaded active/listening enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 257 units looked at)
+  not ours: 0 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+    ./install.sh: exit 0, 24 s; all 12 healthy 0.3 s later; images: ['0.1.0']
+total 24
+-rw-r--r-- 1 root root    69 Dec 30 17:04 compose.yml
+-rw------- 1 root root   887 Dec 30 17:05 options.yml
+-rw-r--r-- 1 root root 14065 Dec 30 17:04 stack.yml
+name: claude-sandbox
+include:
+  - path: [./stack.yml, ./options.yml]
+12:  pull_policy: always
+28:  image: registry.lab/t066/claude-sandbox-services:0.1
+152:    image: registry.lab/t066/claude-sandbox-runs:0.1
+168:    image: registry.lab/t066/claude-sandbox-drivers:0.1
+178:    image: registry.lab/t066/claude-sandbox-drivers:0.1
+189:    image: registry.lab/t066/claude-sandbox-drivers:0.1
+201:    image: registry.lab/t066/claude-sandbox-web-server:0.1
+210:    image: "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048"
+211:    pull_policy: "missing"
+
+
+=== 0.1.1 by the command: exit 0, 7.6 s, all 12 healthy 1.3 s later
+    made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'plugin-data', 'poll', 'sandbox']; started again besides: none; images: {'agent': '0.1.1', 'credentials': '0.1.1', 'credproxy': '0.1.1', 'delegation': '0.1.1', 'jobs': '0.1.0', 'orchestrator': '0.1.0', 'plugin-data': '0.1.1', 'poll': '0.1.1', 'sandbox': '0.1.1', 'sweep': '0.1.0', 'web': '0.1.0', 'web-server': '0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: no answer for 2.1 s (from 0.8 s on)
+    sandbox: ended at 0.9 s, its next started at 2.4 s (1.5 s down), healthy at 3.6 s
+    poll: ended at 1.4 s, its next started at 5.0 s (3.6 s down), healthy at 6.2 s
+    plugin-data: ended at 1.4 s, its next started at 7.6 s (6.1 s down), healthy at 8.7 s
+    delegation: ended at 1.5 s, its next started at 3.1 s (1.7 s down), healthy at 4.4 s
+    agent: ended at 1.5 s, its next started at 4.0 s (2.5 s down), healthy at 5.4 s
+    credentials: ended at 1.5 s, its next started at 5.9 s (4.4 s down), healthy at 7.1 s
+    credproxy: ended at 1.6 s, its next started at 6.7 s (5.2 s down), healthy at 7.9 s
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 35, each once, prompt 1 answered, still open
+PASS  0.1.1 by the command: only what differs is made anew, and the run goes on
+=== units of ours: 0.1.1 by the command
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== 0.2.0: sudo claude-sandbox-0.2.0/install-host.sh --user nina, alone: exit 0, 15.2 s, all 12 healthy 1.4 s later
+    made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'orchestrator', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web', 'web-server']; started again besides: none; images: {'agent': '0.2.0', 'credentials': '0.2.0', 'credproxy': '0.2.0', 'delegation': '0.2.0', 'jobs': '0.1.0', 'orchestrator': '0.1.0', 'plugin-data': '0.2.0', 'poll': '0.2.0', 'sandbox': '0.2.0', 'sweep': '0.1.0', 'web': '0.1.0', 'web-server': '0.1.0'}
+    the web UI's pages: no answer for 10.8 s (from 4.4 s on)
+    the web UI's API: no answer for 13.2 s (from 2.0 s on)
+    sweep: ended at 2.2 s, its next started at 10.9 s (8.7 s down), healthy at 12.1 s
+    jobs: ended at 2.2 s, its next started at 5.3 s (3.1 s down), healthy at 15.4 s
+    orchestrator: ended at 2.3 s, its next started at 6.1 s (3.8 s down), healthy at 15.1 s
+    web: ended at 2.4 s, its next started at 9.9 s (7.5 s down), healthy at 11.2 s
+    sandbox: ended at 2.4 s, its next started at 6.9 s (4.6 s down), healthy at 8.4 s
+    plugin-data: ended at 3.0 s, its next started at 13.4 s (10.4 s down), healthy at 14.6 s
+    poll: ended at 3.0 s, its next started at 7.7 s (4.7 s down), healthy at 9.0 s
+    credentials: ended at 3.1 s, its next started at 8.8 s (5.7 s down), healthy at 10.0 s
+    delegation: ended at 3.1 s, its next started at 12.6 s (9.5 s down), healthy at 13.8 s
+    credproxy: ended at 3.1 s, its next started at 14.1 s (11.0 s down), healthy at 15.3 s
+    agent: ended at 3.1 s, its next started at 11.7 s (8.6 s down), healthy at 12.9 s
+    web-server: ended at 4.5 s, its next started at 15.2 s (10.7 s down), healthy at 16.3 s
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 127, each once, prompt 2 answered, still open
+PASS  0.2.0: sudo claude-sandbox-0.2.0/install-host.sh --user nina, alone: only what differs is made anew, and the run goes on
+=== units of ours: 0.2.0: sudo claude-sandbox-0.2.0/install-host.sh --user nina, alone
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+    its last lines:
+       Container claude-sandbox-plugin-data-1 Starting 
+       Container claude-sandbox-credproxy-1 Starting 
+       Container claude-sandbox-poll-1 Started 
+       Container claude-sandbox-credentials-1 Started 
+       Container claude-sandbox-web-1 Started 
+       Container claude-sandbox-sweep-1 Started 
+       Container claude-sandbox-agent-1 Started 
+       Container claude-sandbox-delegation-1 Started 
+       Container claude-sandbox-plugin-data-1 Started 
+       Container claude-sandbox-credproxy-1 Started 
+       Container claude-sandbox-web-server-1 Starting 
+       Container claude-sandbox-web-server-1 Started
+PASS  the new file is in effect: `jobs` has the variable that 0.2 brings
+PASS  install.sh's options hold on: the web UI is published where it was
+
+=== the same install-host.sh again: exit 0, 1.8 s, all 12 healthy 0.3 s later
+    made anew: none; started again besides: none; images: {'agent': '0.2.0', 'credentials': '0.2.0', 'credproxy': '0.2.0', 'delegation': '0.2.0', 'jobs': '0.1.0', 'orchestrator': '0.1.0', 'plugin-data': '0.2.0', 'poll': '0.2.0', 'sandbox': '0.2.0', 'sweep': '0.1.0', 'web': '0.1.0', 'web-server': '0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: answered throughout
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 191, each once, prompt 3 answered, still open
+PASS  the same install-host.sh again: only what differs is made anew, and the run goes on
+=== units of ours: the same install-host.sh again
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== ./install.sh of 0.2.0, for run.sh: exit 0, 2.4 s, all 12 healthy 0.3 s later
+    made anew: none; started again besides: none; images: {'agent': '0.2.0', 'credentials': '0.2.0', 'credproxy': '0.2.0', 'delegation': '0.2.0', 'jobs': '0.1.0', 'orchestrator': '0.1.0', 'plugin-data': '0.2.0', 'poll': '0.2.0', 'sandbox': '0.2.0', 'sweep': '0.1.0', 'web': '0.1.0', 'web-server': '0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: answered throughout
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 251, each once, prompt 4 answered, still open
+PASS  ./install.sh of 0.2.0, for run.sh: only what differs is made anew, and the run goes on
+=== units of ours: ./install.sh of 0.2.0, for run.sh
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== 0.1.2 is out, all four images others, and the command: exit 0, 0.4 s, all 12 healthy 0.3 s later
+    made anew: none; started again besides: none; images: {'agent': '0.2.0', 'credentials': '0.2.0', 'credproxy': '0.2.0', 'delegation': '0.2.0', 'jobs': '0.1.0', 'orchestrator': '0.1.0', 'plugin-data': '0.2.0', 'poll': '0.2.0', 'sandbox': '0.2.0', 'sweep': '0.1.0', 'web': '0.1.0', 'web-server': '0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: answered throughout
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 301, each once, prompt 5 answered, still open
+PASS  0.1.2 is out, all four images others, and the command: only what differs is made anew, and the run goes on
+=== units of ours: 0.1.2 is out, all four images others, and the command
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== 0.2.1 is out and the command: exit 0, 2.7 s, all 12 healthy 1.9 s later
+    made anew: ['orchestrator', 'sweep', 'web']; started again besides: none; images: {'agent': '0.2.0', 'credentials': '0.2.0', 'credproxy': '0.2.0', 'delegation': '0.2.0', 'jobs': '0.1.0', 'orchestrator': '0.2.1', 'plugin-data': '0.2.0', 'poll': '0.2.0', 'sandbox': '0.2.0', 'sweep': '0.2.1', 'web': '0.2.1', 'web-server': '0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: no answer for 1.4 s (from 0.6 s on)
+    sweep: ended at 0.6 s, its next started at 2.7 s (2.1 s down), healthy at 3.8 s
+    orchestrator: ended at 0.7 s, its next started at 2.1 s (1.5 s down), healthy at 4.3 s
+    web: ended at 0.8 s, its next started at 1.6 s (0.7 s down), healthy at 2.6 s
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 357, each once, prompt 6 answered, still open
+PASS  0.2.1 is out and the command: only what differs is made anew, and the run goes on
+=== units of ours: 0.2.1 is out and the command
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== back: install-host.sh of the 0.1.0 archive: exit 0, 12.9 s, all 12 healthy 1.1 s later
+    made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'orchestrator', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web', 'web-server']; started again besides: none; images: {'0.1.2'}
+    the web UI's pages: no answer for 7.8 s (from 5.1 s on)
+    the web UI's API: no answer for 11.3 s (from 1.6 s on)
+    sweep: ended at 1.7 s, its next started at 7.4 s (5.7 s down), healthy at 8.5 s
+    orchestrator: ended at 1.7 s, its next started at 6.2 s (4.5 s down), healthy at 12.8 s
+    jobs: ended at 1.8 s, its next started at 5.7 s (3.9 s down), healthy at 13.3 s
+    sandbox: ended at 1.9 s, its next started at 6.8 s (4.9 s down), healthy at 8.0 s
+    poll: ended at 2.4 s, its next started at 11.9 s (9.5 s down), healthy at 13.1 s
+    credentials: ended at 2.4 s, its next started at 11.3 s (8.8 s down), healthy at 12.5 s
+    delegation: ended at 2.5 s, its next started at 10.0 s (7.5 s down), healthy at 11.1 s
+    agent: ended at 2.5 s, its next started at 9.3 s (6.8 s down), healthy at 10.5 s
+    plugin-data: ended at 2.5 s, its next started at 8.7 s (6.2 s down), healthy at 9.9 s
+    credproxy: ended at 2.6 s, its next started at 10.6 s (8.1 s down), healthy at 11.8 s
+    web: ended at 2.9 s, its next started at 8.1 s (5.1 s down), healthy at 13.6 s
+    web-server: ended at 5.2 s, its next started at 12.8 s (7.6 s down), healthy at 13.9 s
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 430, each once, prompt 7 answered, still open
+PASS  back: install-host.sh of the 0.1.0 archive: only what differs is made anew, and the run goes on
+=== units of ours: back: install-host.sh of the 0.1.0 archive
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+    the images then: {'0.1.2'}
+
+VERDICTS (the bugfix before it) confirmed; (units) confirmed; (a minor) confirmed; (0.1 no longer reaches it) confirmed; (0.2 does) confirmed; (back to the older minor) confirmed

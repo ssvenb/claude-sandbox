@@ -1,0 +1,17 @@
+id: model-lab
+display_name: A model host (stand-in)
+category: inference
+credentials:
+  - name: api_key
+    env_vars: [MODEL_API_KEY]
+    required: true
+    auth_style: header
+    header_name: x-api-key
+endpoints:
+  - host: host.openshell.internal
+    port: 8443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: {method: POST, path: "/v1/messages"}
+binaries: ["/usr/bin/curl"]

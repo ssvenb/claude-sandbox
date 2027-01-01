@@ -81,7 +81,7 @@ def test_VIRT_39_VIRT_20_LOG_45_a_qemu_that_fails_is_the_runs_vm_no_more_and_sta
         of_qemu(up.said)
         assert stack.until(lambda: not vms(stack, s) and state(stack, s) is None, 10), f"VIRT-39: {status(stack, s)}"
     of_qemu(why(stack, s))
-    of = '{{.ID}} {{index .Actor.Attributes "claude-sandbox.run"}}'
+    of = '{{.Actor.ID}} {{index .Actor.Attributes "claude-sandbox.run"}}'
     made = stack.sh(f"docker events --since {since} --until \"$(date +%s.%N)\" --filter event=start --format {shlex.quote(of)}").splitlines()
     assert len({line.split()[0] for line in made if line.split()[1:] and line.split()[1].startswith(s.run)}) == 2, f"VIRT-39: {made}"
     lines = [line for line in logged(stack, s) if s.run in line and "project" in line]

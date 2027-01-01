@@ -1,4 +1,4 @@
-084 inwards — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:13Z
+084 inwards — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:56:41Z
 config.yaml: 11 lines without comments
 
 == from the host, through the published port (127.0.0.1:18084)
@@ -7,10 +7,27 @@ b.demo.localhost: {"service": "session-b", "method": "GET", "path": "/page", "ho
 x.demo.localhost: route not found 404
 
 == WebSocket
-a: 0.2 open|0.2 hello from session-a|2.2 closed by us code 1006 sent 4 echoed 3|
-b: 0.1 open|0.1 hello from session-b|2.1 closed by us code 1006 sent 3 echoed 3|
+a: 0.1 open|0.1 hello from session-a|2.1 closed by us code 1006 sent 3 echoed 3|
+b: 0.0 open|0.0 hello from session-b|2.0 closed by us code 1006 sent 4 echoed 3|
 b's WebSocket opened by a page of a: 403 (exit 0); by a page of b: 101 (exit 28)
 a form posted to b by a page of a: 403 (exit 0); a picture of b in a page of a (GET, no Origin): 403 (exit 0); a link to b followed: 200
+a request with neither header, as a program sends it: 200
 
 == from a's container to b's server
 directly: 000 (exit 7); by the gateway's port with b's name: 000 (exit 56); its own name: 000 (exit 56)
+
+== three real browsers on the host, a page of a's against b
+with the rules
+chromium 161.0.8219.4: own_fetch: basic 200 {"service": "session | own_ws: hello from session-a | ws: refused | fetch: refused | nocors: opaque 0  | post: opaque 0  | picture: error | link: session-b
+firefox 162.0.1: own_fetch: basic 200 {"service": "session | own_ws: hello from session-a | ws: refused | fetch: refused | nocors: opaque 0  | post: opaque 0  | picture: error | link: session-b
+webkit 27.2: own_fetch: basic 200 {"service": "session | own_ws: hello from session-a | ws: refused | fetch: refused | nocors: opaque 0  | post: opaque 0  | picture: error | link: session-b
+chromium: what b's server got from a's page: link (GET site=same-site mode=navigate dest=document); 
+firefox: what b's server got from a's page: link (GET site=same-site mode=navigate dest=document); 
+webkit: what b's server got from a's page: link (GET site=same-site mode=navigate dest=document); 
+control, without the two rules
+chromium 161.0.8219.4: own_fetch: basic 200 {"service": "session | own_ws: hello from session-a | ws: hello from session-b | fetch: refused | nocors: opaque 0  | post: opaque 0  | picture: error | link: session-b
+firefox 162.0.1: own_fetch: basic 200 {"service": "session | own_ws: hello from session-a | ws: hello from session-b | fetch: refused | nocors: opaque 0  | post: opaque 0  | picture: error | link: session-b
+webkit 27.2: own_fetch: basic 200 {"service": "session | own_ws: hello from session-a | ws: hello from session-b | fetch: refused | nocors: opaque 0  | post: opaque 0  | picture: error | link: session-b
+chromium: what b's server got from a's page: fetch (GET origin=http://a.demo.localhost:18084 site=same-site mode=cors dest=empty); formget (GET site=same-site mode=navigate dest=iframe); formpost (POST origin=http://a.demo.localhost:18084 site=same-site mode=navigate dest=iframe); frame (GET site=same-site mode=navigate dest=iframe); link (GET site=same-site mode=navigate dest=document); nocors (GET site=same-site mode=no-cors dest=empty); picture (GET site=same-site mode=no-cors dest=image); post (POST origin=http://a.demo.localhost:18084 site=same-site mode=no-cors dest=empty); script (GET site=same-site mode=no-cors dest=script); toppost (POST origin=http://a.demo.localhost:18084 site=same-site mode=navigate dest=document); websocket (GET origin=http://a.demo.localhost:18084); 
+firefox: what b's server got from a's page: fetch (GET origin=http://a.demo.localhost:18084 site=same-site mode=cors dest=empty); formget (GET site=same-site mode=navigate dest=iframe); formpost (POST origin=http://a.demo.localhost:18084 site=same-site mode=navigate dest=iframe); frame (GET site=same-site mode=navigate dest=iframe); link (GET site=same-site mode=navigate dest=document); nocors (GET site=same-site mode=no-cors dest=empty); picture (GET site=same-site mode=no-cors dest=image); post (POST origin=http://a.demo.localhost:18084 site=same-site mode=no-cors dest=empty); script (GET site=same-site mode=no-cors dest=script); toppost (POST origin=http://a.demo.localhost:18084 site=same-site mode=navigate dest=document); websocket (GET origin=http://a.demo.localhost:18084 site=same-site mode=websocket dest=empty); 
+webkit: what b's server got from a's page: fetch (GET origin=http://a.demo.localhost:18084 site=same-site mode=cors dest=empty); formget (GET site=same-site mode=navigate dest=iframe); formpost (POST origin=http://a.demo.localhost:18084 site=same-site mode=navigate dest=iframe); frame (GET site=same-site mode=navigate dest=iframe); link (GET site=same-site mode=navigate dest=document); nocors (GET site=same-site mode=no-cors dest=empty); picture (GET site=same-site mode=no-cors dest=image); post (POST origin=http://a.demo.localhost:18084 site=same-site mode=no-cors dest=empty); script (GET site=same-site mode=no-cors dest=script); toppost (POST origin=http://a.demo.localhost:18084 site=same-site mode=navigate dest=document); websocket (GET origin=http://a.demo.localhost:18084 site=same-site mode=websocket dest=websocket); 

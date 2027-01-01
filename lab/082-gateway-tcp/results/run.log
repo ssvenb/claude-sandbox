@@ -1,4 +1,4 @@
-082 plain TCP — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:12Z
+082 plain TCP — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:58:18Z
 config.yaml: 25 lines without comments
 postgres (PostgreSQL) 18.7
 

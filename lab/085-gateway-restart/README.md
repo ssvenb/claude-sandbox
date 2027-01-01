@@ -40,7 +40,8 @@ Raw: [results/run.log](results/run.log).
 |---|---|---|
 | `docker restart -t 3` | end when it stops | 3.9 s: 3 s of them waiting for the open ones |
 | SIGKILL, `docker start` | end | 1.0 s |
-| **A second gateway beside it under the same name, then the first told to stop** | see below | **none failed** |
+| A second gateway beside it under the same name, then the first told to stop, as configured | the download finished; **the WebSocket was cut** when the download was done and the old gateway left; the tunnel was as long as the download and just finished | none failed |
+| **The same whole, with `connectionMinTerminationDeadline: 15s`** | **all three finished** | **none failed** |
 
 After each, all five ways answered, **the MCP session of before among them**.
 
@@ -49,7 +50,7 @@ After each, all five ways answered, **the MCP session of before among them**.
 | | By default | With `connectionMinTerminationDeadline: 12s` |
 |---|---|---|
 | A download | finished | finished |
-| A tunnel, a WebSocket | **cut after 0.35 s** | finished |
+| A tunnel, a WebSocket | **cut after 0.3 s** | finished |
 
 ## Verdict
 
@@ -57,7 +58,7 @@ After each, all five ways answered, **the MCP session of before among them**.
 
 ## Limits
 
-The minimum is a fixed time: the old gateway stays that long even if nothing is open. The 12 s handover in the log lost the last KB of its tunnel, as it ran without the minimum. Each gateway has an address of its own; where the identity is the session's address, that does not matter. Measured with one session.
+The minimum is a fixed time: the old gateway stays that long even if nothing is open. The 15 s handover ended with connections of 8 s; an `ssh` session of hours needs a minimum of hours. Each gateway has an address of its own; where the identity is the session's address, that does not matter. Measured with one session.
 
 ## Implications
 

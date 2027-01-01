@@ -38,21 +38,25 @@ Raw: [results/run.log](results/run.log).
 
 | From | Observed |
 |---|---|
-| The control | TCP, DNS, NTP and names get out |
-| A session | nothing |
-| Root with `NET_ADMIN` and `NET_RAW` on that network | only the gateway itself, at its other address too |
-| The same root, and a gateway whose container forwards (**Docker's default**) | **a DNS query reaches the internet side**; no answer comes back |
+| The control | TCP, DNS, NTP and names get out; the name server logs its query |
+| A session | nothing; the name server was asked nothing |
+| Root with `NET_ADMIN` and `NET_RAW` on that network | only the gateway itself, at its other address too; the name server was asked nothing |
+| The same root, and a gateway whose container forwards (**Docker's default**) | **its DNS query is in the name server's log**, though the probe itself says `no`, as no answer comes back |
 | The gateway as a stepping stone, private ranges blocked | the broker, the other session, a public name for a private address, loopback, the metadata server: refused |
 | The same **with the release's default** | **the broker and the other session answer: 200**; only loopback and metadata stay refused |
-| Gateway stopped | nothing |
+| Gateway stopped, a session and that root | nothing; the name server was asked nothing |
+| The gateway's metrics **by the release's default** | every session reads them: 161 lines at `:15020/metrics`, and `:15021` answers |
+| With `statsAddr` and `readinessAddr` on `127.0.0.1` | neither answers |
 
 ## Verdict
+
+**The DNS clause rests on the name server's own log**, read after each group of probes, not on the probe: a query that gets out without an answer looks like none to the probe.
 
 **`confirmed`**, with three settings that are not the default: no forwarding, private ranges blocked, metrics on loopback ([the list](../agentgateway/README.md)).
 
 ## Limits
 
-Ping and IPv6 fail for the control too, so they show nothing here. In a sandbox, not on a real host ([025](../025-isolated-host-out/README.md) has what a host's own processes reach). Open internet means HTTP and, by `CONNECT`, port 443; no UDP.
+Ping and IPv6 alone fail for the control too, so they show nothing here. In a sandbox, not on a real host ([025](../025-isolated-host-out/README.md) has what a host's own processes reach). Open internet means HTTP and, by `CONNECT`, port 443; no UDP.
 
 ## Implications
 

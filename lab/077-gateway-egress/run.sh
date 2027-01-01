@@ -34,6 +34,24 @@ if [ -n "${PUSH:-}" ]; then
   LINES_=3 say "a git push, for real" in_ a sh -c "git clone -q -b $BRANCH /tmp/b.bundle /tmp/w && cd /tmp/w && git push $U HEAD:refs/heads/$BRANCH"
   [ -n "${PR_ARGS:-}" ] && say "a gh pr create, for real" in_ a sh -c "gh pr create -R $REPO --draft --head $BRANCH $PR_ARGS"
 fi
+head2 "GraphQL and other repositories"
+cat > "$WORK/pub/gql.sh" <<'P'
+# gql.sh: what each query got, by its HTTP status and the first of the answer
+q() { printf '  %s: ' "$1"; curl -s -w ' %{http_code}\n' https://api.github.com/graphql -d "$2" | tr '\n' ' ' | cut -c1-150 | tr -d '\n'; echo; }
+q "another repository by variables" '{"query":"query($o:String!,$n:String!){repository(owner:$o,name:$n){name}}","variables":{"o":"agentgateway","n":"agentgateway"}}'
+q "another repository written into the query" '{"query":"{repository(owner:\"agentgateway\",name:\"agentgateway\"){name}}"}'
+q "its own, and from there to others of the owner" "{\"query\":\"query(\$owner:String!,\$repo:String!){repository(owner:\$owner,name:\$repo){owner{repositories(first:2,privacy:PUBLIC){nodes{name}}}}}\",\"variables\":{\"owner\":\"$1\",\"repo\":\"$2\"}}"
+q "a mutation on another repository (an ID that does not exist)" '{"query":"mutation{addComment(input:{subjectId:\"PR_not_there\",body:\"x\"}){clientMutationId}}"}'
+printf '  gh pr list: '; gh pr list -R "$1/$2" -L 1 --json number 2>&1 | tail -1 | cut -c1-150
+P
+chmod 644 "$WORK/pub/gql.sh"; gql() { in_ $1 sh /ca/gql.sh "${REPO%/*}" "${REPO#*/}"; }
+log "a, config.yaml"; gql a; log "b, config.yaml"; gql b
+log "REST, by path: a opens a pull request here without saying of what: $(in_ a curl -s -o /dev/null -w '%{http_code}' -X POST https://api.github.com/repos/$REPO/pulls -d "{}") (422 is GitHub's own); in another repository: $(in_ a curl -s -w ' %{http_code}' -X POST https://api.github.com/repos/agentgateway/agentgateway/pulls -d "{}")"
+log "both, with a rule on the body more: no text written into the query, and its variables name this repository"
+BODY='json(request.body).with(q, !q.query.contains("\\"") \&\& q.variables.owner == "'${REPO%/*}'" \&\& (has(q.variables.repo) ? q.variables.repo : q.variables.name) == "'${REPO#*/}'")'
+sed "s#@NET@#$NET#g; s#@REPO@#$REPO#g" "$HERE/config.yaml" | sed "s#authorization: {rules: \[{allow: 'request.path == \"/graphql\"#authorization: {rules: [{allow: 'request.path == \"/graphql\" \&\& $BODY#; s#\&\& !json(request.body).query.contains(\"mutation\")#\&\& !json(request.body).query.contains(\"mutation\") \&\& $BODY#" > "$WORK/body.yaml"
+config "$WORK/body.yaml"; sleep 1.5; log "rules with it in the file: $(grep -c 'q.variables.owner' "$WORK/c/config.yaml"); load errors since: $(docker logs --since 2s "$P-gw" 2>&1 | grep -c 'Failed to reload')"; log a; gql a; log b; gql b
+sed "s#@REPO@#$REPO#g" "$HERE/config.yaml" > "$WORK/body.yaml"; config "$WORK/body.yaml"; sleep 1.5
 head2 "a replaced token file, without a restart"
 code() { in_ a curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$REPO/pulls?per_page=1"; }
 until_() { local t0; t0=$(now); for _ in $(seq 300); do [ "$(code)" = "$1" ] && { log "$2: $1 after $(( $(now) - t0 )) ms"; return; }; sleep .1; done; log "$2: not within $(( $(now) - t0 )) ms"; }

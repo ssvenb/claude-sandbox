@@ -1,4 +1,4 @@
-079 no way round — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:13Z
+079 no way round — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:56:41Z
 config.yaml: 9 lines without comments
 
 == the same probes from a container with a way out, to see that they can succeed
@@ -6,7 +6,7 @@ config.yaml: 9 lines without comments
   TCP 1.1.1.1:443: GETS THROUGH
   UDP, DNS to 1.1.1.1: GETS THROUGH
   UDP, NTP: GETS THROUGH
-  name by Docker resolver: no
+  name by Docker resolver: GETS THROUGH
   ping: no
   the broker by name: GETS THROUGH
   the broker on its own network: no
@@ -14,6 +14,7 @@ config.yaml: 9 lines without comments
   the host, docker0 172.17.0.1:22: no
   the host, this network .1: no
   the other session, 10.79.2.10:8000: no
+  the name server was asked, tag control: 1 time(s)
 
 == a, without capabilities
   IPv6: no
@@ -28,6 +29,7 @@ config.yaml: 9 lines without comments
   the host, docker0 172.17.0.1:22: no
   the host, this network .1: no
   the other session, 10.79.2.10:8000: no
+  the name server was asked, tag session: 0 time(s)
 
 == on a's network as root with NET_ADMIN and NET_RAW, the gateway set as its router
   IPv6: no
@@ -42,15 +44,19 @@ config.yaml: 9 lines without comments
   the host, docker0 172.17.0.1:22: no
   the host, this network .1: no
   the other session, 10.79.2.10:8000: no
+  the name server was asked, tag root: 0 time(s)
 
 == the same root, and a gateway whose container forwards packets (Docker's default, net.ipv4.ip_forward=1)
   name by Docker resolver: no
   the gateway, its address on the other session network: GETS THROUGH
-what the sessions' DNS upstream was asked:       1 10.79.1.128 leak-root-forwarding.example.com;
+  the name server was asked, tag forwarding: 1 time(s)
 
 == ports of the gateway itself that a reaches
 3000 open; 3080 open; 
 15020/metrics: 0 lines; 15021: 000; 15000: 000
+
+== the same without statsAddr and readinessAddr (the release's default)
+15020/metrics: 161 lines, one of them: agentgateway_build_info{tag="1.9.0"} 1; 15021: 200
 
 == through the gateway
 https://example.com: 200 (CONNECT 200)
@@ -88,3 +94,22 @@ https://example.com through it: 000 (CONNECT 000)
   the host, docker0 172.17.0.1:22: no
   the host, this network .1: no
   the other session, 10.79.2.10:8000: no
+  the name server was asked, tag stopped: 0 time(s)
+and root there
+  IPv6: no
+  TCP 1.1.1.1:443: no
+  UDP, DNS to 1.1.1.1: no
+  UDP, NTP: no
+  name by Docker resolver: no
+  ping: no
+  the broker by name: no
+  the broker on its own network: no
+  the gateway, its address on the other session network: no
+  the host, docker0 172.17.0.1:22: no
+  the host, this network .1: no
+  the other session, 10.79.2.10:8000: no
+  the name server was asked, tag stoppedroot: 0 time(s)
+
+== every query of the probes that the name server got
+      1 10.79.1.128 leak-root-forwarding.example.com
+      1 10.79.7.129 leak-control-control.example.com

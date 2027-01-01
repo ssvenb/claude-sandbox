@@ -3,7 +3,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); STAND=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 GWIMG=cr.agentgateway.dev/agentgateway:v1.9.0@sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673
-IMG=lab-agw-session:1; P=agw$N; NET=10.$N; LOG=${LOG:-$HERE/results/run.log}; mkdir -p "$HERE/results"; : > "$LOG"
+IMG=lab-agw-session:3; P=agw$N; NET=10.$N; LOG=${LOG:-$HERE/results/run.log}; mkdir -p "$HERE/results"; : > "$LOG"
 WORK=$(mktemp -d); mkdir "$WORK/c"; chmod 755 "$WORK" "$WORK/c"     # $WORK/c is the gateway's directory: config.yaml, certificates, tokens
 ISO="--internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated -o com.docker.network.bridge.gateway_mode_ipv6=isolated"
 down() { docker ps -aq --filter "name=^$P-" | xargs -r docker rm -f >/dev/null 2>&1; docker network ls -q --filter "name=^$P-" | xargs -r docker network rm >/dev/null 2>&1; }

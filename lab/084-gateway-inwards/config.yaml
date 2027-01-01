@@ -1,4 +1,5 @@
-# The user's browser to each session's server, at a name for each. Only the browser's side may use this port, and only pages of a name may open its WebSocket.
+# The user's browser to each session's server, at a name for each. Only the browser's side may use this port, and a page may ask its own name alone;
+# what stays allowed is that a link opens another name in the tab.
 gateways:
   front:
     port: 8080
@@ -6,7 +7,7 @@ gateways:
     authorization:
       rules:
       - require: '!("origin" in request.headers) || request.uri.startsWith(request.headers["origin"] + "/")'
-      - require: '!("sec-fetch-site" in request.headers) || request.headers["sec-fetch-site"] in ["same-origin", "none"] || request.headers["sec-fetch-mode"] == "navigate"'
+      - require: '!("sec-fetch-site" in request.headers) || request.headers["sec-fetch-site"] in ["same-origin", "none"] || (request.headers["sec-fetch-mode"] == "navigate" && request.headers["sec-fetch-dest"] == "document")'
 routes:
 - {name: a, gateways: front, hostnames: [a.demo.localhost], backends: [{host: "@NET@.1.10:8000"}]}
 - {name: b, gateways: front, hostnames: [b.demo.localhost], backends: [{host: "@NET@.2.10:8000"}]}

@@ -1,39 +1,39 @@
-081 rules that change — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:12Z
+081 rules that change — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:56:41Z
 config.yaml: 7 lines without comments
 
 == b's rule taken away, put back, changed to a refusal, put back; connections open meanwhile
-taken away: 404 after 622 ms
-put back: 200 after 631 ms
-changed to a refusal: 403 after 488 ms
-put back: 200 after 418 ms
-taken away, and left so: 404 after 607 ms
-a | download: 81920 of 81920 bytes in 7.998711 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.978654 s, exit 0 | WebSocket: 8.2 closed by us code 1006 sent 15 echoed 15
-b | download: 81920 of 81920 bytes in 8.046021 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.971819 s, exit 0 | WebSocket: 8.2 closed by us code 1006 sent 15 echoed 15
+taken away: 404 after 322 ms
+put back: 200 after 282 ms
+changed to a refusal: 403 after 270 ms
+put back: 200 after 285 ms
+taken away, and left so: 404 after 268 ms
+a | download: 81920 of 81920 bytes in 7.930379 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.931774 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
+b | download: 81920 of 81920 bytes in 7.925157 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.928581 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
 
 == a broken file
-a: 200, the log: 2027-01-01T22:32:31.192396Z	error	state_manager	Failed to reload config: gateways: invalid type: sequence, expected a map at line 1 column 11	
-a good one again: 200 after 301 ms
+a: 200, the log: 2027-01-01T22:56:56.934373Z	error	state_manager	Failed to reload config: gateways: invalid type: sequence, expected a map at line 1 column 11	
+a good one again: 200 after 335 ms
 
 == b's port taken away with its rule (connectionTerminationDeadline 2s)
-port gone: 000 after 344 ms
-a | download: 81920 of 81920 bytes in 7.925730 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.923115 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
-b | download: 22528 of 81920 bytes in 2.130652 s, exit 18 | tunnel: 81920 of 81920 bytes in 7.920516 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
+port gone: 000 after 301 ms
+a | download: 81920 of 81920 bytes in 7.926585 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.923998 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
+b | download: 21504 of 81920 bytes in 2.067358 s, exit 18 | tunnel: 81920 of 81920 bytes in 7.931041 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
 
 == b's rule taken away, then its open connections cut from beside the gateway (ss -K in the gateway's network, NET_ADMIN)
-back: 200 after 263 ms
-taken away: 404 after 267 ms
-cut in 457 ms, the helper's start included
-a | download: 81920 of 81920 bytes in 7.919239 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.920773 s, exit 0 | WebSocket: 8.0 closed by us code 1006 sent 15 echoed 15
-b | download: 26624 of 81920 bytes in 2.545585 s, exit 56 | tunnel: 26624 of 81920 bytes in 2.553754 s, exit 56 | WebSocket: 2.5 ENDED by the other side code 1006 sent 4 echoed 4
+back: 200 after 273 ms
+taken away: 404 after 310 ms
+cut in 483 ms, the helper's start included
+a | download: 81920 of 81920 bytes in 7.923404 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.922720 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
+b | download: 26624 of 81920 bytes in 2.554412 s, exit 56 | tunnel: 26624 of 81920 bytes in 2.559102 s, exit 56 | WebSocket: 2.5 ENDED by the other side code 1006 sent 4 echoed 4
 
 == b's network taken from the gateway by Docker for 1 s, then given back
-back: 200 after 409 ms
-network gone: 000 after 105 ms
-given back: 200 after 119 ms
-a | download: 81920 of 81920 bytes in 7.917749 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.929352 s, exit 0 | WebSocket: 8.0 closed by us code 1006 sent 15 echoed 15
-b | download: 81920 of 81920 bytes in 7.917716 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.926535 s, exit 0 | WebSocket: 8.0 closed by us code 1006 sent 15 echoed 15
+back: 200 after 314 ms
+network gone: 000 after 119 ms
+given back: 200 after 122 ms
+a | download: 81920 of 81920 bytes in 7.918017 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.916433 s, exit 0 | WebSocket: 8.0 closed by us code 1006 sent 15 echoed 15
+b | download: 81920 of 81920 bytes in 7.920425 s, exit 0 | tunnel: 81920 of 81920 bytes in 7.917216 s, exit 0 | WebSocket: 8.1 closed by us code 1006 sent 15 echoed 15
 
 == a kept-alive connection: 200 on it, the rule goes, the next request on the same connection
 first 200
 second 404 the same connection: True
-restarts of the gateway in all this: 0, started 2027-01-01T22:32:15.966605818Z
+restarts of the gateway in all this: 0, started 2027-01-01T22:56:44.916285481Z

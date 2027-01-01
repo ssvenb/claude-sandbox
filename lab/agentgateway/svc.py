@@ -17,15 +17,16 @@ class H(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
     def any(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        print(self.client_address[0], self.command, self.path, "host=" + self.headers.get("Host", ""), flush=True)
+        sys.stdout.write(" ".join([self.client_address[0], self.command, self.path, "host=" + self.headers.get("Host", ""), *(f"{k.lower()}={self.headers[k]}" for k in ("Origin", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest") if self.headers[k])]) + "\n"); sys.stdout.flush()
         if self.headers.get("Upgrade", "").lower() == "websocket": return self.ws()
         u = urllib.parse.urlparse(self.path); q = dict(urllib.parse.parse_qsl(u.query))
         if u.path.endswith("/bytes"):
             n, ms = int(q.get("n", 10)), int(q.get("ms", 100)); self.send_response(200); self.send_header("Content-Length", str(n * 1024)); self.end_headers()
             for _ in range(n): self.wfile.write(b"x" * 1024); self.wfile.flush(); time.sleep(ms / 1000)
             return
-        out = json.dumps({"service": NAME, "method": self.command, "path": self.path, "host": self.headers.get("Host"), "from": self.client_address[0], "authorization": self.headers.get("Authorization"), "body": len(body)}).encode() + b"\n"
-        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(out))); self.end_headers()
+        page = u.path.endswith(".html")
+        out = f"<!doctype html><title>{NAME}</title>{NAME}".encode() if page else json.dumps({"service": NAME, "method": self.command, "path": self.path, "host": self.headers.get("Host"), "from": self.client_address[0], "authorization": self.headers.get("Authorization"), "body": len(body)}).encode() + b"\n"
+        self.send_response(200); self.send_header("Content-Type", "text/html" if page else "application/json"); self.send_header("Content-Length", str(len(out))); self.end_headers()
         if self.command != "HEAD": self.wfile.write(out)
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = any
 http.server.ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

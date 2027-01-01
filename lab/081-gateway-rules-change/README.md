@@ -38,7 +38,7 @@ Raw: [results/run.log](results/run.log).
 
 | Change | Counts after | a's connections | b's open connections |
 |---|---|---|---|
-| Rule added, changed, taken away | 0.25 to 0.65 s | go on | **go on to their own end, all three** |
+| Rule added, changed, taken away | about 0.3 s (up to 0.6 s in an earlier run, with nine others beside it) | go on | **go on to their own end, all three** |
 | b's port taken away, deadline 2 s | 0.3 s | go on | the download ends; **tunnel and WebSocket go on** |
 | Rule taken away, then `ss -K dst <b>` beside the gateway | 0.5 s more | go on | **all three end at once** |
 | b's network taken away by Docker and given back | 0.1 s | go on | go on after the gap |

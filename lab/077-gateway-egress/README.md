@@ -42,9 +42,13 @@ Raw: [results/run.log](results/run.log).
 | In the container | `GH_TOKEN=placeholder` |
 | Session a | `git ls-remote`, `clone`, `push`, `gh pr list`, `gh pr create` work; another repository: 404 by the gateway |
 | Session b | reads work; `git push`, `gh pr create`, `POST …/pulls` and a GraphQL mutation (also written `\u006d…`): refused by the gateway; a forged `x-caller` header changes nothing |
-| Token file replaced | counts after 0.9 to 1.5 s; b not touched |
+| Token file replaced | counts after about 1.1 s; b not touched |
 | `npm install` | works |
 | Claude Code | reaches the real API unread, which answers 401 to a made-up token |
+
+| **Other repositories, by git and REST** | refused by the gateway, for both |
+| **Other repositories, by GraphQL** | **not limited by the gateway**: a may send anything to `/graphql`, b any query without `mutation`; both read another owner's public repository |
+| With a rule on the body more (no text in the query, its variables name this repository) | that is refused, and `gh pr list` still works. **But a query for its own repository goes on to its owner's others** |
 
 The real push and pull request of session a: [results/push.log](results/push.log).
 
@@ -55,10 +59,12 @@ The real push and pull request of session a: [results/push.log](results/push.log
 ## Limits
 
 - **By method and path alone GitHub's GraphQL cannot be split**: `gh` reads and writes at `POST /graphql`. The rule reads the body and refuses whatever has the word `mutation` in it, which also refuses a harmless search for that word.
+- **The limit to one repository covers git and REST, not GraphQL.** A rule on the body keeps a well-meaning agent on track and is no wall: a query walks from one repository to its owner's others. It also refuses every mutation that names its target by GitHub's own ID, so `gh pr create` most likely too (not tried with it). A list of the exact queries that `gh` sends would be a wall, to be renewed with each version of `gh`; not tried. **The one limit by path alone:** no `/graphql`; a pull request is then opened by REST (`gh api …/pulls`: it got through to GitHub here, and was refused for another repository), and `gh pr …` is lost.
+- **So what a role may do by GraphQL has to rest on the token**, minted for that role with its permissions and its repositories alone; GitHub then refuses the rest, private repositories included. Anything public can be read anyway.
 - Both sessions' files held the same token here. With tokens by role, as today, GitHub refuses a second time.
 - A route cannot be chosen by the caller directly: a line before the routes writes the address into a header, which the routes match and remove.
 - Only port 443 is opened here. Each session with GitHub costs about 20 lines.
 
 ## Implications
 
-The `CONNECT` and certificate code that option B would need is not ours to write. **Ours stays: the minting of GitHub's tokens**, which would write each into a file (for git as base64 of `x-access-token:<token>`). Something has to write the rules of each session, too.
+The `CONNECT` and certificate code that option B would need is not ours to write. **Ours stays: the minting of GitHub's tokens**, by role and repository, and it stays the real limit wherever `/graphql` is open; the gateway's rules are a second one. It would write each into a file (for git as base64 of `x-access-token:<token>`). Something has to write the rules of each session, too.

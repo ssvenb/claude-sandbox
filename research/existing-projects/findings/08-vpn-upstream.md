@@ -76,6 +76,8 @@ would write a small relay for declared hosts.
 | **AnyConnect** | `openconnect` runs in the trusted container as today in the agent's. The cookie never reaches the agent. Without `NET_ADMIN` there is `ocproxy`, a SOCKS server in user space, but it was last changed in 2021 ([ocproxy]) |
 | **NetBird** | The peer is the trusted container. It also runs without `NET_ADMIN` and `tun` and then offers SOCKS5, but **without its DNS**: peers by address only ([netbird-faas]). That proxy asks for no login, and before 0.74.7 it listened on all interfaces ([netbird-6812]). Prefer the ordinary client with `tun` |
 
+**Added on 2027-01-01:** `ocproxy` has had no push since 2021; a maintained container with openconnect, AnyConnect included, and an HTTP and a SOCKS proxy is [wazum/openconnect-proxy](https://github.com/wazum/openconnect-proxy) (GPL-3.0, wants `NET_ADMIN`). See [alternatives](../../alternatives/findings/04-parts.md#private-networks-for-chosen-sandboxes).
+
 **Lost with NetBird:** others in the mesh can no longer connect **to** the agent. No requirement asks for that.
 
 **Who may have `NET_ADMIN`.** SEC-110 gives a plugin's process no capability. The VPN container is one of a new kind: the image of the runs, `NET_ADMIN`, `tun`, no plugin code but the VPN

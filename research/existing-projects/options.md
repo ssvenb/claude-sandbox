@@ -81,6 +81,10 @@ So **both** serve the aim, each in another way. Which one leaves less to maintai
 
 **When A is ready to be chosen:** 1 to 4 hold, **and** a driver binary is published (#6705) or we accept building it. **When to give it up:** 3 or 4 fail, or the drivers are still unpublished when the shared steps are done. Then step 2 and step 5 of B.
 
+### A rival to A, found on 2027-01-01
+
+The [survey of the market](../alternatives/index.md) found that **Docker Sandboxes** brings Docker inside, open internet and Claude's login kept outside, for the price of closed source, a sign-in and no rules by path. Recommended, not decided: the same kind of PoC (ASM-113 to ASM-115) before the choice between A and B.
+
 ## Option B, the fallback
 
 What was recommended before the PoC:

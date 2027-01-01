@@ -6,6 +6,8 @@ Analysis of 2026-12-29, with follow-ups of 2026-12-30 and 2027-01-01. [Plan](pla
 [The others](findings/03-others.md) · [What adopting would mean](findings/04-adopting.md) · [The simpler target](findings/05-simpler-target.md) ·
 [Options](options.md) · [Sources](sources.md)
 
+**The whole market**, hosted products and prices included, is in a topic of its own: [alternatives](../alternatives/index.md) (2027-01-01). It proposes a PoC of Docker Sandboxes before the decision on OpenShell.
+
 The four conflicts: [the broker](findings/06-broker.md) · [Docker beside the agent](findings/07-docker-sidecar.md) ·
 [VPN at the proxy](findings/08-vpn-upstream.md) · [restarts](findings/09-restarts.md)
 
@@ -60,4 +62,4 @@ The design of 2027-01-01 adds six of its own: [page 15](findings/15-levels.md#qu
 - Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 ASM-82 to ASM-84, ASM-99, ASM-104 and ASM-106 to ASM-112.
 - When OpenShell will allow any public host (#3856) or fix a crashed gateway (#4910); neither has a date.
 - Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
-- Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.
+- Whether Docker Sandboxes' licence allows use inside another product. Its agreement, read on 2027-01-01, [speaks of redistributing images alone](../alternatives/findings/03-foundations.md#docker-sandboxes).

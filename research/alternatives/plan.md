@@ -38,7 +38,7 @@ Assumed by us, not told by the user. One user. A **session-hour** is one agent s
 | Session-hours a month | 160 | 1,560 |
 | Sandbox | 2 vCPU, 8 GB, 20 GB disk | 4 vCPU, 16 GB, 40 GB disk |
 
-Backed by this repository: 699 commits and 72 pull requests from 2026-12-25 to 2027-01-01 (git and GitHub, 2027-01-01), each pull request by a coding and a reviewing session: nearer to heavy. The tokens of a session-hour are set in the page on costs, from a published figure and a measurement.
+Backed by this repository: 715 commits and 66 pull requests from 2026-12-25 to 2027-01-01 (git and GitHub, 2027-01-01), each pull request by a coding and a reviewing session: nearer to heavy. The tokens of a session-hour are set in the page on costs, from a published figure and a measurement.
 
 ## Method
 

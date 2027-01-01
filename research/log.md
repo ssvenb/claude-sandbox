@@ -294,3 +294,10 @@ Corrected: page 13 kept a small GitHub minter of ours; the gateway hands out min
 ## [2027-01-01] lint | existing-projects: the user's design, review round 1
 
 Three findings, all taken; each showed a recommendation as decided. The VM in the agent's own sandbox goes against decisions 1 and 4 too: now said on 15, 16 and the index, and a question of its own, so there are six. Docker in the VM (07) and the end of the credential proxy (13) are marked as proposed, the latter only if ASM-47 holds.
+
+## [2027-01-01] ingest | alternatives: the whole market, from managed products to single parts
+
+A new topic, since its question is another than existing-projects': what could replace the whole or a part, hosted services and prices included. Wrote plan, index, findings/01 to 05 and sources. Nothing was run.
+Found: nothing replaces the whole. Claude Code's cloud with Projects is nearest without a new bill, Scion nearest of the self-hosted. Docker Sandboxes, set aside on 2026-12-29 for its closed source, has what OpenShell lacks or left open. Inference outweighs every platform's price; what a subscription carries is published by nobody.
+Recommended, not decided: a trial by the user, a PoC of Docker Sandboxes before the decision on OpenShell, agentgateway only under option B. Added ASM-113 to ASM-118 and six questions.
+Corrected in existing-projects, 03, 08, 10, index and options: iron-proxy moved and cannot pass single hosts on unread, which weakens ASM-50 as a fallback; Agent Vault has a successor; OpenShell's installer defaults to a version with two critical holes.

@@ -36,7 +36,7 @@ def test_a_process_has_the_token_in_its_environment_and_those_its_job_was_handed
 
 
 def test_SEC_125_the_drivers_token_that_this_process_was_given_goes_before_any_file(services_home):
-    """run.sh's, which the Docker broker gives it: whatever an earlier version left in the home is nobody's."""
+    """run.sh's, which the Docker broker gives it."""
     sessions.go_by("driver.given")
     assert client.file_token("driver", services_home.env) == client.file_token("driver", {"HOME": "/nowhere"}) == "driver.given"
     assert client.file_token("executor", services_home.env) == token(services_home.path, "executor") and "driver.given" not in str(dict(os.environ))

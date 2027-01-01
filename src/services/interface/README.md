@@ -12,4 +12,4 @@ What every service is built on, and how anybody speaks to one.
 **A new service** is a directory beside this one with a `service.json` (name, description, command, port), a `host/daemon.py` that makes a `Service` and calls its `main()`, a `host/contract.py`
 with its operations, and its own `spec/` and `tests/`. A caller uses the service client (`src/interfaces/service`), never this directly.
 
-To look at a service that does not come up: `sudo journalctl -t claude-sandbox-<name>`, then `systemctl status claude-sandbox-stack.service`. A service that cannot start says in one line why.
+To look at a service that does not come up: `sudo journalctl -t claude-sandbox-<name>`, then `sudo docker compose -f /etc/claude-sandbox/compose.yml ps --all`. A service that cannot start says in one line why.

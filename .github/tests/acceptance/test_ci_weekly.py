@@ -9,7 +9,7 @@ import pytest
 from acceptance import real_docker
 from test_ci_auto_merge import code, section, triggers
 from test_ci_pull_request import mapping, scalar
-from ci_registry import CLEAN, EVERY, IMAGE, LABEL, OWNER, RUNS, WORKFLOWS, Real, event, every_unit_folder, pushing_job, registry, starts, template, whole_run
+from ci_registry import CLEAN, EVERY, IMAGE, LABEL, OWN, OWNER, RUNS, WORKFLOWS, Real, append, event, every_unit_folder, pushing_job, registry, starts, template, whole_run
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
 NEWER = {"versions": {"libc6": "2.0-1"}}  # one package of the image's in another version than the stand-in's first
@@ -43,8 +43,8 @@ def test_CI_47_every_unit_test_runs_first_whatever_has_changed(registry):
     (units, vitest), its = every_unit_folder(registry), done.changes
     assert {"tests/unit", "src/broker/tests/unit"} <= set(units) and vitest, f"the check itself: {units}, {vitest}"
     assert not its.failed and (its.outputs["unit"].split(), its.outputs["vitest"].split()) == (units, vitest), f"CI-47: {its.outputs}\n{its.said}"
-    assert done.ran - {"lint", "trace"} == {"changes", "architecture", "unit", "images", "archive"}, f"CI-47: {done.results}"
-    assert not {"images", "archive"} & whole_run(registry, weekly, ends={"unit": "failure"}).ran, "CI-47: the images are pushed though a unit test has failed"
+    assert done.ran - {"lint", "trace"} == {"changes", "architecture", "unit", "images", "release"}, f"CI-47: {done.results}"
+    assert not {"images", "release"} & whole_run(registry, weekly, ends={"unit": "failure"}).ran, "CI-47: the images are pushed though a unit test has failed"
 
 
 @pytest.mark.parametrize("image", EVERY)
@@ -78,6 +78,20 @@ def test_CI_47_nothing_is_pushed_where_every_package_has_the_version_it_had(regi
     before = registry.images
     done = registry.runs(weekly=True)
     assert len(done.builds) == 1 and not done.pushed and registry.images == before, f"CI-47: {done.pushed}"
+
+
+def test_CI_47_CI_41_an_image_of_older_inputs_is_replaced_though_no_package_is_newer(registry):
+    """CI-47 (lab/072): a push changed what one image is built from, and its build failed: the weekly build pushes that one, so that the four fit each other; the others, and the same one a week later, are left."""
+    for image in EVERY:
+        registry.runs(image)
+    before, commit = registry.images, registry.push(append(OWN[RUNS]))
+    registry.fails([f"docker build .*{RUNS}:", "it went wrong"])
+    assert [image for image in EVERY if registry.run(image).failed] == [RUNS], "the check itself"
+    registry.fails()
+    assert [image for image in EVERY if registry.runs(image, weekly=True).pushed] == [RUNS], "CI-47"
+    its = registry.images[f"{OWNER}/{RUNS}:main"]
+    assert its["of"] == commit and its["config"]["Labels"][LABEL] != before[f"{OWNER}/{RUNS}:main"]["config"]["Labels"][LABEL], "CI-47: the tag main is on an image of older inputs"
+    assert not registry.runs(RUNS, weekly=True).pushed, "CI-47: with nothing new it is pushed again"
 
 
 def test_CI_47_an_image_that_the_registry_does_not_have_is_pushed(registry):

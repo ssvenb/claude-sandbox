@@ -1,0 +1,54 @@
+=== the machine: Linux box 6.12.122+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.122-1 (2026-12-15) x86_64 GNU/Linux | qemu | systemd 257 (257.13-1~deb13u1) | 29.10.2 | Docker Compose version v5.8.1
+    sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --wait: exit 0 after 205 s
+    {"agent": "running healthy", "credentials": "running healthy", "credproxy": "running healthy", "delegation": "running healthy", "jobs": "running healthy", "orchestrator": "running healthy", "plugin-data": "running healthy", "poll": "running healthy", "sandbox": "running healthy", "sweep": "running healthy", "web": "running healthy", "web-server": "running healthy"}
+PASS  all containers healthy, by the one command
+=== units of ours: the virtual machine after the setup
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (519 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 347 units looked at)
+  (user root: 127 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  only the broker's two
+
+=== systemctl reboot; nobody logs in for 6 minutes
+    another boot of the kernel: 05668eb1-abcd-4d9f-bbf4-e8e0e0c041ab -> d161c8f3-f0f7-4339-9bec-c74140f0ef3c, up 361 s
+    as the first login comes, 353 s after the kernel's start: {"agent": "running healthy", "credentials": "running healthy", "credproxy": "running healthy", "delegation": "running healthy", "jobs": "running healthy", "orchestrator": "running healthy", "plugin-data": "running healthy", "poll": "running healthy", "sandbox": "running healthy", "sweep": "running healthy", "web": "running healthy", "web-server": "running healthy"}
+    agent started 2026-12-30T11:44:19
+    credentials started 2026-12-30T11:44:19
+    credproxy started 2026-12-30T11:44:19
+    delegation started 2026-12-30T11:44:19
+    jobs started 2026-12-30T11:44:19
+    orchestrator started 2026-12-30T11:44:19
+    plugin-data started 2026-12-30T11:44:19
+    poll started 2026-12-30T11:44:19
+    sandbox started 2026-12-30T11:44:19
+    sweep started 2026-12-30T11:44:19
+    web started 2026-12-30T11:44:19
+    web-server started 2026-12-30T11:44:19
+    kernel's start: 2026-12-30T11:43:44; first login: 2026-12-30T11:49:37
+    Id=claude-sandbox-broker.socket ActiveEnterTimestampMonotonic=21979643  Id=docker.service ActiveEnterTimestampMonotonic=50557475  Id=sockets.target ActiveEnterTimestampMonotonic=21985085
+PASS  every container is back and healthy after a real reboot, before anybody logged in
+PASS  a run started then answers
+=== units of ours: the virtual machine after its reboot
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (528 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 390 units looked at)
+  (user root: 167 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  only the broker's two
+
+VERDICT confirmed

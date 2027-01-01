@@ -1,7 +1,6 @@
-"""What root's programs mount of the user's (SEC-109), in the stack's volume: a path opened component by component, no symbolic
+"""What the Docker broker (broker.py) mounts of the user's, in the stack's volume: a path opened component by component, no symbolic
 link on the way, its owner looked at, and that very open file bind-mounted, so that nothing the user renames or swaps in meanwhile is what a
-container gets. The Docker broker's (broker.py) and the services' stack's (stack.py). Standard library only: root runs its own
-copy with `python3 -I`."""
+container gets; and that volume's directories, which stack.py makes the same way. Standard library only: root runs its own copy with `python3 -I`."""
 from __future__ import annotations
 
 import ctypes

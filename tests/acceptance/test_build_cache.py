@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from acceptance.installers import ME, calls, changes, drivers
+from acceptance.installers import ME, calls, changes, drivers, file_hosts
 
 pytestmark = pytest.mark.skipif(os.getuid() == 0, reason="the stand-ins make a user that is not root look like root")
 
@@ -161,14 +161,27 @@ def test_INST_150_a_run_that_finds_a_docker_that_has_failed_starts_it(host, gc, 
         assert again.returncode == 0 and calls(again, *STARTS) == [], f"INST-18: {again.log}"
 
 
-@pytest.mark.parametrize("state", ["inactive", "active"])
-def test_INST_150_a_docker_that_somebody_stopped_is_left_as_it_is(host, state):
-    """INST-150: the cache is set, and Docker's unit is `inactive`, which is how systemd has one that somebody stopped, or runs: it is not started, nor restarted."""
+@pytest.mark.parametrize("keep", ["40GB", "2GB"], ids=["the cache is set", "the cache is too small"])
+def test_INST_146_INST_150_with_a_docker_that_somebody_stopped_it_stops_and_says_how_to_start_it(host, keep):
+    """INST-146, INST-150: Docker does not answer and its unit is `inactive`, which is how systemd has one that somebody stopped: exit status 1, a message that Docker does not run, with `sudo systemctl start docker`, before the address range is looked at (the one given is none: INST-145); Docker is not started, and nothing is changed: no file, no unit, no build cache."""
     host.root()
-    now = systemd(host, state)
+    host.cache(keep)
+    now = systemd(host, "inactive")
+    host.stub("docker", '[ "$1 $2" != "compose version" ] || { echo 5.8.1; exit 0; }\necho "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2\nexit 1\n')
+    before = file_hosts(host)
+    done = host.install_host("--network-range", "10.213.0.0/28")
+    assert done.returncode == 1 and "sudo systemctl start docker" in done.stderr.rpartition("❌")[2], f"INST-146: exit status {done.returncode}: {done.stderr[-1500:]}"
+    assert "--network-range" not in done.stderr and "10.213.0.0/28" not in done.stderr, f"INST-146: the address range was looked at: {done.stderr[-1500:]}"
+    assert now() == "inactive" and changes(done) == [] and file_hosts(host) == before, f"INST-146: it changed something: {changes(done)}"
+
+
+def test_INST_150_a_docker_that_runs_is_not_started_anew(host):
+    """INST-150, INST-18: the cache is set and Docker's unit is `active`: it is neither started nor restarted, status 0."""
+    host.root()
+    now = systemd(host, "active")
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
-    assert calls(done, *STARTS) == [] and now() == state, f"INST-150: {done.log}"
+    assert calls(done, *STARTS) == [] and now() == "active", f"INST-150: {done.log}"
 
 
 def test_INST_149_INST_150_the_next_run_starts_the_docker_that_the_run_before_left_down(host):

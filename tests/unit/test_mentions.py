@@ -151,9 +151,7 @@ def exceptions(root: Path) -> list[Exception_]:
         Exception_("spec/models/", line=r'"[^"]*\.md: [^"]*"|[A-Z]+-\d+(@[0-9a-f]{12})?'),
         # the table of these exceptions
         Exception_("spec/REQUIREMENTS.md", under="Components", line=r"^\|.*$"),
-        # until they go: the script that knows the version before, and what is moved from where
-        *(Exception_(f) for f in ("migrate-to-stack.py", "tests/unit/test_migrate_to_stack.py", "tests/acceptance/migrating.py", "tests/acceptance/test_migration")),
-        Exception_("spec/REQUIREMENTS.md", under="The migration script"), Exception_("spec/ARCHITECTURE.md", under="Migrations"),
+        # until they go: the sections on stage 6, which say what is moved from where
         Exception_("spec/REQUIREMENTS.md", under="Stage 6"), Exception_("spec/ARCHITECTURE.md", under="Stage 6"),
     ]
 

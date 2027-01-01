@@ -61,7 +61,7 @@ def test_WEB_277_a_failing_after_sign_in_hook_is_warned_of_on_the_dashboard_and_
     agent_py.write_text(agent_py.read_text() + FAILING_HOOK)
     page = board.base + "/?claude-signin"  # where the container's claude sends you to sign in: a page that loads
     keep_login(tmp_path, "claude", None)  # signed out (AGS-17)
-    (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)  # where the version before had it
+    (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)  # nor does one lie in the home
     with signing(tmp_path, page) as container:
         board.reload()
         ask = board.locator(ASK)

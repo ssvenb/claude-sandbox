@@ -1,0 +1,126 @@
+=== the release: registry.lab/ssvenb/claude-sandbox-stack:main sha256:29683f38e670d924114264cdd87cca2696a6442c2b81406218cc32b47e492259
+
+=== 1. root's files, and THE command on a machine without any container
+total 24
+drwxr-xr-x 2 root root 4096 Dec 30 11:38 .
+drwxr-xr-x 1 root root 4096 Dec 30 11:38 ..
+-rw------- 1 root root  914 Dec 30 11:38 .env
+-rw-r--r-- 1 root root  108 Dec 30 11:38 compose.yml
+-rw------- 1 root root  416 Dec 30 11:38 host.yml
+name: claude-sandbox
+include:
+  - path: ["oci://registry.lab/ssvenb/claude-sandbox-stack:main", ./host.yml]
+    CLAUDE_SANDBOX_HOST_PART_1=1
+    CLAUDE_SANDBOX_UID=1234
+    CLAUDE_SANDBOX_GID=1235
+    CLAUDE_SANDBOX_KEPT=/var/lib/claude-sandbox/1234
+    COMPOSE_PROFILES=orchestrator,web
+    CLAUDE_SANDBOX_NET_FRONT=10.213.255.192/28
+    CLAUDE_SANDBOX_NET_SIGNED=10.213.255.208/28
+    CLAUDE_SANDBOX_NET_WEB=10.213.255.224/28
+    CLAUDE_SANDBOX_NET_SERVICES=10.213.255.240/28
+    CLAUDE_SANDBOX_MOUNTED_SANDBOX=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_AGENT=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_CREDENTIALS=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_PLUGIN_DATA=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_CREDPROXY=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_DELEGATION=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_POLL=d5d675c7fd428a00
+    CLAUDE_SANDBOX_MOUNTED_SWEEP=bf13c01d3239dbf5
+    CLAUDE_SANDBOX_MOUNTED_WEB=bf13c01d3239dbf5
+    CLAUDE_SANDBOX_MOUNTED_ORCHESTRATOR=bf13c01d3239dbf5
+    CLAUDE_SANDBOX_MOUNTED_JOBS=aa09e05ea7306ce3
+    CLAUDE_SANDBOX_MOUNTED_SIGN_IN=e3b0c44298fc1c14
+total 256
+drwx------ 4 root root   4096 Dec 30 11:38 .
+drwx------ 3 root root   4096 Dec 30 11:38 ..
+-r-------- 1 nina root 223196 Dec 30 11:38 authorities.crt
+drwxr-xr-x 2 root root   4096 Dec 30 11:38 certificates
+-r-------- 1 nina root     71 Dec 30 11:38 driver.token
+-r-------- 1 nina root     22 Dec 30 11:38 environment
+-r-------- 1 nina root     73 Dec 30 11:38 executor.token
+-r-------- 1 nina root     83 Dec 30 11:38 passwd
+-r-------- 1 nina root     32 Dec 30 11:38 service.key
+drwx------ 2 root root   4096 Dec 30 11:38 sign-in
+ls: cannot access '/root/.docker': No such file or directory
+
+$ sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --wait
+    exit 0 after 24.5 s, on a machine that had no image yet
+{
+ "agent": "running healthy",
+ "credentials": "running healthy",
+ "credproxy": "running healthy",
+ "delegation": "running healthy",
+ "jobs": "running healthy",
+ "orchestrator": "running healthy",
+ "plugin-data": "running healthy",
+ "poll": "running healthy",
+ "sandbox": "running healthy",
+ "sweep": "running healthy",
+ "web": "running healthy",
+ "web-server": "running healthy"
+}
+PASS  all 12 containers of the stack are healthy after the one command
+    stack.py ran: no (there is no /run/claude-sandbox-stack)
+
+=== 2. where each mount comes from
+    /run/claude-sandbox: sandbox
+    /var/lib/claude-sandbox/1234/authorities.crt: agent, credentials, credproxy, delegation, jobs, orchestrator, plugin-data, poll, sandbox, sweep, web
+    /var/lib/claude-sandbox/1234/certificates: jobs
+    /var/lib/claude-sandbox/1234/driver.token: orchestrator, sweep, web
+    /var/lib/claude-sandbox/1234/environment: jobs, orchestrator, sweep, web
+    /var/lib/claude-sandbox/1234/executor.token: jobs
+    /var/lib/claude-sandbox/1234/passwd: agent, credentials, credproxy, delegation, jobs, orchestrator, plugin-data, poll, sandbox, sweep, web
+    /var/lib/claude-sandbox/1234/service.key: agent, credentials, credproxy, delegation, plugin-data, poll, sandbox
+    volume claude-sandbox-1234/data: sandbox
+    volume claude-sandbox-1234/state/agent: agent
+    volume claude-sandbox-1234/state/credentials: credentials
+    volume claude-sandbox-1234/state/credproxy: credproxy
+    volume claude-sandbox-1234/state/delegation: delegation
+    volume claude-sandbox-1234/state/homes: agent, sandbox
+    volume claude-sandbox-1234/state/plugin-data: plugin-data
+    volume claude-sandbox-1234/state/runs: sandbox
+    volume claude-sandbox-1234/state/sessions: sandbox
+    volume claude-sandbox-1234/state/volumes: sandbox
+    volume claude-sandbox-1234/workspaces: sandbox
+PASS  the one source under /run is the directory of the broker's socket
+
+=== 3. against today's stack, which install-host.sh and install.sh of the base branch brought up
+    containers: today ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'orchestrator', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web', 'web-server']
+                level 2 ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'orchestrator', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web', 'web-server']
+    agent.mounts:
+        today   [["/etc/passwd", "ro"], ["/etc/ssl/certs/ca-certificates.crt", "ro"], ["/home/sandbox/.local/state/claude-sandbox/agent", "rw"], ["/home/sandbox/.local/state/claude-sandbox/service.key", "ro"]]
+        level 2 [["/etc/passwd", "ro"], ["/etc/ssl/certs/ca-certificates.crt", "ro"], ["/home/sandbox/.local/state/claude-sandbox/agent", "rw"], ["/home/sandbox/.local/state/claude-sandbox/agent/homes", "rw"], ["/home/sandbox/.local/state/claude-sandbox/service.key", "ro"]]
+    web.Cmd:
+        today   ["/opt/venv/bin/python", "/opt/claude-sandbox/drivers/web/main.py", "--behind", "10.213.255.224/28", "--bind=127.0.0.1", "--port=8787", "--installed-with=[]", "--from-archive"]
+        level 2 ["/opt/venv/bin/python", "/opt/claude-sandbox/drivers/web/main.py", "--behind", "10.213.255.224/28", "--bind=127.0.0.1", "--port=8787"]
+PASS  no container differs but the agent service's, which has the home copies as a mount of their own now (others: [])
+
+=== 4. a run
+    the run 65f3e1 is up after 14.6 s; its containers: ['claude-sandbox-run', 'claude-sandbox-executor', 'agent']
+    📦 Starting the container sandbox-65f3e1 (the run's start took 14 s)
+    tick 1
+    hello
+    answer 1 to 'hello', after []
+    and again
+    answer 2 to 'and again', after ['hello']
+PASS  the run built its agent's image, started and answers
+    the run's own container is of sha256:cfcd5c192a9c, the jobs container of sha256:cfcd5c192a9c
+    the web UI at its port: 200
+
+=== 4b. which of the broker's operations of the stack (stack.py) still work with root's small file, unchanged
+    stack.token: works
+    stack.status: works
+    stack.export: works
+    stack.up: does not: refused: the stack's options were never handed over, so no container of it is started: run ./install.sh
+    stack.restart: does not: refused: the stack's options were never handed over, so no container of it is started: run ./install.sh
+
+=== 5. with the Google sign-in in place of the published port
+    exit 0 after 28.4 s; {"agent": "running healthy", "credentials": "running healthy", "credproxy": "running healthy", "delegation": "running healthy", "jobs": "running healthy", "orchestrator": "running healthy", "plugin-data": "running healthy", "poll": "running healthy", "sandbox": "running healthy", "sign-in": "running (no check)", "sweep": "running healthy", "web": "running healthy", "web-server": "running healthy"}
+PASS  13 containers, the sign-in answers at its port (200)
+
+=== 6. the alternative: today's rendered file, by Compose alone
+    exit 1: Error response from daemon: invalid mount config for type "bind": bind source path does not exist: /run/claude-sandbox-stack/passwd
+PASS  it does not come up, since nothing is under /run/claude-sandbox-stack
+
+VERDICT confirmed

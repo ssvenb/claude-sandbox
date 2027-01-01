@@ -1,6 +1,6 @@
-"""Acceptance tests of what a push to the default branch runs (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-57, and by it CI-03, CI-06, CI-10, CI-13, CI-14, CI-17, CI-18, CI-23, CI-24, CI-52 and SPEC-10): the images and then the archive, and nothing else.
+"""Acceptance tests of what a push to the default branch runs (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-57, and by it CI-03, CI-06, CI-10, CI-13, CI-14, CI-17, CI-18, CI-23, CI-24, CI-52 and SPEC-10): the images and then the release, and nothing else.
 Which workflows start, by their triggers; which jobs of tests.yml run, by a run of its job `changes` and every job's `needs` and `if:` as GitHub goes through them (ci_registry.py's whole_run()). What the two jobs do: test_ci_images.py and
-test_ci_archive.py."""
+test_ci_release.py."""
 import json
 import re
 from fnmatch import fnmatchcase
@@ -9,10 +9,10 @@ import pytest
 
 from test_ci_auto_merge import code, section, triggers
 from test_ci_pull_request import mapping, scalar
-from ci_registry import EVERY, OWN, SERVICES, WORKFLOWS, append, archiving_job, event, permissions, pushing_job, registry, template, whole_run
+from ci_registry import EVERY, OWN, SERVICES, WORKFLOWS, append, releasing_job, event, permissions, pushing_job, registry, template, whole_run
 
 __all__ = ["registry", "template"]  # ci_registry.py's fixtures
-IMAGES = {"changes", "images", "archive"}
+IMAGES = {"changes", "images", "release"}
 # What a push changes that on another branch has CI run something (CI-03, CI-17, CI-18, SPEC-10), and one that changes an image.
 CHANGES = {"a document": "README.md", "the shared harness": "conftest.py", "the tests' own workflow": ".github/workflows/tests.yml", "a component": "src/broker/broker.py", "a requirement": ".github/spec/REQUIREMENTS.md", "an image": OWN[SERVICES]}
 
@@ -55,7 +55,7 @@ def test_CI_14_a_push_elsewhere_starts_the_tests_and_the_mermaid_check(ref):
 
 @pytest.mark.parametrize("finished", [[], None], ids=["GitHub says which runs finished", "it does not"])
 @pytest.mark.parametrize("what", CHANGES)
-def test_CI_57_CI_06_it_runs_the_images_and_the_archive_and_no_test_or_check_whatever_it_changes(registry, what, finished):
+def test_CI_57_CI_06_it_runs_the_images_and_the_release_and_no_test_or_check_whatever_it_changes(registry, what, finished):
     """CI-57: no unit, integration or acceptance test, no lint, trace, architecture or model check; each image has its turn; and no failed lookup of the finished runs (CI-06 is of other branches) holds them back."""
     registry.push(append(CHANGES[what]))
     done = whole_run(registry, event(sha=registry.commit), finished)
@@ -64,10 +64,10 @@ def test_CI_57_CI_06_it_runs_the_images_and_the_archive_and_no_test_or_check_wha
     assert json.loads(done.changes.outputs["images"]) == list(EVERY), f"CI-57, CI-46: {done.changes.outputs}"
 
 
-def test_CI_57_CI_49_the_archive_comes_after_the_images_whichever_of_them_fails(registry):
-    """CI-49, CI-56: also where an image's job has failed; the archive's own looks at what there is."""
+def test_CI_57_CI_56_the_release_comes_after_the_images_and_not_where_one_of_them_fails(registry):
+    """CI-49, CI-56."""
     done = whole_run(registry, event(sha=registry.commit), finished=[], ends={"images": "failure"})
-    assert {"images", "archive"} <= done.ran and pushing_job().key in archiving_job().needs, f"CI-57: {done.results}"
+    assert "images" in done.ran and "release" not in done.ran and pushing_job().key in releasing_job().needs, f"CI-57, CI-56: {done.results}"
 
 
 @pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/main/x", "refs/tags/main"])

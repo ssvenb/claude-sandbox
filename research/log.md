@@ -213,3 +213,73 @@ New page 14 with the lead's proposal, checked against our code and OpenShell v0.
 ## [2026-12-30] lint | existing-projects: plugins and agents, review round 1
 
 One finding, taken. gcp-vm's broker puts credentials too (VM-73): an SSH key, for which no placeholder does, new for each VM. The call stays, and page 14 says what it needs.
+
+## [2026-12-30] ingest | compose-update
+
+Read the stack's and the broker's code and spec at 3fe72bbc, Compose's documentation, source and releases, and OpenShell's deployment files at v0.1.15; ran eight small experiments on Engine 29.10.2 with
+Compose 5.8.1. Wrote compose-update/ with three levels; recommended the images and the compose file from the registry, without the stack's unit, the broker unchanged. A later move to OpenShell weighed apart, from pull request #573, which is not merged.
+Added ASM-54..ASM-64; ASM-45..ASM-53 are that pull request's.
+
+## [2026-12-30] lint | compose-update: review round 1
+
+Two findings, both right. Today the registry alone decides nothing (digests from the release), so level 1 costs security too: its writer gets the sandbox's secrets. The options, the level 3 page and the question to the user say so now, with digests in two steps as the way that keeps today's safety.
+And a container can replace a place that another mounts: the home copies lie inside the agent service's directory. E9 shows it and that a place beside it repairs it; the migration then moves that directory. Added ASM-65, reworded ASM-54.
+
+## [2026-12-30] verdict | compose-update ASM-54..ASM-60, ASM-65
+
+Pull request #583 (lab/040 to 049, lab/level2). `doable`: ASM-54, 55, 56, 58, 59, 60, 65. `inconclusive`: ASM-57, untested for CI and ghcr.io. ASM-61 to 64 stay `untested`. Pages options, 01 and 03 are now `doable`; 02 stays `open` by ASM-57.
+Without an ID: no unit of ours but the broker's two (lab/043, confirmed); Compose 5.8.1 for `up --wait` (lab/049, refuted), so 5.7.1 stays the least.
+Corrected: the rendering stays on the host for a clone and does not move to CI; an update without the late address leaves 8 containers down; no snapshot and no preparing container needed; the migration page rewritten from lab/043.
+**The recommendation changed**, for the user to decide: mounts from disk with nothing published (about -150 lines) before level 2 (about -80), by the user's aim of a simpler project. Its price: no single command for an update. Open: publishing, the late address, STK-17 and SEC-121.
+
+## [2026-12-30] query | compose-update: the user's decisions, and a loop in the web server's image
+
+The user decided: mounts from disk, moving image tags, nothing published; STK-17's message and SEC-121's removal dropped; neither the sysctl nor the broker's loop for a late address. Recorded in decisions.md, with what of lab/040 to 049 carries over (tags were not run). Options, index and affected-ids follow it.
+Asked whether a loop in the web server's image would do: no, Docker binds the address before the container's program starts. lab/046's 8 containers were down since Compose cancels all pending starts at the first error, not by a dependency. Wrote findings/07: start that container last, run the command again.
+Added ASM-80 and ASM-81 (ASM-66 to 79 are pull request #573's).
+
+## [2026-12-30] lint | compose-update: review round 1 of pull request #584
+
+Two findings, both right, both on what was recorded as the user's word. Publishing was not chosen since it adds more logic than it removes, not since its price was refused. And only moving tags are decided: a tag for each template version is our proposal, now marked so and open beside `main`, compared in options.md. ASM-81 holds for either.
+
+## [2026-12-30] verdict | compose-update ASM-80, ASM-81
+
+Pull request #589 (lab/075, lab/076). Both `doable`. Page 07 is now `doable`; 02 stays `open` by ASM-57. ASM-81 holds for the tag `main`: (a) to (d); (e) refuted for today's code, confirmed with small changes, also without the stack's unit; (f) new images on an older compose file fail while the command ends with 0.
+ASM-80 needs `service_started`, not `service_healthy`; after a boot with a late address the web UI waits for the command. Recorded an unexplained fault with `docker-init`, for a real machine.
+
+## [2026-12-30] query | compose-update: a fixed tag for each release
+
+After (f) the user withdrew the tag `main`: a fixed version tag for each release, never moved, the images updating with the compose file. Recorded that alone in decisions.md. Wrote findings/08 (how CI numbers releases), findings/09 (where the version lives, an update's commands, the balance) and experiments/fixed-tags.md.
+Recommended, not decided: the workflow's run number, and the tag in the compose file that install-host.sh writes. **New:** a new tag makes a container anew though its image is the same, so each update restarts the whole stack; ghcr.io cannot lock a tag. Balance about -250 lines, against -200 for `main`.
+Added ASM-94..ASM-97 (ASM-82 to 93 are on other branches).
+
+## [2026-12-30] lint | compose-update: review round 1 of pull request #595
+
+One finding, right. That all four images' jobs succeeded does not say that each image is of the commit: the weekly job succeeds and leaves `main` on an older image where no package is newer. A release could then have an older image beside a newer compose file. Page 08 now has the weekly job compare the inputs too, which also repairs that image.
+Of `unpushed` the comparison stays, so the balance is about -240 lines, not -250. "Cannot arrive" is said to rest on that. Added ASM-98.
+
+## [2026-12-30] query | compose-update: the user's versions, and review round 2 of pull request #595
+
+The user decided further: the compose file names the version, `install-host.sh` ends with `docker compose up -d`, versions are `<major>.<minor>.<bugfix>` with a rule for each part. The review withdrew its approval since the pages recommended otherwise. Rewrote findings/08 and 09, wrote findings/10 on what counts as an interface, added F8 to F12 to experiments/fixed-tags.md.
+Recommended, not decided: the file names `X.Y`, which CI moves, with `pull_policy: always` and no digest; the user's yes to a digest came before the scheme and conflicts with it. No restart fetches anything. The rule was run over the last 8 pushes: two minors, one for a comment alone. Balance about -215 lines.
+Corrected: a release is made with `--target`, else a push in between would be missed in the next difference. `install-host.sh` bringing the stack up changes the order of the migration. ASM-94 to 96 reworded for the scheme (none has reached the default branch); added ASM-100 to ASM-102 (ASM-99 is another branch's).
+
+## [2026-12-30] query | compose-update: the user's answers, and the review's two gaps in the list
+
+The user answered all questions: no digest, the file names `X.Y` with `pull_policy: always`; `docker compose up -d` is automatic enough; the minor by the list and by hand, without a guard; first release `0.1.0`; no trial on a real machine, so the `docker-init` fault stays open. By default: GitHub's mails, and old images until `docker image prune`. Recorded in decisions.md, the pages follow.
+The review of pull request #595 found two gaps in the list of page 10, both right. The build cache's values are in `image.py`, which `configure-build-cache.sh` runs: now listed whole, since it hardly ever changes. And a contract gives 26 arguments as `object` alone, whose fields can change past it: now named as a hole, for the author to raise the minor by hand. All that `install-host.sh` runs or copies was followed this time.
+
+## [2026-12-30] ingest | compose-update: the third PoC's verdicts, and the user's decisions after it
+
+Read lab/065 to 072 and lab/level2 (pull request #600). ASM-94, 95, 97, 98, 100, 101 and 102 are `doable`; ASM-96 stays `untested`. Pages 09 and 10 are `doable` now, 08 stays `open`.
+Corrected: the migration's order (the stack's unit goes before `install-host.sh`, which refuses while its file is there; lingering; a wait for systemd before the last look); the balance, about -130 to -145 lines and not -215, CI's part -10 to -15 and not -45; `install-host.sh` writes the kept options anew before it brings the stack up; `--no-renames` and the archive's comparison in CI's program; what helps against the `docker-init` fault.
+Recorded as decided: it is built; one merged compose file (not run in a PoC); a sentence for the `docker-init` fault, no retry; the template's version checked in a clone only; STK-13 dropped. Open: ASM-96, the fault's cause, `make-way` and `back` in the lab's form.
+
+## [2026-12-30] lint | compose-update: the migration before this one is gone
+
+After the review of pull request #601, which found nothing blocking. `migrate-to-stack.py` and MIG-01 to MIG-20 went with pull request #594: corrected in migration.md, and on page 08, which still had `install-host.sh` refuse by MIG-02. The migration's last step now says that the real script needs its own check of the units, the wait for systemd included.
+
+## [2027-01-01] renumber | compose-update: lab/050 → lab/075, lab/051 → lab/076
+
+`main` has experiments of its own under 050 and 051 (OpenShell's), so this branch's `main-tag` and `web-server-last` have new numbers. Every mention in compose-update/, in assumptions.md (ASM-80, ASM-81) and in the entries above follows; "lab/050 to lab/055" in existing-projects' entry means `main`'s own.
+This log, index.md and assumptions.md have the entries of `main` too, ahead of its merge. No ASM ID was used by both sides, and none is renumbered.

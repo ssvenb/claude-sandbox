@@ -1,4 +1,4 @@
-"""The web UI in containers of its own, as `./install.sh` without a flag of its brings it up: on the host's loopback (step 5.9 of stage 5; REQUIREMENTS.md › Services › The services' containers: STK-07, STK-10, STK-11, STK-13, STK-30, STK-34; › Web UI: WEB-02, WEB-330, WEB-335, WEB-340 to
+"""The web UI in containers of its own, as `./install.sh` without a flag of its brings it up: on the host's loopback (step 5.9 of stage 5; REQUIREMENTS.md › Services › The services' containers: STK-07, STK-10, STK-11, STK-30, STK-34; › Web UI: WEB-02, WEB-330, WEB-335, WEB-340 to
 WEB-343; › The runs' networks: NET-03, NET-06, NET-10, NET-11; › Installation and running: INST-26, INST-54, INST-109; SECURITY.md: SEC-84, SEC-87, SEC-107, SEC-110, SEC-112, SEC-124, SEC-127, SEC-131). On a host of the test's own with a real Docker (web_stack.py), one for the file, with one session
 that has a demo (web_stack.ECHO) and VS Code (vscode_code.py). `--bind`: test_stack_web_bind.py; the sign-in: test_stack_web_sign_in.py; the web driver on many networks: test_stack_web_networks.py; VS Code itself: test_stack_vscode.py. What install.sh hands over: test_web_options.py.
 
@@ -443,25 +443,6 @@ def test_WEB_342_NET_06_without_the_web_driver_the_pages_are_there_and_one_at_an
         stack.ask("stack.up")
 
 
-def test_STK_06_NET_07_a_container_that_was_down_as_a_runs_network_went_comes_up_again(stack):
-    """STK-06, STK-03, NET-07: the web driver and the credential proxy are on a network as they are on a run's, are ended, as by the machine's going down, and the network goes, as a run's does that is over: Docker itself starts neither any more. `stack.up` brings both up, and `./install.sh` with it."""
-    down = (WEB, "claude-sandbox-credproxy-1")
-    stack.docker("network", "create", "cs-test-of-a-run")
-    for name in down:
-        stack.docker("network", "connect", "cs-test-of-a-run", name)
-    stack.docker("stop", *down)
-    stack.docker("network", "rm", "cs-test-of-a-run")
-    try:
-        said = stack.ask("stack.up")
-        assert "result" in said, f"STK-06: it does not come up: {said}"
-        assert {"web", "credproxy"} <= set(stack.ids()) and stack.until(lambda: asked(stack, "/api/state").status == 200, 60), f"STK-06: {sorted(stack.ids())}"
-    finally:
-        for name in ("web", "credproxy"):
-            if name not in stack.ids():
-                stack.ask("stack.restart", container=name)
-        stack.ask("stack.up")
-
-
 # --- diagnostics ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_STK_11_SEC_87_the_lines_of_each_are_in_the_journal_and_hold_no_address_that_was_asked_for(stack):
@@ -491,9 +472,9 @@ def test_WEB_335_the_web_ui_says_its_commit_and_the_commands_that_update_it(stac
 
 # --- a change of the pages, and a driver that is skipped ------------------------------------------------------------------------------------------------------------------------
 
-def test_STK_07_STK_13_STK_06_a_change_of_the_pages_makes_the_web_server_anew_and_nothing_else(stack):
-    """STK-34, STK-06, STK-07, STK-13: the pages changed: with the next install.sh the web server's image is another, its container alone is made anew and hands out the new page, and the image of before is gone; one more run changes nothing."""
-    before, image = stack.ids(), container(stack, SERVER)["Image"]
+def test_STK_07_STK_06_a_change_of_the_pages_makes_the_web_server_anew_and_nothing_else(stack):
+    """STK-34, STK-06, STK-07: the pages changed: with the next install.sh the web server's image is another, its container alone is made anew and hands out the new page; one more run changes nothing."""
+    before = stack.ids()
     file = shlex.quote(f"{stack.checkout}/web/small-build.mjs")
     stack.sh(f"sed -i 's/{MARK}/{MARK}, changed/' {file}", user=NAME)
     stack.committed("another page")
@@ -503,7 +484,6 @@ def test_STK_07_STK_13_STK_06_a_change_of_the_pages_makes_the_web_server_anew_an
     now = stack.ids()
     assert {n for n in now if now[n] != before.get(n)} == {"web-server"} and set(now) == set(before), f"STK-06: made anew: {[n for n in now if now[n] != before.get(n)]}"
     assert f"{MARK}, changed" in asked(stack, "/").body, "STK-34: the page of before"
-    assert image not in stack.docker("image", "ls", "--all", "--no-trunc", "--quiet"), "STK-13: the web server's image of before is there still"
     assert stack.install_web().status == 0 and stack.ids() == now, "STK-06: made anew though nothing changed"
 
 
@@ -536,12 +516,12 @@ def test_WEB_335_INST_161_who_pastes_the_update_command_gets_no_driver_back_that
 
 
 def test_INST_26_INST_54_with_skip_web_the_stack_has_no_container_of_the_web_driver(stack):
-    """INST-26, INST-54, STK-28: `--skip web`: neither `web` nor `web-server` is there, the port is closed, the others go on; `stack.up` and root's unit, started as at a boot, bring none of them up; the next run without it does. (Last: the file's session is over the web UI no more.)"""
+    """INST-26, INST-54, STK-28: `--skip web`: neither `web` nor `web-server` is there, the port is closed, the others go on; `stack.up` and the stack's command (STK-47) bring none of them up; the next run without it does. (Last: the file's session is over the web UI no more.)"""
     before = stack.ids()
     try:
         done = stack.install()
         assert done.status == 0, done.said[-3000:]
-        for how in (lambda: None, lambda: stack.ask("stack.up"), lambda: stack.sh("systemctl restart claude-sandbox-stack.service")):
+        for how in (lambda: None, lambda: stack.ask("stack.up"), lambda: stack.stack_up()):
             how()
             assert stack.ids() == {n: i for n, i in before.items() if n not in ("web", "web-server")} and stack.web == [], f"INST-54: {sorted(stack.ids())}, {stack.web}"
         assert opens(stack, [("127.0.0.1", PORT)]) == [], "INST-26: something answers at the web UI's port"

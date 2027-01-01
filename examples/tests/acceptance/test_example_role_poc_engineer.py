@@ -1,5 +1,5 @@
 """Acceptance tests of the example PoC-engineer role and of what the other example roles do with it and
-with the traces between `research/`, `lab/` and the requirements (ORC-240..ORC-266, ORC-291..ORC-294,
+with the traces between `research/`, `lab/` and the requirements (ORC-240..ORC-266, ORC-291..ORC-294, ORC-314,
 ORC-116, ORC-143, ORC-167, ORC-194, ORC-208, ORC-210, DEV-104), through the role files `examples/roles/*.json`: the
 briefing, the token's push paths (`allowedPaths`, `deniedPaths`: globs where `**` spans directories, as
 git-workspace's branch guard reads them, GW-12, GW-16), the orchestrator's `roles` and `demo`.
@@ -23,6 +23,8 @@ TAKES_A_FREE_NUMBER = (r"\bnext number", r"\bfetch", r"\b(every|all|each|any)\b[
 RENUMBERS_ONLY_BEFORE_MAIN = (r"\brenumber", r"\bnever\b|\bnot\b", r"\bdefault branch", r"\bbranch of origin|\bother branch",
                               r"\bsame (number|id)\b")
 LAB = re.compile(r"`lab/(\*\*)?`")
+# ORC-314: the bullets on a workflow or other CI configuration that an experiment needs.
+WORKFLOW = r"\bworkflow|\bci configuration|\bthrowaway branch"
 
 
 def about(name, pattern) -> list:
@@ -135,6 +137,62 @@ def test_orc_241_the_poc_engineer_is_briefed_that_lab_is_its_folder_and_to_chang
                    r"`research/", r"\bconfiguration"), only
     assert any(re.search(r"\bread\b", b) and re.search(r"\b(every|any|all)\b.*\bfiles?\b", b) for b in bs), (
         "no bullet says the PoC engineer may read every file of the repository")
+
+
+def test_orc_314_the_poc_engineer_may_run_an_experiments_workflow_on_a_throwaway_branch():
+    """ORC-314: it may itself write a GitHub workflow or other CI configuration an experiment needs and, where
+    its sandbox and its token let it push them, run it, as an exception to changing files only under `lab/`
+    (ORC-241), on a throwaway branch of its own, never merged into any branch and deleted once the run is
+    recorded."""
+    text = " ".join(about("poc-engineer", WORKFLOW))
+    missing = has(text, r"\bgithub workflow", r"\bci configuration", r"\bmay\b", r"\bexception\b|\bexcept\b",
+                  r"\bsandbox\b", r"\btoken\b")
+    missing += close(text, r"\bthrowaway branch", r"\b(never|not)\b[^.;]{0,20}\bmerge", r"\bdelete",
+                     r"\b(once|after|when)\b[^.;]{0,40}\brecorded")
+    assert not missing, f"the PoC engineer's briefing on an experiment's workflow lacks {missing}"
+
+
+def test_orc_314_the_poc_engineer_may_ask_its_user_for_a_quality_engineer_to_run_the_workflow():
+    """ORC-314: where it cannot push the workflow, it does not work around the refusal, but may push the files
+    under `lab/` and ask its user with its question tool to have a quality engineer add the workflow under
+    `.github/` temporarily: on a branch of the quality engineer's own, cut from the PoC engineer's branch,
+    without a pull request, never merged into any branch, the PoC engineer's included, and deleted once the
+    run is recorded."""
+    text = " ".join(about("poc-engineer", WORKFLOW))
+    missing = has(text, r"\b(not|never|no)\b[^.;]{0,20}\bwork(ing)? around")
+    missing += close(text, r"\bquality engineer", r"`lab/", r"\bask\b[^.;]*\buser\b", r"\bquestion tool",
+                     r"`\.github/", r"\btemporar", r"\bown\b", r"\b(cut|made|created|branched|started) (from|off) your\b",
+                     r"\b(no|not|never|without)\b[^.;]{0,20}\bpull request", r"\b(never|not)\b[^.;]{0,20}\bmerge",
+                     r"\b(yours|your (own )?branch)\b[^.;]{0,20}\bincluded|\bincluding your|\b(not|nor) (even )?(into )?your",
+                     r"\bdelete", r"\b(once|after|when)\b[^.;]{0,40}\brecorded", span=700)
+    assert not missing, f"the PoC engineer's briefing on asking for a quality engineer lacks {missing}"
+
+
+def test_orc_314_the_poc_engineer_keeps_an_experiments_workflow_and_its_run_under_lab():
+    """ORC-314: the workflow's files in the experiment's own directory under `lab/`; the run's link and its log
+    or output in that experiment's `results/`, whoever ran it; nothing of these outside `lab/` in its pull
+    request; nothing that exists for an experiment under `.github/` on the default branch, whichever role
+    would make the change; the repository's own checks of `lab/` (such as the trace check) not meant."""
+    said = about("poc-engineer", WORKFLOW)
+    text = " ".join(said)
+    missing = has(text, r"\bdirectory\b", r"\bwho(so)?ever\b", r"\b(whichever|whatever|any|no) role", r"\btrace check")
+    missing += close(text, r"`[^` ]*results/`", r"\blink\b", r"\blogs?\b|\boutputs?\b", span=200)
+    assert not missing, f"the PoC engineer's briefing on where a workflow's files and run go lacks {missing}"
+    sentences = [x for b in said for x in re.split(r"(?<=[.;:])\s", b)]
+    none = r"\b(nothing|none|never|no|not)\b"
+    assert any(not has(x, none, r"\bpull request", r"\boutside `lab/") for x in sentences), (
+        "no sentence says the pull request holds nothing of the workflow and its run outside `lab/`")
+    assert any(not has(x, none, r"`\.github/", r"\bdefault branch") for x in sentences), (
+        "no sentence says nothing for an experiment goes under `.github/` on the default branch")
+
+
+def test_orc_314_the_poc_engineer_gives_inconclusive_only_where_the_workflow_still_cannot_be_run():
+    """ORC-314: where its user declines or the workflow still cannot be run: the verdict `inconclusive`, and in
+    its final message the workflow's file under `lab/` and what a person has to do to run it."""
+    missing = close(" ".join(about("poc-engineer", WORKFLOW)), r"`inconclusive`", r"\bdeclin|\brefuses\b|\bsays no\b",
+                    r"\bstill\b[^.;]*\b(cannot|can't|can not)\b", r"\bfinal message", r"\bworkflow's file|\bfile of the workflow",
+                    r"`lab/", r"\bperson\b[^.;]*\brun\b")
+    assert not missing, f"the PoC engineer's briefing on a workflow that cannot be run lacks {missing}"
 
 
 def test_orc_242_the_poc_engineer_reads_readme_spec_and_its_research_pages_before_it_experiments():

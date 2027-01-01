@@ -176,7 +176,7 @@ def test_WEB_250_a_check_that_cannot_tell_does_not_ask(board, container, tmp_pat
 
 def signed_out(tmp_path):
     keep_login(tmp_path, "claude", None)
-    (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)  # where the version before had it
+    (tmp_path / ".claude/.credentials.json").unlink(missing_ok=True)  # nor does one lie in the home
 
 
 def sign_in(board, tmp_path):

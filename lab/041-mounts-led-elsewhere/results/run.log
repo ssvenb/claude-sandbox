@@ -1,0 +1,40 @@
+=== 1. what each container of the real file has of the volume, the home copies at state/homes
+    credproxy: {'.local/state/claude-sandbox/credproxy': 'state/credproxy'}
+    agent: {'.local/state/claude-sandbox/agent': 'state/agent', '.local/state/claude-sandbox/agent/homes': 'state/homes'}
+    delegation: {'.local/state/claude-sandbox/delegation': 'state/delegation'}
+    plugin-data: {'.local/state/claude-sandbox/plugin-data': 'state/plugin-data'}
+    credentials: {'.local/state/claude-sandbox/credentials': 'state/credentials'}
+    sandbox: {'.agent-workspaces': 'workspaces', '.local/share/claude-sandbox': 'data', '.local/state/claude-sandbox/runs': 'state/runs', '.local/state/claude-sandbox/sessions': 'state/sessions', '.local/state/claude-sandbox/volumes': 'state/volumes', '.local/state/claude-sandbox/agent/homes': 'state/homes'}
+
+=== 2. by the file: is a place that one container has mounted inside a directory that another can write to?
+PASS  12 mounts of the volume, none inside another: []
+
+=== 3. each container replaces all it can by links to one directory of the volume, then all are started anew
+    links to state/sessions: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/runs: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/volumes: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/homes: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/agent: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/credentials: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/plugin-data: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/credproxy: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to state/delegation: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to workspaces: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+    links to data: put by {'sandbox': '234', 'agent': '116', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: none
+PASS  no container has another directory mounted than before, for each of the 11 directories
+
+=== 4. the control: the home copies inside state/agent, which the agent service can write to
+    links to state/sessions: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3670352 -> state/sessions'}
+    links to state/runs: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728097 -> state/runs'}
+    links to state/volumes: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728080 -> state/volumes'}
+    links to state/homes: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728100 -> state/homes'}
+    links to state/agent: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728082 -> state/agent'}
+    links to state/credentials: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728042 -> state/credentials'}
+    links to state/plugin-data: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728044 -> state/plugin-data'}
+    links to state/credproxy: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728015 -> state/credproxy'}
+    links to state/delegation: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3727973 -> state/delegation'}
+    links to workspaces: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3727972 -> workspaces'}
+    links to data: put by {'sandbox': '207', 'agent': '51', 'credentials': '39', 'plugin-data': '39', 'credproxy': '39', 'delegation': '39', 'poll': '0', 'jobs': '0', 'sweep': '0', 'orchestrator': '0', 'web': '0'}; mounts that are another: {'sandbox .local/state/claude-sandbox/agent/homes': '2049:3728007 -> data'}
+PASS  the same attack leads the sandbox service's mount elsewhere there: [('sandbox', '2049:3670352 -> state/sessions'), ('sandbox', '2049:3727972 -> workspaces'), ('sandbox', '2049:3727973 -> state/delegation'), ('sandbox', '2049:3728007 -> data')] …
+
+VERDICT confirmed

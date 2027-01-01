@@ -92,15 +92,15 @@ def test_USR_25_a_proxy_that_is_not_named_or_that_a_container_reaches_stops_noth
 
 # --- USR-01: nothing of the home ----------------------------------------------------------------------------------------------------------------------------
 
-OF_BEFORE = {".config/claude-sandbox/settings.json": '{"agents": {"claude": {"homeDir": "/nowhere/claude"}}}', ".config/claude-sandbox/auth.json": '{"tok": {"type": "claude-token", "token": "of-nina-alone"}}', ".claude/.credentials.json": "of-nina-alone",
+IN_THE_HOME = {".config/claude-sandbox/settings.json": '{"agents": {"claude": {"homeDir": "/nowhere/claude"}}}', ".config/claude-sandbox/auth.json": '{"tok": {"type": "claude-token", "token": "of-nina-alone"}}', ".claude/.credentials.json": "of-nina-alone",
              ".claude.json": "of-nina-alone", ".copilot/config.json": "of-nina-alone", ".config/gcloud/application_default_credentials.json": "of-nina-alone"}
 
 
-@pytest.mark.parametrize("home", ["a home with nothing in it", "one with the files that the version before went by"])
+@pytest.mark.parametrize("home", ["a home with nothing in it", "one with settings, authentications and logins in it"])
 def test_USR_01_STK_28_nothing_of_the_home_is_handed_over_made_or_spoken_of(user, home):
     """USR-01, STK-28: install.sh hands root's program no option that names a file or directory of the home, the option `mounts` of before least of all, and nothing that such a file holds; it makes and changes none there but its launchers, the settings directory and the agents' own among them, and prints no line about one."""
     if home != "a home with nothing in it":
-        for name, text in OF_BEFORE.items():
+        for name, text in IN_THE_HOME.items():
             (user.home / name).parent.mkdir(parents=True, exist_ok=True)
             (user.home / name).write_text(text)
     of_its = lambda: {p: its for p, its in (tree(user.home) if user.home.exists() else {}).items() if any(part in Path(p).relative_to(user.home).parts for part in (".config", ".claude", ".claude.json", ".copilot"))}  # noqa: E731

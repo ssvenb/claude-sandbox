@@ -222,12 +222,12 @@ class WebUi:
     """What stands in for the web UI's container: this file's image, under a name of the test's own, with the labels that the compose file gives the container that is put on the runs' networks, for this user."""
 
     def __init__(self):
-        # The file as install-host.sh has root's program write it, the containers of the drivers' manifests in it (CMP-14).
-        done = subprocess.run([sys.executable, "-I", "-B", str(REPO / "src/broker/stack.py"), "render", str(REPO / "src/broker/compose.yml"), str(os.getuid()), str(os.getgid()), "198.18.0.0/16"],
+        # The template as install-host.sh has root's program render it, the containers of the drivers' manifests in it (CMP-14).
+        done = subprocess.run([sys.executable, "-I", "-B", str(REPO / "src/broker/stack.py"), "render", str(REPO / "src/broker/compose.yml"), str(os.getuid()), str(os.getgid()), "198.18.0.0/16", ""],  # of no release, as in a clone
                               capture_output=True, text=True, check=True).stdout
         relays = [its["labels"] for its in yaml.safe_load(done)["services"].values() if (its.get("labels") or {}).get("claude-sandbox.kind") == "relay"]
         assert len(relays) == 1, f"NET-03, STK-30: of the stack's containers {len(relays)} are to be put on the networks of what a run serves"
-        self.labels = {k: str(v) for k, v in relays[0].items() if "${" not in str(v)}
+        self.labels = {k: str(v) for k, v in relays[0].items() if "@" not in str(v)}  # but what root's program puts in by the options
         self.name = f"{WEB}{os.urandom(4).hex()}"
         self.start()
 

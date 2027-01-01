@@ -1,0 +1,29 @@
+=== a machine without an image, `sudo docker compose -f /etc/claude-sandbox/compose.yml up -d --pull always`: exit 0, 72 s, all 11 healthy 3.0 s later
+    before it, the web UI: GET /api/projects: {"projects":["p"]} [200 after 0.310231 s]; GET / : 200
+
+=== (f) a SERVICE is missing: the file has no `poll`, which the executor and the drivers of the real images want. The command: exit 0 after 11 s; it ends with
+       Container claude-sandbox-sweep-1 Started 
+       Container claude-sandbox-orchestrator-1 Started
+    20 s later: not well: ['jobs', 'orchestrator', 'web']; made anew: ['jobs', 'orchestrator', 'sweep', 'web']
+    the open run's containers: as before
+    $ sudo docker compose -f /etc/claude-sandbox/compose.yml ps -a
+      agent	Up About a minute (healthy)
+      credentials	Up About a minute (healthy)
+      credproxy	Up About a minute (healthy)
+      delegation	Up About a minute (healthy)
+      jobs	Up 32 seconds (health: starting)
+      orchestrator	Up 27 seconds (health: starting)
+      plugin-data	Up About a minute (healthy)
+      sandbox	Up About a minute (healthy)
+      sweep	Up 30 seconds (healthy)
+      web	Up 33 seconds (health: starting)
+      web-server	Up About a minute (healthy)
+    $ sudo journalctl -t claude-sandbox-jobs   (last line of 15)
+      2026-12-30T13:39:37+00:00 INFO job executor: takes the jobs of the stack
+    $ sudo journalctl -t claude-sandbox-web   (last line of 2)
+      2026-12-30T13:39:36+00:00 INFO web UI server: serves the web server (10.213.255.224/28, eth1, port 8787)
+    the web UI: GET /api/projects: {"projects":["p"]} [200 after 0.251592 s]; GET / : 200
+PASS  the newer file on disk (as install-host.sh would write it) and the command again: exit 0, all 12 healthy 1.8 s later
+    the run that was open all the while: its containers as before, output lines 1 to 145 each once
+
+VERDICTS (f: a newer file repairs it) confirmed

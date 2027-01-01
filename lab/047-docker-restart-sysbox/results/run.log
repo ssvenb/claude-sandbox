@@ -1,0 +1,32 @@
+=== 1. the package beside the stack's running containers
+    exit 1:  documentation for details. "docker rm $(docker ps -a -q) -f" dpkg: error processing package sysbox-ce (--install): installed sysbox-ce package post-installation script subprocess returned error exit status 1 Errors were encountered while processing: sysbox-ce
+PASS  it refuses, so the containers have to go for it
+
+=== 2. a snapshot, the containers removed, the package, and back from the snapshot, the registry out of reach
+    $ sudo docker compose -f /etc/claude-sandbox/compose.yml config >snapshot.yml: 936 lines
+    $ sudo docker compose -f /etc/claude-sandbox/compose.yml rm --stop --force
+    dpkg -i: exit 0; Docker's runtimes: ["io.containerd.runc.v2","runc","sysbox-runc"]
+PASS  Sysbox 0.7.1 installs
+PASS  up from the snapshot: exit 0, 13 s, 12 healthy
+PASS  the usual command afterwards makes none anew
+
+=== 3. the simpler way: no snapshot, the usual command brings them back (and the newest release with it; it needs the registry)
+    exit 0, 10 s, 12 healthy
+
+=== 4. cut short in between (removed, then a boot): do they come back by themselves?
+    after a boot there are 0 containers of the stack; then the usual command: exit 0, 12
+=== units of ours: with Sysbox installed
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (478 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 296 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours beside the broker's (Sysbox's own three are its package's)
+
+VERDICT confirmed

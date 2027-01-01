@@ -46,11 +46,6 @@ model come. How the sandbox is built to meet them is in [ARCHITECTURE.md](ARCHIT
 - **INST-17** install-host.sh shall need nothing from the checkout's environment (only the system's `python3 -I`), so that root can run it from a copy it owns, a release or a pinned ref rather than from a checkout NAME can write.
 - **INST-81** install-host.sh shall run no driver's code as root: drivers have no hook of their own in it.
 
-## Installation and running › The migration script
-
-- **SEC-134** The migration script shall do as NAME all that it does in NAME's home and NAME's systemd session, but for reading what it copies (MIG-11), which takes root, and shall open that without following a symbolic link, neither on the way to it nor in it, so that nothing that a process of NAME's puts there meanwhile has it read or write another file of the host; if a directory that it is to copy, one on the way to it or a single project's data directory is itself a symbolic link, then it shall stop with an error message naming that link, and exit status 1, before it ends a session or stops a unit.
-- **SEC-135** The migration script shall copy into the stack's volume none of the version before's own keys and tokens (`service.key`, `driver.token`, `executor.token`), no credential of a run (`/run/credentials`), no agent's login and not the environment file; the authentications with their files (MIG-17) it shall copy to the credentials service's place alone, readable by the user alone (SEC-93), and it shall print nothing of any of these but an authentication's name.
-
 ## Authentications › The authentication file
 
 An export (CFG-31) is the one way in which the authentications' secrets leave the sandbox as they are.
@@ -83,6 +78,7 @@ An export (CFG-31) is the one way in which the authentications' secrets leave th
 - **SEC-110** The containers of the stack, a run's container, a run's executor's container and a plugin's process's container shall run as the user, not as root, with no capability, no way to gain one, and a root filesystem they cannot write to but for `/tmp`.
 - **SEC-111** The sandbox shall mount the Docker broker's socket into the sandbox service's container and into no other, the one unix socket that crosses into a container of the sandbox's; no plugin or agent code runs in that container (SEC-81), and what whoever takes it over can have the broker do ends at SEC-105, SEC-106, SEC-108, SEC-118 and SEC-119 ([what it can reach](../src/broker/spec/ARCHITECTURE.md#what-the-sandbox-service-can-reach)).
 - **SEC-128** Each container of the stack shall have of the stack's volume (STK-21) only the directories that [ARCHITECTURE.md](ARCHITECTURE.md#the-stacks-volume) lists for it mounted, those of STK-30 none, and no container of a run the volume or more of it than the volumes and secrets a service names for it (SVC-40).
+- **SEC-148** The sandbox shall document in the README that whoever can write to the registry of its images (STK-05) gets, at a machine's next update, their own code into the containers of the sandbox and with it all that these hold, the service key, the authentications with their secrets and the agents' logins among it, but not root on the host, and how a machine is held to exact images by hand: by a second file of root's that names each image's version `X.Y.Z` with its digest, given beside the compose file at each run of the stack's command (STK-47).
 
 ## Services › The runs' networks
 

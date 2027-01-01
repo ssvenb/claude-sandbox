@@ -158,10 +158,11 @@ def test_SEC_146_a_manifest_that_opens_what_is_to_be_apart_writes_no_compose_fil
 
 
 def test_SEC_146_the_stand_in_drivers_as_they_are_are_taken(host):  # noqa: F811
-    """The check itself: these two manifests, whose names are their own, are in the file."""
+    """The check itself: these two manifests, whose names are their own, are in the compose file's template as it was rendered beside root's stack.py (ARCHITECTURE.md, The stack), the sign-in too, which the compose file has with its option alone (STK-02)."""
     host.root()
     done = installed(host, BOTH, "good")
-    said = (host.compose / "compose.yml").read_text()
+    assert (host.compose / "compose.yml").is_file(), done.stdout + done.stderr
+    said = "\n".join(file.read_text() for file in host.broker.glob("*.yml"))
     assert done.returncode == 0 and all(f"\n  {name}:\n" in said for name in (A_DRIVER, A_PUBLISHED_DRIVER, "a-server", "sign-in", INNER, SIGNED, FRONT)), done.stdout + done.stderr
 
 

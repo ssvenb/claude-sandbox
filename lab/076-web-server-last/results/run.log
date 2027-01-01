@@ -1,0 +1,181 @@
+198:  web-server:
+199-    <<: *container
+200-    depends_on: {agent: {condition: service_started, required: false}, credentials: {condition: service_started, required: false}, credproxy: {condition: service_started, required: false}, delegation: {condition: service_started, required: false}, jobs: {condition: service_started, required: false}, orchestrator: {condition: service_started, required: false}, plugin-data: {condition: service_started, required: false}, poll: {condition: service_started, required: false}, sandbox: {condition: service_started, required: false}, sweep: {condition: service_started, required: false}, web: {condition: service_started, required: false}}
+
+
+=== 1. a first start, the address away: exit 1 after 61 s; it ends with
+      Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (cf33e3280fd8f300795bc589152d04014adc6f1d2f42db60253b9af3cf367d63): failed to bind host port 10.99.99.9:8787/tcp: cannot assign requested address
+    the other 11 healthy 0.4 s later; the web server: created (no check)
+PASS  the web server's container alone is down
+=== units of ours: 1. a first start
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (469 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 289 units looked at)
+  not ours: 11 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 1. a first start: the address is there (web server: created (no check)), the command again: exit 0 after 4 s, all 12 healthy 3.2 s later, the web UI answers 200
+PASS  it brings up the web server's container and touches no other
+=== units of ours: 1. a first start
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 2.1 an update of `services` and `web-server`, the address away: exit 1 after 11 s; it ends with
+      Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (84d690de75471734764dd93de10c10cdb093f7c48bd305b7b2063fa3471fbe1d): failed to bind host port 10.99.99.9:8787/tcp: cannot assign requested address
+    the other 11 healthy 0.4 s later; the web server: created (no check)
+PASS  the web server's container alone is down
+=== units of ours: 2.1 an update of `services` and `web-server`
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (469 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 289 units looked at)
+  not ours: 11 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  the command once more, the address still away: exit 1, no container is touched
+
+=== 2.1 an update: the address is there (web server: created (no check)), the command again: exit 0 after 2 s, all 12 healthy 2.3 s later, the web UI answers 200
+PASS  it brings up the web server's container and touches no other
+=== units of ours: 2.1 an update
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 2.2 an update of `services` and `web-server`, the address away: exit 1 after 12 s; it ends with
+      Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (ff7271447fe1970e656ebcacf5272e5b444a42c884d39534f91c2c1a662172a3): failed to bind host port 10.99.99.9:8787/tcp: cannot assign requested address
+    the other 11 healthy 0.4 s later; the web server: created (no check)
+PASS  the web server's container alone is down
+=== units of ours: 2.2 an update of `services` and `web-server`
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (469 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 289 units looked at)
+  not ours: 11 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 2.2 an update: the address is there (web server: created (no check)), the command again: exit 0 after 4 s, all 12 healthy 1.4 s later, the web UI answers 200
+PASS  it brings up the web server's container and touches no other
+=== units of ours: 2.2 an update
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 2.3 an update of `services` and `web-server`, the address away: exit 1 after 22 s; it ends with
+      Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (b9dcfcc6cfe41809a1527fc91d54a0cbb8815340b52468c360995c6e3e91e347): failed to bind host port 10.99.99.9:8787/tcp: cannot assign requested address
+    the other 11 healthy 0.5 s later; the web server: created (no check)
+PASS  the web server's container alone is down
+=== units of ours: 2.3 an update of `services` and `web-server`
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (469 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 289 units looked at)
+  not ours: 11 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 2.3 an update: the address is there (web server: created (no check)), the command again: exit 0 after 2 s, all 12 healthy 1.8 s later, the web UI answers 200
+PASS  it brings up the web server's container and touches no other
+=== units of ours: 2.3 an update
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 3. the address goes while the web server runs, and an update that does not change its image: exit 0, all healthy 2.2 s later
+PASS  the web server's container goes on, neither made anew nor restarted, though it depends on what was
+
+=== 4. a boot, the address late: the other 11 healthy after 3.1 s; the web server: exited unhealthy, 826aad6d5649790e5eaa916cbd2c5fed03778c3b): failed to bind host port 10.99.99.9:8787/tcp: cannot assign requested address
+PASS  the web server's container alone is down
+=== units of ours: 4. a boot, the address late
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (469 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 289 units looked at)
+  not ours: 11 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  the command while it is still away: exit 1, no other container is touched
+    25 s after the address came, without a command: exited unhealthy
+
+=== 4. after the boot: the address is there (web server: exited unhealthy), the command again: exit 0 after 1 s, all 12 healthy 1.4 s later, the web UI answers 200
+PASS  it brings up the web server's container and touches no other
+=== units of ours: 4. after the boot
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 7 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 292 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+
+=== 5. the port taken by another program: the same place, another error
+    exit 1
+      Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint claude-sandbox-web-server-1 (1efe448471592f56f7ed204515ff88f907ab054001be5bc14393a706366948c6): failed to bind host port 10.99.99.9:8787/tcp: address already in use
+    the other 11 healthy 1.0 s later; the web server: created (no check)
+
+=== 6. a driver left out by --skip: may the dependency list name its container all the same (`required: false`)?
+    left out as today, `!reset null` (with_options): exit 1
+      service "web-server" depends on undefined service "orchestrator": invalid compose project
+    left out by a profile that is not asked for: exit 0, healthy 1.3 s later; containers: ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web', 'web-server']
+PASS  the web server starts, and the container that was left out does not
+
+VERDICTS first start: confirmed, units: confirmed, update: confirmed, boot: confirmed, skip by a profile: confirmed

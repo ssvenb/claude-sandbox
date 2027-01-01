@@ -11,13 +11,13 @@ from acceptance.services import STATE, driver_token, write_tokens
 
 ASKS = {"v": 1, "op": "stack.token", "args": {}}
 COMMANDS = {"--list": ["--list"], "--stop": ["--stop", "0a1b2c"], "--sweep-runs": ["--sweep-runs"], "--chat": ["--run-id", "0a1b2c", "--chat"]}
-OF_BEFORE = "driver.token"  # where it lay in the home until step 5.11
+IN_THE_HOME = "driver.token"  # a file by this name in the home, which run.sh does not go by
 
 
 @contextlib.contextmanager
 def nothing_in_the_home(cli):
-    """The driver's token file is gone from HOME, as on every installation of now, while the services, which were started with a key there, answer."""
-    file = cli.home / STATE / OF_BEFORE
+    """The driver's token file is gone from HOME, as on every installation, while the services, which were started with a key there, answer."""
+    file = cli.home / STATE / IN_THE_HOME
     file.unlink()
     try:
         yield file
@@ -63,8 +63,8 @@ def tree(pid: int) -> list[int]:
 
 @pytest.mark.parametrize("command", COMMANDS)
 def test_SEC_125_a_token_that_lies_in_the_home_is_nobodys(cli, token_broker, command):
-    """SEC-125, INST-162: the broker refuses, and the driver's token lies in the home as an earlier version left it, a good one: run.sh does not go by it: exit status 1, an error message that names ./install.sh, no session, and nothing of the token shown."""
-    assert (cli.home / STATE / OF_BEFORE).is_file(), "the check itself: there is no token in the home"
+    """SEC-125, INST-162: the broker refuses, and the driver's token lies in the home, a good one: run.sh does not go by it: exit status 1, an error message that names ./install.sh, no session, and nothing of the token shown."""
+    assert (cli.home / STATE / IN_THE_HOME).is_file(), "the check itself: there is no token in the home"
     token_broker.says = {"error": "refused: not for you", "refused": True}
     stopped(cli, command)
     assert token_broker.asked, "SEC-125: the broker was not asked"

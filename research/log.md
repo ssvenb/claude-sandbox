@@ -346,3 +346,10 @@ Page 16's sentence on OpenShell's MicroVM driver checked again: both halves hold
 One finding, right: OpenShell's #5932 is reviewed, not approved, and a user has run Docker in it on x86-64, where no container started. Its comments had been read cut off. Page 03 now gives the test's result; the condition to look again, and ASM-128, is a release in which Docker runs in the guest, not the closing of #5925.
 Two more points: Kata has two runtimes. Meant is the Rust one, the default; the page cited for Docker was the Go one's. Each claim now says which it is about, and ASM-126 names the runtime and its configuration. That Kata needs no restart of Docker was said too firmly: its own pages differ, Docker's reference speaks for a reload, ASM-126 tries it.
 Found while rereading: nested VMs in Docker Sandboxes are missing on Linux, not everywhere.
+
+## [2027-01-01] query | alternatives: how Scion works, and whether it could make ours simpler
+
+The user's question on the survey's nearest self-hosted project. Wrote findings/09 from Scion's source, documentation, issues and roadmap at commit ec47c7cb of the day; plan, index, sources and pages 02 and 03 follow. Nothing was run.
+Found: one App and one set of GitHub permissions for a project, none by role; a lead may start any role; events of its own App are dropped, so a review by an agent wakes nobody; Claude's login in the container; with Docker and a Hub on loopback the agents are on the host's network. A credential proxy is accepted there, without a design yet.
+Corrected: the survey said Scion would take roles, orchestration and UI off us together. The UI yes, the other two not as finely as ours; its mark in the index goes from ● to ◐. The survey had also not named its experimental runtime on Docker Sandboxes, whose authors' notes now stand beside ASM-113 and ASM-114.
+Recommended, not decided: leave it, no PoC, no new assumption; look again on three conditions.

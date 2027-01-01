@@ -112,7 +112,7 @@ class Built:
                         with self.lock:
                             self._look(key, names)
             except Error as e:
-                self.service.log.warning(f"the unused image {key[:12]} ({', '.join(there.get(key, {}).get('names') or ['it has no name'])}) could not be removed: {e.message}; it is tried again the next time")
+                self.service.log.warning(f"the unused image {key[:12]} ({', '.join(there.get(key, {}).get('names') or ['it has no name'])}) could not be removed: {' | '.join(e.message.split(chr(10)))}; it is tried again the next time")  # one line (SBX-66)
 
     def _look(self, key: str, turns: list[str]) -> None:
         """The image removed where it is unused, and its record where it is gone. `turns`: the names of which the turn is had: one that has another by now is looked at the next time."""

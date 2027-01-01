@@ -144,6 +144,19 @@ def test_SBX_66_one_that_cannot_be_removed_is_warned_of_once_a_time_with_why_and
     assert not s.fake.images and not s.records() and len(s.warned) == 1
 
 
+def test_SBX_66_one_whose_name_cannot_be_taken_from_it_is_warned_of_in_one_line(s):
+    """Regression: what Docker says of a build that fails is several lines."""
+    build(s.open(1), 1)
+    s.close(1)
+    s.svc.known, real = {"projects": [], "groups": []}, s.fake.image_build
+    s.fake.image_build = lambda **args: {"exit": 1, "output": "#1 [internal]\n#1 DONE\nERROR: the disk says no\n"}
+    s.sweep()
+    assert len(s.warned) == 1 and "\n" not in s.warned[0] and "the disk says no" in s.warned[0] and NAME in s.warned[0] and list(s.there()) == [f"{NAME}:latest"]
+    s.fake.image_build = real
+    s.sweep()
+    assert not s.there() and not s.records()
+
+
 def test_SBX_63_a_build_under_way_is_not_waited_for_and_what_it_replaces_goes_the_next_time(s):
     """Regression: each session that started or ended waited until another run's plugin had its image built, for as long as that took: the turn over the image's name is the build's."""
     build(s.open(1), 1)

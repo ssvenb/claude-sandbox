@@ -1,0 +1,90 @@
+name: deploy
+
+# What a push to the default branch and the weekly run bring out, and no other event (CI-36): the sandbox's images, then a release where one is due
+# (.github/spec/REQUIREMENTS.md, "Tests in CI"). A push waits for no test or check and starts none (CI-57). Once a week, on the default
+# branch's head: every unit test (tests.yml), then every image built anew for Debian's updates (CI-47).
+on:
+  push:
+    branches: [main]  # the default branch
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+# A newer push cancels the older one's run, and no weekly one (CI-19). Not `github.workflow` in the group's name: in the tests.yml called below
+# that is this workflow's name too, and with one group for both the run would cancel itself.
+concurrency:
+  group: images-and-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Which of them have changed each one's own run of the job `images` finds out (CI-41).
+  list:
+    name: Which images there are
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.list.outputs.images }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: list
+        run: |
+          images=$(python3 -I .github/images.py names)  # by itself, so that its failure fails the step
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+
+  weekly:
+    name: Every unit test (CI-47)
+    if: github.event_name == 'schedule'
+    permissions:  # what tests.yml's jobs ask for: with less, GitHub starts no run of this workflow, a push's neither
+      contents: read
+      actions: read
+    uses: ./.github/workflows/tests.yml
+
+  # Once both jobs above have succeeded or were skipped: on a push `weekly` is (CI-57), once a week the unit tests have to succeed first (CI-47): the sandbox's images and the drivers' own, each built and pushed to GitHub's container registry where what it is built from has changed, and once a
+  # week where a package of it has a newer version (.github/images.py: CI-32 to CI-48), by itself, so that none waits for another or falls with it. No other job but the release's may write packages (CI-38).
+  images:
+    name: ${{ matrix.image }} to the registry
+    needs: [list, weekly]
+    if: "!cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')"
+    concurrency:  # a push's run and the weekly one side by side: one after the other, or the older commit's might move the tag `main` back that the newer one's has just moved
+      group: image-${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.list.outputs.images) }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -I .github/images.py ${{ github.event_name == 'schedule' && 'weekly' || 'push' }} ${{ matrix.image }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # After them, once every one has succeeded: a release X.Y.Z of this commit, where something is new since the last one (.github/release.py: CI-49, CI-50, CI-56, CI-62, CI-63): the four images' tags X.Y.Z, the GitHub release with
+  # the host's part, the images' tags X.Y. One at a time; what a run that was cut short left, the next one makes good. It builds nothing; beside the auto-merge it alone may write the repository's contents, and
+  # beside the job above it alone may write packages (CI-38, CI-51). Its `if:` names the images' result, since a skipped `weekly` would else skip it too.
+  release:
+    name: The release
+    needs: [images]
+    if: "!cancelled() && needs.images.result == 'success'"
+    concurrency:
+      group: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the last release's tag and what has changed since
+      - run: python3 -I .github/release.py make
+        env:
+          GH_TOKEN: ${{ github.token }}

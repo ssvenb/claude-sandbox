@@ -125,14 +125,14 @@ def test_SEC_110_SEC_107_STK_11_a_runs_own_container_is_confined_and_its_log_is_
 
 
 @pytest.mark.parametrize("more", [{}, {"features": ["kvm"], "networks": [{"name": "n1"}, {"name": "n2"}]}, {"features": ["net_admin", "kvm"]}])
-def test_SEC_148_a_container_with_the_feature_kvm_forwards_nothing_and_has_nothing_else_of_a_runs_own(more):
+def test_SEC_149_a_container_with_the_feature_kvm_forwards_nothing_and_has_nothing_else_of_a_runs_own(more):
     host = api.create_body(api.check("sandbox.create", {**CLEANUP, **more}), 7)["HostConfig"]
     assert host.get("Sysctls") == ({"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"} if more else None)
     assert "ReadonlyRootfs" not in host and "Tmpfs" not in host and host["LogConfig"] == api.LOG
 
 
 @pytest.mark.parametrize("feature", sorted(set(api.FEATURES) - {"kvm"}))
-def test_SEC_148_a_container_with_another_feature_forwards_as_docker_has_it(feature):
+def test_SEC_149_a_container_with_another_feature_forwards_as_docker_has_it(feature):
     assert "Sysctls" not in api.create_body(api.check("sandbox.create", {**CLEANUP, "features": [feature]}), 7)["HostConfig"]
 
 

@@ -71,7 +71,7 @@ def in_volume(place):
 # What a run's own processes run in (SEC-110): containers of these kinds, from the runs' image alone (STK-38).
 OWN_KINDS = ("run", "executor", "plugin")
 RUNS_IMAGE = "claude-sandbox-runs"
-# Of a container that is on several networks: nothing is passed on from one to another, and no packet taken whose source is not of the network it came in on (SEC-107, SEC-148).
+# Of a container that is on several networks: nothing is passed on from one to another, and no packet taken whose source is not of the network it came in on (SEC-107, SEC-149).
 CLOSED = {"Sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"}}
 CONFINED = {"ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""}, **CLOSED}  # /tmp by Docker's own options for it: anybody's to write to, as it is
 
@@ -79,7 +79,7 @@ CONFINED = {"ReadonlyRootfs": True, "Tmpfs": {"/tmp": ""}, **CLOSED}  # /tmp by 
 FEATURES = {
     "tun": {"CapAdd": ["NET_ADMIN"], "Devices": ["/dev/net/tun"]},  # a tunnel of a plugin's, in its own netns
     "net_admin": {"CapAdd": ["NET_ADMIN"]},
-    "kvm": {"Devices": ["/dev/kvm"]},  # a virtual machine's own container, beside the sandbox (SEC-148)
+    "kvm": {"Devices": ["/dev/kvm"]},  # a virtual machine's own container, beside the sandbox (SEC-149)
     "sysbox": {"Runtime": "sysbox-runc"},  # a Docker daemon of the sandbox's own
 }
 # Every flag a `docker` argv built here may carry (start_argv & co.): the test that it carries

@@ -41,13 +41,13 @@ def sent(its, data: bytes, pieces=1, last=True, size=None, **more):
     return s
 
 
-# --- an image's header (SEC-153) --------------------------------------------------------------------------------------------
+# --- an image's header (SEC-154) --------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("data, why", [
     (made.qcow2(), None), (made.qcow2(version=2), None), (b"", "no qcow2"), (b"QFI\xfb\0\0\0\3", "no qcow2"), (b"KDMV" + bytes(200), "no qcow2"), (made.qcow2(version=4), "version 2 or 3"),
     (made.qcow2(backing=104), "backing file"), (made.qcow2(version=2, backing=72), "backing file"), (made.qcow2(features=4), "external data file"), (made.qcow2(snapshots=65536), "a snapshot"), (made.qcow2(features=0b11011), None)],
     ids=["good", "version 2", "empty", "cut short", "vmdk", "version 4", "backing", "backing of version 2", "data file", "snapshots", "compressed"])
-def test_SEC_153_the_header_is_read_before_any_of_qemus_code_does(tmp_path, data, why):
+def test_SEC_154_the_header_is_read_before_any_of_qemus_code_does(tmp_path, data, why):
     (tmp_path / "i").write_bytes(data)
     if why is None:
         return vm.header(str(tmp_path / "i"))
@@ -58,7 +58,7 @@ def test_SEC_153_the_header_is_read_before_any_of_qemus_code_does(tmp_path, data
 @pytest.mark.parametrize("info, why", [
     ({"virtual-size": 4 << 30}, None), ({"virtual-size": (4 << 30) + 1}, "virtual size, 4.0 GiB, is over diskGb"), ({"virtual-size": 1, "backing-filename": "/etc/shadow"}, "backing file"),
     ({"virtual-size": 1, "format-specific": {"data": {"data-file": "x"}}}, "external data file"), ({"virtual-size": 1, "snapshots": [{}]}, "a snapshot")])
-def test_SEC_153_qemu_img_has_the_second_look(tmp_path, monkeypatch, info, why):
+def test_SEC_154_qemu_img_has_the_second_look(tmp_path, monkeypatch, info, why):
     (tmp_path / "i").write_bytes(made.qcow2())
     (tmp_path / "qemu-img").write_text(f"#!/bin/sh\necho '{json.dumps(info)}'\necho \"$@\" >{tmp_path}/args; ulimit -v >>{tmp_path}/args; ulimit -t >>{tmp_path}/args\n")
     (tmp_path / "qemu-img").chmod(0o755)
@@ -72,7 +72,7 @@ def test_SEC_153_qemu_img_has_the_second_look(tmp_path, monkeypatch, info, why):
 
 
 @pytest.mark.parametrize("does, why", [("while :; do :; done", "CPU time"), ("echo no such >&2; exit 1", "cannot read it.*no such"), ("exec sleep 60", "more than 2 s")])
-def test_SEC_153_a_look_that_takes_too_much_is_a_refusal(tmp_path, monkeypatch, does, why):
+def test_SEC_154_a_look_that_takes_too_much_is_a_refusal(tmp_path, monkeypatch, does, why):
     monkeypatch.setattr(vm, "CPU_TIME", 1)
     monkeypatch.setattr(vm, "LOOK", 2 if "sleep" in does else 20)
     (tmp_path / "i").write_bytes(made.qcow2())
@@ -84,7 +84,7 @@ def test_SEC_153_a_look_that_takes_too_much_is_a_refusal(tmp_path, monkeypatch, 
 
 
 @pytest.mark.skipif(not shutil.which("qemu-img"), reason="no qemu-img here")
-def test_SEC_153_real_images_by_the_real_qemu_img(tmp_path):
+def test_SEC_154_real_images_by_the_real_qemu_img(tmp_path):
     def image(name, *args):
         subprocess.run(["qemu-img", *args], check=True, capture_output=True, cwd=tmp_path)
         return str(tmp_path / name)
@@ -104,7 +104,7 @@ def test_check_says_why_it_refuses_the_projects_image(tmp_path, capsys):
 # --- QEMU ---------------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("vendor, cpu", [("GenuineIntel", "host,vmx=off"), ("AuthenticAMD", "host,svm=off"), ("HygonGenuine", "host,svm=off"), ("", "host,vmx=off")])
-def test_SEC_156_the_hosts_cpu_without_its_virtualization(vendor, cpu):
+def test_SEC_157_the_hosts_cpu_without_its_virtualization(vendor, cpu):
     assert vm.without_kvm(f"processor\t: 0\nvendor_id\t: {vendor}\nflags\t: vmx svm\n") == cpu
 
 
@@ -118,7 +118,7 @@ def test_VIRT_34_VIRT_35_the_plugins_own_kernel_is_started_directly_and_any_othe
         assert "user,id=net,hostfwd=tcp:10.0.0.2:2222-:22" in args and args[args.index("-smp") + 1] == "3" and args[args.index("-m") + 1] == "2G" and "-nodefaults" in args
 
 
-def test_SEC_154_qemu_has_its_bound_and_one_arena(machine):
+def test_SEC_155_qemu_has_its_bound_and_one_arena(machine):
     its = machine(SECRET)
     with held(its) as s:
         assert made.line(s) == {"started": True}
@@ -182,7 +182,7 @@ def test_VIRT_28_it_ends_though_what_is_to_be_removed_goes_meanwhile(tmp_path):
 
 
 @pytest.mark.parametrize("first", [b"\n", b"0" * 64 + b"\n", b'{"secret": "' + b"0" * 64 + b'", "op": "hold"}\n', b'{"op": "down"}\n', b"[]\n", b'{"secret": 5}\n', b"[" * 5000 + b"\n"])
-def test_SEC_151_a_connection_without_the_secret_is_ended_and_does_nothing(machine, first):
+def test_SEC_152_a_connection_without_the_secret_is_ended_and_does_nothing(machine, first):
     its = machine(SECRET)
     with held(its) as s, socket.create_connection((its.at, vm.PORT), 5) as other:
         assert made.line(s) == {"started": True}
@@ -216,7 +216,7 @@ def test_VIRT_21_an_image_is_received_whole_and_started_from(machine):
 @pytest.mark.parametrize("data, how, more, why", [
     (made.qcow2(), {}, {"sha256": "0" * 64}, "its SHA-256 is"), (made.qcow2(), {"last": False}, {}, "broke off after 200 bytes"), (made.qcow2(), {"size": 300}, {}, "200 bytes of 300"),
     (made.qcow2(), {"size": (1 << 30) + 1}, {}, "larger than imageGb"), (made.qcow2(backing=1), {}, {}, "backing file")], ids=["another sum", "cut off", "shorter than said", "too large", "backing"])
-def test_SEC_152_VIRT_27_an_image_that_is_not_taken_is_removed_and_nothing_started(machine, data, how, more, why):
+def test_SEC_153_VIRT_27_an_image_that_is_not_taken_is_removed_and_nothing_started(machine, data, how, more, why):
     its = machine(SECRET)
     with held(its, vm={**SPEC, "image": "agent", **more}) as s:
         sent(its, data, **how).close()
@@ -232,7 +232,7 @@ def test_VIRT_27_an_image_that_stalls_is_given_up(machine):
         assert "no byte for" in made.line(s)["refused"] and until(lambda: not its.runs()) and machine.files() == []
 
 
-def test_SEC_152_the_bytes_are_counted_whatever_was_said(tmp_path, monkeypatch):
+def test_SEC_153_the_bytes_are_counted_whatever_was_said(tmp_path, monkeypatch):
     monkeypatch.setattr(vm, "GIB", 1000)
     monkeypatch.setattr(vm, "SPARE", 0)
     a, b = socket.socketpair()

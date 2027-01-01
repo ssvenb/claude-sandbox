@@ -6,8 +6,8 @@
 
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
-# `kvm up` makes the key, in here (SEC-157). The VM is new each time, and its host key with it: the broker made that, and ssh takes no
-# other (SEC-158).
+# `kvm up` makes the key, in here (SEC-158). The VM is new each time, and its host key with it: the broker made that, and ssh takes no
+# other (SEC-159).
 cat >"$HOME/.ssh/kvm.conf" <<CONF
 Host kvm
   User agent

@@ -8,7 +8,7 @@ It listens on --port in its container, which the agent's reaches at the name `vi
 the secret that the two containers were handed, unanswered (SEC-115). Its answers are lines of JSON; bin/kvm asks:
 
     {"op": "up", "key": the agent's public key, "image"?: true, "sha256"?}     {"says": what it waits for, and for how long} at least every 30 s, {"send": true} once the image of the agent's is wanted, {"sha256"} of what
-                                                                              arrived, last {"vm": {…}} or {"error": kind, "message"}. After {"send"} comes {"size"}, and then the image, which is passed on unread (SEC-155)
+                                                                              arrived, last {"vm": {…}} or {"error": kind, "message"}. After {"send"} comes {"size"}, and then the image, which is passed on unread (SEC-156)
     {"op": "down"}        {"vm": null}, once the VM's container is gone
     {"op": "status"}      {"vm", "last", "host"} (VIRT-29)
     {"op": "hostkeys"}    {"hostkeys": [the VM's]}
@@ -117,7 +117,7 @@ class Claims:
             self.data.remove("plugin", VMS + self.run_id)
 
 
-# --- keys (SEC-157, SEC-158) ------------------------------------------------------------------------------------------------------
+# --- keys (SEC-158, SEC-159) ------------------------------------------------------------------------------------------------------
 
 def pair() -> tuple[str, str]:
     """A new ed25519 key: the private one as OpenSSH has it, and the public one."""
@@ -330,7 +330,7 @@ class Broker:
                 phase, until = now, self.clock() + SAYS
 
     def _feed(self, talk: Talk, vm: VM) -> None:
-        """The image of the agent's passed on unread (SEC-155), to the VM's container once that is there."""
+        """The image of the agent's passed on unread (SEC-156), to the VM's container once that is there."""
         offer = talk.line(OFFER)
         with self.changed:
             if offer is None:
@@ -588,7 +588,7 @@ def name_of(run_id: str) -> str:
 
 
 def workload(run_id: str, image: str, group: int, volume: str, what: str, **more) -> dict:
-    """SEC-149: what the VM's container is started with, and the one that is started to see whether it could be (plugin.py)."""
+    """SEC-150: what the VM's container is started with, and the one that is started to see whether it could be (plugin.py)."""
     return {"name": name_of(run_id), "image": image, "command": "python3", "args": ["-I", "/opt/kvm/vm.py", what], "user": f"{os.getuid()}:{group}", "features": ["kvm"], "unprivileged": True, "reaper": True,
             "mounts": [{"source": {"volume": volume}, "target": "/vm", "readonly": False}], "outbound": True, **more}
 

@@ -183,13 +183,13 @@ def test_VIRT_20_VIRT_29_a_vm_comes_up_is_described_and_goes_with_kvm_down(b):
     assert [RUN in line and "project's" in line for line in b.logged] == [True, True] and "kvm down" in b.logged[1]  # LOG-45
 
 
-def test_SEC_149_SEC_150_what_the_vms_container_is_started_with(b):
+def test_SEC_150_SEC_151_what_the_vms_container_is_started_with(b):
     b.kvm("up")
     [spec] = b.sandbox.specs
     assert {k: v for k, v in spec.items() if k not in ("command", "args", "env")} == {
         "name": f"claude-sandbox-kvm-{RUN}", "image": "claude-sandbox-kvm:x", "user": f"{os.getuid()}:42", "features": ["kvm"], "unprivileged": True, "reaper": True, "cleanup": True, "outbound": True, "reached": "broker",
         "mounts": [{"source": {"volume": f"plugin/virtualization/{RUN}/vm"}, "target": "/vm", "readonly": False}]}
-    assert set(spec["env"]) == {"KVM_SECRET"} and len(bytes.fromhex(spec["env"]["KVM_SECRET"])) == 32  # SEC-151
+    assert set(spec["env"]) == {"KVM_SECRET"} and len(bytes.fromhex(spec["env"]["KVM_SECRET"])) == 32  # SEC-152
 
 
 def test_VIRT_28_kvm_down_ends_a_start_and_says_so_to_each_who_waits(b):
@@ -310,9 +310,9 @@ def test_VIRT_27_a_kvm_up_that_ends_later_leaves_the_vm_coming_up(b):
     assert until(lambda: b.status()["vm"]["state"] == "up")
 
 
-# --- the key (SEC-157, SEC-158) -----------------------------------------------------------------------------------------------------------------
+# --- the key (SEC-158, SEC-159) -----------------------------------------------------------------------------------------------------------------
 
-def test_SEC_157_the_agents_key_is_made_once_and_its_public_half_alone_sent(b):
+def test_SEC_158_the_agents_key_is_made_once_and_its_public_half_alone_sent(b):
     b.kvm("up")
     key = b.home / ".ssh/kvm_ed25519"
     assert key.read_text() == "private\n" and [p.name for p in (b.home / ".ssh").iterdir()] == ["kvm_ed25519"]
@@ -324,7 +324,7 @@ def test_SEC_157_the_agents_key_is_made_once_and_its_public_half_alone_sent(b):
             assert made.line(s)["error"] == "request"
 
 
-def test_SEC_158_each_vm_has_a_host_key_of_its_own_which_the_agent_is_told(b):
+def test_SEC_159_each_vm_has_a_host_key_of_its_own_which_the_agent_is_told(b):
     b.kvm("up")
     first = b.kvm("hostkeys").stdout
     b.kvm("down")

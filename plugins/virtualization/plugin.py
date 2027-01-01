@@ -36,7 +36,7 @@ DEBIAN = ("https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-
 DEBIAN_GB = 3  # its virtual size
 URL = re.compile(r"https?://[^\s\"'\\$`]+")
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
-# Of the plugin's own image the kernel and the initrd, for QEMU to start them itself (VIRT-34), and the package rsync, which it has not and `rsync -e ssh` needs (VIRT-31); any other is looked at before it is anybody's (SEC-153).
+# Of the plugin's own image the kernel and the initrd, for QEMU to start them itself (VIRT-34), and the package rsync, which it has not and `rsync -e ssh` needs (VIRT-31); any other is looked at before it is anybody's (SEC-154).
 KERNEL = r"""FROM base AS look
 RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs fdisk
 RUN --mount=type=bind,from=image,source=/image.qcow2,target=/image.qcow2 set -e; qemu-img convert -O raw /image.qcow2 /raw; \

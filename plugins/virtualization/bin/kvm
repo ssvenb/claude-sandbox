@@ -21,7 +21,7 @@ import urllib.request
 BROKER = ("virtualization", 7023)  # its address on this container's network (SBX-39); the plugin's hook says the port too
 WHERE = "%s:%d" % BROKER
 SECRET = os.path.join(os.environ.get("SANDBOX_HANDED") or "/run/claude-sandbox", "plugin-virtualization")  # what it takes a request by (SEC-115)
-KEY = os.path.expanduser("~/.ssh/kvm_ed25519")  # the agent's, made here, of which the broker is told the public half alone (SEC-157); agent-init.sh names it to ssh
+KEY = os.path.expanduser("~/.ssh/kvm_ed25519")  # the agent's, made here, of which the broker is told the public half alone (SEC-158); agent-init.sh names it to ssh
 CONNECT = 10  # seconds
 STALLS = 60  # seconds the image's URL may bring nothing
 LIMIT = 3

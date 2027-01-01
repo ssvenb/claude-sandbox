@@ -306,3 +306,27 @@ Corrected in existing-projects, 03, 08, 10, index and options: iron-proxy moved 
 
 Two findings, both right. smolvm has 113 published advisories, 6 critical and 44 high, not 30: that was the first page of GitHub's API. All counts on the pages were taken again over every page; the others hold. It is now named in the recommendation's trade-off.
 The light month of OpenAI's Agents API was priced with 4 GB, less than the profile: now 16 GB, $230. Looking for the same elsewhere: Claude Managed Agents has at most 8 GB, less than the heavy profile, now said.
+
+## [2027-01-01] query | alternatives: Claude Code's cloud in depth, and roles with an orchestrator there
+
+The user's four questions on the nearest managed candidate: what it lacks, whether it is extensible, our own MCP servers, roles and an orchestrator. Wrote findings/06 and 07; plan, index, sources and page 01's pointer follow. From Anthropic's documentation of the day alone, nothing was run.
+Found: every hosted session acts at GitHub as the user, so a reviewer there cannot approve a coder's pull request, and a session might approve in the user's name. A project's threads ignore a repository's MCP servers, hooks and permission rules. A server of ours can be reached over public HTTPS and can tell the environment that calls, not the session.
+Scripts may start scheduled tasks by HTTP and message sessions by the CLI, as documented, with a sign-in of 30 days at most. No documented way to read or end a session from outside.
+Recommended, not decided: a plain project first (ASM-118); then, only if rights by role are missed, a project for each role with one gateway of ours; threads in our containers by Remote Control where VPN and Docker must stay. Added ASM-119 to ASM-124 and two questions.
+Corrected in the index: the trial's reviewer can comment, not approve.
+
+## [2027-01-01] lint | alternatives: Claude Code's cloud, review round 1 of pull request #614
+
+Three findings, all right. The entry above says there is no documented way to read a session from outside: wrong. `claude --teleport` copies the conversation into a terminal, and `/schedule` has Claude read a run's log. Page 07 now says what each gives and what a program still lacks; way d is no longer priced as blind, and stays behind for its driver and its sign-in. Ending a session: still not found. ASM-123 tests the first.
+Keeping the repository out of the Claude GitHub App is not enough: connected by `/web-setup`, sessions reach all that the user's `gh` token does. Both conditions are now on page 06 and in ways c′ and d, and in ASM-122.
+Way g needs a proxy of ours that holds the Claude login, which Anthropic's terms may bar. Now said where it is recommended, in the table of the terms and in the index, where question 6 comes before its PoC.
+
+## [2027-01-01] ingest | alternatives: the user's answers to its six questions
+
+Recorded on findings/08. What counts is the granularity of rights, roles and orchestration; a vendor holding the data and closed source are fine, VPNs and other agents not mandatory, the sandbox is given to nobody for now, Anthropic is not asked.
+Page 07 has a new table that weighs the ways item by item against what ours enforces: on Ultra none equals it; scheduled tasks under an orchestrator of ours come nearest, and take the place of a project for each role as the way to build, if any. First recommendation now: keep roles and orchestrator, change what lies below (Docker Sandboxes), with the free trial beside it.
+Costs: the rented machine, €30 a month, is in every row that needs one, in place of an owned one and a price list's example; the user's case is heavy, on Ultra, with an estimate of the overrun in the cloud. A tunnel for AnyConnect through MCP answered on page 06: single calls, no ports, not worth it alone; added ASM-125. Questions 1 to 6 closed, 7 to 9 open.
+
+## [2027-01-01] lint | alternatives: review round 2 of pull request #614
+
+One finding, right. Page 06 offered, as the way to a VPN that needs no code, a project's thread on the rented machine. That machine runs claude-sandbox: an agent there is on the host, and can export the secrets of all authentications (SEC-01, SEC-09, SEC-125, SEC-136, SEC-137). The page now says so, and limits the way to another machine or a container of its own.

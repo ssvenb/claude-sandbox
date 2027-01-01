@@ -72,7 +72,7 @@ def of_qemu(said: str) -> None:
 
 def test_VIRT_39_VIRT_20_LOG_45_a_qemu_that_fails_is_the_runs_vm_no_more_and_status_says_how_it_ended(stack):  # noqa: F811
     """VIRT-39, VIRT-29, LOG-45: QEMU ends as it starts, the device being no KVM: `kvm up` exits 1 and says that QEMU ended, with its exit status and its error, no VM is the run's within 10 s, and `kvm status` keeps when it ended and the same; so does each of two `kvm up` that wait for one VM, an image of the agent's; the next `kvm up` starts a new one, in a container of its own. The broker's log has a line of each start and each end, with the run's ID, that the image was the
-    project's, and why it ended."""
+    project's, or the agent's, and why it ended."""
     s = started(stack)
     since = stack.sh("date +%s.%N").strip()
     for _ in range(2):
@@ -84,8 +84,8 @@ def test_VIRT_39_VIRT_20_LOG_45_a_qemu_that_fails_is_the_runs_vm_no_more_and_sta
     of = '{{.Actor.ID}} {{index .Actor.Attributes "claude-sandbox.run"}}'
     made = stack.sh(f"docker events --since {since} --until \"$(date +%s.%N)\" --filter event=start --format {shlex.quote(of)}").splitlines()
     assert len({line.split()[0] for line in made if line.split()[1:] and line.split()[1].startswith(s.run)}) == 2, f"VIRT-39: {made}"
-    lines = [line for line in logged(stack, s) if s.run in line and "project" in line]
-    assert len(set(lines)) >= 4 and all("info" in line.lower() or "INFO" in line for line in lines), f"LOG-45: {logged(stack, s)[-30:]}"
+    lines = [line for line in logged(stack, s) if "project" in line]
+    assert len(lines) == 4 and all(" INFO " in line for line in lines) and ["QEMU" in line for line in lines] == [False, True] * 2, f"LOG-45: not one info line of each start and each end: {logged(stack, s)}"
     up, _, where = coming_up(stack, s)
     waits = background(stack, s, "up")
     assert not stack.until(lambda: waits.status() is not None, 5), f"VIRT-24: {waits.said()}"
@@ -93,6 +93,10 @@ def test_VIRT_39_VIRT_20_LOG_45_a_qemu_that_fails_is_the_runs_vm_no_more_and_sta
     for one in (up, waits):
         assert one.ends(120) == 1, f"VIRT-39: {one.said()}"
         of_qemu(one.said())
+
+    def of_the_agents() -> list[str]:
+        return [line for line in logged(stack, s) if "agent" in line and "project" not in line and " INFO " in line]
+    assert stack.until(lambda: len(of_the_agents()) >= 2, 10) and ["QEMU" in line for line in of_the_agents()] == [False, True], f"LOG-45: of the agent's image: {logged(stack, s)}"
 
 
 def test_VIRT_37_the_sessions_end_takes_the_vms_container_along_within_10_s(stack):  # noqa: F811

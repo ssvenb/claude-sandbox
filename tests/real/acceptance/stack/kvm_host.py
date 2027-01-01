@@ -15,6 +15,7 @@ Pinned: the command is the plugin's bin/kvm; the broker is the one process of th
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shlex
 
@@ -338,8 +339,11 @@ def why(host, s) -> str:
     return last["why"] if isinstance(last["why"], str) else json.dumps(last["why"])
 
 
-def logged(host, s) -> list[str]:
-    """What the KVM broker logged: its container's output, and the plugin's entries of the run."""
-    entries = host.run(f"grep -rha -e {s.run} {stack_host.kept(stack_host.STATE)}/plugin-data").said
-    return [*host.run(f"docker logs {broker(host, s)}").said.splitlines(), *entries.splitlines()]
+LINE = re.compile(r"\d{4}-\d\d-\d\dT\S+ (?:ERROR|WARNING|INFO|DEBUG) [\w-]+: ")  # LOG-10's form, which tells a log's lines from whatever else names the run
 
+
+def logged(host, s) -> list[str]:
+    """The lines of the run's in the KVM broker's log, each once: of its container's output, and of the plugin's entries of the run."""
+    entries = host.run(f"grep -rha -e {s.run} {stack_host.kept(stack_host.STATE)}/plugin-data").said
+    said = [*host.run(f"docker logs {broker(host, s)}").said.splitlines(), *entries.splitlines()]
+    return [line for line in dict.fromkeys(said) if LINE.match(line) and s.run in line]

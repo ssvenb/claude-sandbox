@@ -298,7 +298,7 @@ def test_VIRT_27_a_kvm_up_that_is_killed_before_the_image_is_whole_leaves_nothin
         f.write(made.qcow2(1000))
         assert until(lambda: b.machine.files() == ["image.qcow2"])
         up.kill()
-    assert until(lambda: b.status()["vm"] is None) and not b.sandbox.its.runs() and b.machine.files() == []
+    assert until(lambda: b.broker.vm is None) and b.status()["vm"] is None and not b.sandbox.its.runs() and b.machine.files() == []
 
 
 def test_VIRT_27_a_kvm_up_that_ends_later_leaves_the_vm_coming_up(b):
@@ -416,7 +416,8 @@ def test_VIRT_32_why_there_is_no_connection_is_said(b, monkeypatch):
 def test_VIRT_42_a_vm_that_nobody_uses_is_ended_and_says_why(b):
     b.broker.idle = 1
     b.kvm("up")
-    assert until(lambda: b.status()["vm"] is None, 15) and "idle" in b.status()["last"]["why"] and not b.sandbox.its.runs() and "idle" in b.logged[1]
+    assert until(lambda: b.status()["vm"] is None, 15) and "idle" in b.status()["last"]["why"]
+    assert until(lambda: b.broker.vm is None) and not b.sandbox.its.runs() and "idle" in b.logged[1]  # which it is some moments after it is nobody's any more
 
 
 @pytest.mark.parametrize("how", ["a process", "a connection", "never"])

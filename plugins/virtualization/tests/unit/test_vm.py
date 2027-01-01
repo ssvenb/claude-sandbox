@@ -167,8 +167,10 @@ def test_a_broker_that_comes_back_is_told_what_it_missed(machine):
     with connected(its.at, secret=SECRET, op="hold", **{"from": 0}) as s:
         assert made.line(s) == {"started": True}
     with connected(its.at, secret=SECRET, op="hold", **{"from": 1}) as s:
-        s.sendall(b'{"op": "console"}\n')
-        assert made.line(s)["console"].splitlines() == [f"console line {n}" for n in range(11, 31)]
+        def console():
+            s.sendall(b'{"op": "console"}\n')
+            return made.line(s)["console"].splitlines()
+        assert until(lambda: console() == [f"console line {n}" for n in range(11, 31)])  # QEMU's stand-in may print them only now
 
 
 def test_VIRT_28_it_ends_though_what_is_to_be_removed_goes_meanwhile(tmp_path):

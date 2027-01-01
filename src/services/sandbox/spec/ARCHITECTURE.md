@@ -301,6 +301,9 @@ An image's labels are Docker's to say: how a recipe is read may change, and a ba
 
 - **How it is removed.** The broker removes no named image but one that the sandbox's run built. So the service first takes the name away by the empty image, as for a refused one (above), and then removes the image without a name.
 - **What stays.** An image without a record, one built before there were records among them, stays until it is removed by hand. A project that has not run since an update keeps its image until it runs again or is deleted; the user accepts that.
+- **A known gap: a container that the service is not shown.** The runtime port shows it the user's own containers, by their owner's label, which one started by hand from such an image inherits. One whose label was overridden (`docker create --label claude-sandbox.owner= …`), or that is another uid's, uses the image unseen. Where nothing else keeps that image, the clean-up
+  takes its name away under the container, and on Docker's containerd image store that can remove the image at once. The user decided to leave it so: the port does not say that an image is in use.
+- **Not the clean-up's doing.** Where a plugin builds another image under a tag that an image already has, Docker's containerd image store drops the old image at once, even where a container uses it.
 
 The services' containers are the user's too, so a plugin or the agent also reaches its own run's containers alone (SBX-43): the agent's container, `sandbox-<RUN_ID>`, and those tied to the
 session, whichever plugin registered them. The sandbox service knows both by name and compares before it asks the port, so a container's ID in place of its name

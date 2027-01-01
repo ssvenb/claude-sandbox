@@ -81,3 +81,12 @@ Written 2027-01-01, before the research, on `claude-code/20270101-73b604` at `fa
 **Criteria**, in the order of the [user's answers](findings/08-users-answers.md): (1) how finely rights, roles and orchestration can be set: rights at GitHub by role, which roles a lead may start, a cap, CI and reviews delivered to sessions, a session's branch, base and target, model and effort by role; (2) where credentials lie and what an agent reaches; (3) what of ours would go, what we would write; (4) pace, support, who stands behind it. VPNs and the other agents are wishes.
 
 **Method.** Scion's source, documentation, changelog and issues at one commit of the day, read, never run; where documentation and source differ, the source counts and the difference is named. Ours from the README, `spec/` and the components' folders. Where nothing is found: "not found". Assumptions only if a PoC is recommended.
+
+<a id="follow-up-agentgateway"></a>
+## Follow-up: agentgateway as the one policy point
+
+Written 2027-01-01 together with [page 10](findings/10-agentgateway-policy-point.md), after the PoC of pull request #618, whose experiments had their criteria from its task beforehand.
+
+**The user's question** is at the head of that page. **Decision it serves:** whether the design with containers on three levels is to be taken further, and with agentgateway or OpenShell as its policy point. Nothing is decided.
+
+**Criteria:** the user's [decision 7](../existing-projects/findings/15-levels.md#the-decisions) (all access through one point, no tokens and no Docker networks of ours for it); what is shown by an experiment and what only read; what stays ours. **Method:** the READMEs, logs and reviews of lab/077 to 086 against existing-projects' pages 15 to 18. No new sources, nothing run.

@@ -2,7 +2,7 @@
 
 # Tier 4: parts
 
-Read 2027-01-01, in documentation and, where said, code. Orchestrators and web UIs are on [page 02](02-self-hosted.md#orchestrators-and-web-uis-a-part). Sources: the links and [sources.md](../sources.md).
+Read 2027-01-01, in documentation and, where said, code; **agentgateway was also run** that day ([page 10](10-agentgateway-policy-point.md)). Orchestrators and web UIs are on [page 02](02-self-hosted.md#orchestrators-and-web-uis-a-part). Sources: the links and [sources.md](../sources.md).
 
 **Could one replace a part? Yes, two.** **agentgateway** could take over how our credential proxy forwards, decides and adds keys. A ready **openconnect container** could be the AnyConnect half of the VPN outside the agent. For minting GitHub's tokens nothing is smaller than ours.
 
@@ -13,7 +13,7 @@ What decides, from the [user's answers](../../existing-projects/findings/10-user
 | | Rules by method and path | Knows the sandbox by | Adds keys · reads a token from a file | Opens chosen hosts only | Claude's login outside | Licence · state | Against it |
 |---|---|---|---|---|---|---|---|
 | **Ours, extended** ([ASM-76](../../assumptions.md)) | Has | Its key | Has · has | To write | **Has, renews it** | ours | `CONNECT` and a certificate authority are ours to get right |
-| **[agentgateway](https://github.com/agentgateway/agentgateway)** (Linux Foundation) | Yes | Address, or a login on `CONNECT` | Yes · yes, watched ([docs](https://github.com/agentgateway/agentgateway/blob/main/schema/config.md)) | **[Yes](https://github.com/agentgateway/agentgateway/tree/main/examples/traffic-egress-proxy)** | Passes it on, does not renew | Apache-2.0 · v1.9.0, 2026-12-30 · 368 commits in December | Large; [18 advisories](https://github.com/agentgateway/agentgateway/security/advisories), one high; whether rules inside an opened tunnel know the caller is unclear |
+| **[agentgateway](https://github.com/agentgateway/agentgateway)** (Linux Foundation) | Yes | Address, or a login on `CONNECT` | Yes · yes, watched ([docs](https://github.com/agentgateway/agentgateway/blob/main/schema/config.md)) | **[Yes](https://github.com/agentgateway/agentgateway/tree/main/examples/traffic-egress-proxy)** | Adds it from a file, shown [against a stand-in only](../../../lab/086-gateway-claude-login/README.md); does not renew | Apache-2.0 · v1.9.0, 2026-12-30 · 368 commits in December | Large; [18 advisories](https://github.com/agentgateway/agentgateway/security/advisories), one high; [open defaults](10-agentgateway-policy-point.md#defaults). Rules inside an opened tunnel do know the caller ([lab/077](../../../lab/077-gateway-egress/README.md)) |
 | [Claw Patrol](https://github.com/denoland/clawpatrol) (Deno) | Yes, but allows what no rule names | WireGuard or Tailscale peer | Yes · yes | **Yes, by default** | **Yes, renews it** | MIT · v0.5.16, 2026-12-10 · 2 commits in December; ["alpha"](https://deno.com/blog/clawpatrol) | [Plain HTTP goes round its rules](https://github.com/denoland/clawpatrol/issues/873); a tunnel for each container |
 | [OneCLI](https://github.com/onecli/onecli) | Yes, by service | Session token | Yes, **mints GitHub App tokens** · no | Only if the client asks | Yes, renews it | Apache-2.0 · v3.6.1, 2026-12-31 | Opens everything else; a second vault, with PostgreSQL. Hosted: [$0, $20, $90](https://onecli.sh/pricing) |
 | [Infisical Agent Vault](https://infisical.com/docs/documentation/platform/agent-vault/overview) | Yes | Session token | Yes · no, by API | **No, opens all** | Not found | Open core; [its docs](https://infisical.com/docs/self-hosting/ee) and its licence differ on self-hosting | A whole platform. Hosted: [$1 for 10,000 requests](https://infisical.com/pricing) |
@@ -26,7 +26,12 @@ What decides, from the [user's answers](../../existing-projects/findings/10-user
 
 **What no candidate takes off us** (inference, high): who a run is and what its role may do, the minting for each role (OneCLI in part), Google's impersonation, the authority's certificate in the image, hosts that do not speak HTTP.
 
-**Recommendation: extending ours stays the default; try agentgateway once, before the code for `CONNECT` and certificates is written** (ASM-117). If it holds, that code, the riskiest of step 2, is not ours. This matters **for option B only**: under OpenShell or Docker Sandboxes their own proxies do it.
+**Tried on 2027-01-01: ASM-117 is `inconclusive`, for one clause** ([lab/077](../../../lab/077-gateway-egress/README.md)). On the real GitHub one session pushed its branch and opened a pull request with a placeholder alone, the other was refused at the gateway; a replaced token file counted after about 1.1 s; other hosts passed unread; `npm install` worked. Not shown: that Claude Code answers a prompt through it, which needs a real login. The user chose to leave that open.
+The limit to one repository covers git and REST, **not GraphQL**: there only the token limits.
+
+**Recommendation, for option B, not decided: build on agentgateway rather than write the code for `CONNECT` and certificates**, the riskiest of step 2, once the open clause is shown. Until then extending ours stays the default. Minting, by role and repository, stays ours either way. Under OpenShell or Docker Sandboxes their own proxies do it.
+
+**As the one policy point of the design with containers on three levels**, which the user asked about: [page 10](10-agentgateway-policy-point.md).
 
 ## Tokens of GitHub Apps
 
@@ -46,4 +51,4 @@ Ours signs one request and renews every 40 minutes, by role. [octo-sts](https://
 - **MCP:** we have no such part. Docker's [MCP Gateway](https://github.com/docker/mcp-gateway) is archived; [ContextForge](https://github.com/IBM/mcp-context-forge) lives.
 - **Docker's socket:** [Sockguard](https://github.com/CodesWhat/sockguard) checks the body of a create request and keeps clients' containers apart, but is one person's nine months; [wollomatic's](https://github.com/wollomatic/socket-proxy) had a critical hole in its bind mount check in August. Worth reading, not a wall before an agent. Our broker's typed operations are stricter than any filter.
 
-**Confidence:** high on licences, releases and the open issues; medium on agentgateway's fit, since the mix of opened and unread hosts is two of its examples put together; low on the "others" beyond one reason each.
+**Confidence:** high on licences, releases and the open issues; high that agentgateway mixes opened and unread hosts, which was run; medium on its fit, with Claude's real login open; low on the "others" beyond one reason each.

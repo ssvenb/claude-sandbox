@@ -16,7 +16,7 @@ After the user's answers: [the answers and what they change](findings/10-users-a
 [plugins and agents then, a proposal](findings/14-plugin-agent-interfaces.md)
 
 The user's design of 2027-01-01, if it is adopted: [a container for each part, all access by OpenShell](findings/15-levels.md) · [KVM, networks and connections of a sandbox](findings/16-sandbox-limits.md) ·
-[Docker through the broker](findings/17-docker-broker.md) · [a VPN for each credential](findings/18-vpn-per-credential.md)
+[Docker through the broker](findings/17-docker-broker.md) · [a VPN for each credential](findings/18-vpn-per-credential.md) · [the same with agentgateway in OpenShell's place](../alternatives/findings/10-agentgateway-policy-point.md)
 
 ## Answer
 

@@ -81,7 +81,7 @@ unread. That removes the largest risk of option B, programs that break under ins
 | To write | `CONNECT`, a certificate authority with certificates for the few hosts, passing through | A container and its rules for each run, the authority too |
 | New dependence | none (`cryptography` is in use already) | a young program |
 
-**Corrected on 2027-01-01:** `iron-proxy` opens TLS for every host or for none, so as the fallback (ASM-50) it would read all of a run's traffic. [agentgateway](../../alternatives/findings/04-parts.md) can open chosen hosts alone: **ASM-117**, to be tried before ours is written.
+**Corrected on 2027-01-01:** `iron-proxy` opens TLS for every host or for none, so as the fallback (ASM-50) it would read all of a run's traffic. [agentgateway](../../alternatives/findings/04-parts.md) can open chosen hosts alone: **ASM-117**, tried the same day: [`inconclusive`](../../../lab/077-gateway-egress/README.md), as all held but a prompt answered by Claude's real API, which was not tried.
 
 **Recommendation: extend ours.** This **reverses** the earlier order. What spoke for `iron-proxy` was egress control for each run, which is no longer wanted. **ASM-76** tests ours; if it fails,
 `iron-proxy` for each run (ASM-50).

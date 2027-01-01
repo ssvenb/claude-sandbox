@@ -19,10 +19,11 @@ Read in full or nearly so: cloud sessions, Projects, cloud environments, schedul
 | Augment's products are Harness's, Kilo is Anaconda's | the first by a search excerpt, the second by one reading of the vendor's page |
 | Terragon is a local app now, Kiro's and Antigravity's columns, all of "read less closely" | one reading each, mostly the price page |
 | Paradev's cloud runs Docker | inferred from "The disk holds [...] Docker data" |
-| agentgateway opens chosen hosts and passes the rest on | its examples' README; the two together with keys from files: inferred (ASM-117) |
 | Docker Sandboxes keeps Claude's login outside | its documentation's wording in the section on Claude in Chrome, and in general on "managed OAuth"; not said outright for `/login` (ASM-113) |
 
 **Not reached:** grok.com/pricing and codesandbox.io (403), portkey.ai/pricing and iron.sh/pricing (404), Conductor's price page (leads to the home page), and two reports of a theft of GitHub tokens from Codex's cloud (403, 429), which is therefore not claimed anywhere here.
+
+**Page 10** has no web sources: it rests on [lab/agentgateway](../../lab/agentgateway/README.md), lab/077 to 086 with their results, and the reviews of pull request #618. That agentgateway opens chosen hosts and passes the rest on, until then inferred from its examples, was seen in [lab/077](../../lab/077-gateway-egress/README.md).
 
 ## By page
 

@@ -1,5 +1,6 @@
 """src/services/sandbox/host/built.py, over the service's own ops and a runtime of the test's (support/runtime.py): the record of the images that the service built for plugins and agents, which of them are unused,
 and how those go (SBX-63..SBX-66). On a real Docker: tests/acceptance/test_unused_images.py."""
+import threading
 import types
 
 import pytest
@@ -141,6 +142,36 @@ def test_SBX_66_one_that_cannot_be_removed_is_warned_of_once_a_time_with_why_and
     s.fake.image_remove = remove
     s.sweep()
     assert not s.fake.images and not s.records() and len(s.warned) == 1
+
+
+def test_SBX_63_a_build_under_way_is_not_waited_for_and_what_it_replaces_goes_the_next_time(s):
+    """Regression: each session that started or ended waited until another run's plugin had its image built, for as long as that took: the turn over the image's name is the build's."""
+    build(s.open(1), 1)
+    build(s.open(1), 3, "claude-sandbox-other")
+    old = s.there()[f"{NAME}:latest"]
+    s.close(1)
+    s.svc.known, real, building, go = {"projects": ["two"], "groups": []}, s.fake.image_build, threading.Event(), threading.Event()
+
+    def slow(name, recipe, **more):
+        if "LABEL v=2" in recipe:
+            building.set()
+            go.wait(20)
+        return real(name, recipe, **more)
+    s.fake.image_build = slow
+    plugin = s.open(2, "two")
+    builds = threading.Thread(target=build, args=(plugin, 2), daemon=True)
+    builds.start()
+    assert building.wait(5)
+    sweeps = threading.Thread(target=s.sweep, daemon=True)  # as another session starts, or its container has ended
+    sweeps.start()
+    sweeps.join(3)
+    waited = sweeps.is_alive()
+    go.set()
+    builds.join(10), sweeps.join(10)
+    assert not waited and old in s.fake.images and not s.warned
+    assert "claude-sandbox-other:latest" not in s.there()  # whose name nobody builds
+    s.sweep()
+    assert old not in s.fake.images and list(s.there()) == [f"{NAME}:latest"]
 
 
 def test_SBX_66_a_runtime_that_does_not_answer_is_warned_of_and_raises_nothing(s):

@@ -5,7 +5,7 @@ ID: a name may lead to another image by tomorrow, and a label is inherited by wh
     built.made(run, caller, name, ids)     they were built under that name for the caller, a plugin or the agent of the run: the current one of the run's project or project group
     built.used(run, ids)                   the run is to have a container of them: the same, for whomever they were built
     with built.answering(run) as note:     what is answered of the images meanwhile is there still: `note(ids)` those that the run is told of
-    built.sweep()                          every unused one removed (SBX-64)
+    built.sweep()                          every unused one removed (SBX-64), but those whose name somebody has the turn over just now
 
 A record: {"names": those asked for, "by": [whose: "plugin:<name>" or "agent:<name>"], "runs": [those that had it built, had a container of it or were answered it],
 "current": [[whose, `claude-sandbox-<name>`, "project" or "group", that one's name]]}. It is removed last, so that a service killed in between tries again.
@@ -92,7 +92,7 @@ class Built:
     # --- their end ----------------------------------------------------------------------------------------------------
 
     def sweep(self) -> None:
-        """Whatever fails is logged, and tried again the next time (SBX-66)."""
+        """Whatever fails is logged, and tried again the next time (SBX-66). Sessions start and end meanwhile: nobody's build is waited for."""
         try:
             with self.lock:
                 keys = sorted(self._all())
@@ -104,10 +104,13 @@ class Built:
             try:
                 names = sorted(map(full, there.get(key, {}).get("names", ())))
                 with contextlib.ExitStack() as turns:
-                    for name in names:
-                        turns.enter_context(self.service._of_image(name))
-                    with self.lock:
-                        self._look(key, names)
+                    for turn in map(self.service._of_image, names):
+                        if not turn.acquire(blocking=False):  # it is being built, or a container of it started: that may last, and this is looked at again the next time
+                            break
+                        turns.callback(turn.release)
+                    else:
+                        with self.lock:
+                            self._look(key, names)
             except Error as e:
                 self.service.log.warning(f"the unused image {key[:12]} ({', '.join(there.get(key, {}).get('names') or ['it has no name'])}) could not be removed: {e.message}; it is tried again the next time")
 

@@ -36,6 +36,7 @@ storage that outlives a workload, a **secret** a set of named values a workload 
 - **RTM-17** The runtime port shall keep an ended workload that was not started with `cleanup`, with its exit status and its output, until it is removed (`workload.remove`).
 - **RTM-18** The sandbox's tests shall hold every backend of the runtime port to RTM-07..RTM-12 and RTM-14..RTM-17 with one and the same contract test, which reaches the backend through the port alone and takes it as its parameter.
 - **RTM-19** The runtime port's vocabulary shall name no path, address or port of the host, so that a request that gives one is refused as RTM-03 says: a mount's source is a volume or a secret, a workload publishes no port and `workload.inspect` answers none, the two directories it does name (`image.build`'s `context`, `volume.path`'s answer) are the calling process's own as that process sees them, and what stays named after one product is listed in [ARCHITECTURE.md](ARCHITECTURE.md#not-neutral-yet) with why.
+- **RTM-20** When asked to remove images (`image.remove`), the runtime port shall try each one by itself, so that one that stays holds back none of the others, and answer the IDs of those it removed and, of each that is still there, its ID with the reason why it was kept, in the backend's own words where the backend refused it; one that was not there any more shall be in neither list, and an image that is kept shall be no error of RTM-04, also where all are.
 
 ## Storage port
 

@@ -41,7 +41,7 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | `workload.log` | name, `tail` → its output, a text | `sandbox.logs` | log |
 | `workload.remove` | name; ended first where it runs → `true`, or `false` where there was none | `sandbox.remove` | delete |
 | `image.build` | `name`, `context` (a context directory) or `recipe` (a recipe's text: a Dockerfile), `args`, `labels`, `newest_bases` → `{exit, output}`, also when the build fails | `image.build` | a builder and a registry |
-| `image.list`, `image.remove` | `name` or `built`; `ids` → a list of `{id, names, labels, created}`; the list of the ids removed | `image.list`, `image.remove` | the registry |
+| `image.list`, `image.remove` | `name` or `built`; `ids` → a list of `{id, names, labels, created}`; `{removed, kept}` (RTM-20): `removed` the list of the ids removed, `kept` a list of `{id, reason}`, `id` as the caller gave it and `reason` a text, the backend's own message where it refused the removal | `image.list`, `image.remove` | the registry |
 | `network.create` | `name`, `labels`, `outbound` → nothing; one of that name and kind that is there already is kept, one of another kind an error | `network.create` | a NetworkPolicy that lets in the pods with the network's label alone, and out only where `outbound`; names through a headless Service |
 | `network.connect`, `network.disconnect` | `network`, `name`, and to connect `aliases` → nothing | the same, the workload as `id` | the network's label on the pod, or off it |
 | `network.list`, `network.remove` | `labels` → `[{name, labels, outbound, members}]`; `name` → `true` or `false` | the same | list, delete |

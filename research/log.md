@@ -283,3 +283,14 @@ After the review of pull request #601, which found nothing blocking. `migrate-to
 
 `main` has experiments of its own under 050 and 051 (OpenShell's), so this branch's `main-tag` and `web-server-last` have new numbers. Every mention in compose-update/, in assumptions.md (ASM-80, ASM-81) and in the entries above follows; "lab/050 to lab/055" in existing-projects' entry means `main`'s own.
 This log, index.md and assumptions.md have the entries of `main` too, ahead of its merge. No ASM ID was used by both sides, and none is renumbered.
+
+## [2027-01-01] query | existing-projects: the user's design, a container for each part, all access by OpenShell
+
+Recorded the user's seven decisions of 2027-01-01 and checked them against OpenShell v0.1.15 and its Docker driver in source and documentation, pull request #606, QEMU, libslirp, Docker and CDI. Nothing was run. Wrote findings/15 to 18, with pointers on 07, 08, 13 and 14; options and index follow. Adopting OpenShell stays undecided.
+The seventh, that all access goes through OpenShell without tokens or networks of ours, came after a first version (commit 384ed094) and changed it: that one had a secret for each sandbox, unix sockets in a shared volume between sandboxes (ASM-105) and a relay of ours for browsers.
+Found: rules by path tell the callers of a shared service apart; `/dev/kvm` by a CDI name of our own, an exemption that OpenShell calls temporary; no UDP; no way between sandboxes; the gateway's restart ends the local VM. Proposed: QEMU in the agent's sandbox and Docker in it, against the user's Sysbox broker, which OpenShell cannot govern; a router before the VPN containers.
+Corrected: page 13 kept a small GitHub minter of ours; the gateway hands out minted tokens. Added ASM-104 and ASM-106 to ASM-112 (ASM-103 is another branch's; ASM-105 was dropped before it reached the target branch and is not to be reused). Five questions for the user.
+
+## [2027-01-01] lint | existing-projects: the user's design, review round 1
+
+Three findings, all taken; each showed a recommendation as decided. The VM in the agent's own sandbox goes against decisions 1 and 4 too: now said on 15, 16 and the index, and a question of its own, so there are six. Docker in the VM (07) and the end of the credential proxy (13) are marked as proposed, the latter only if ASM-47 holds.

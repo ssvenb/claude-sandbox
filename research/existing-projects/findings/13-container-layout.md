@@ -4,6 +4,8 @@
 
 Of 2026-12-30. Worked out by the user with the lead. **Not a decision to adopt OpenShell:** that is still open ([options](../options.md)). Names in brackets are rows of [sources.md](../sources.md).
 
+**Since 2027-01-01** the user has decided more about it ([15](15-levels.md#the-decisions)): no Docker sidecar, and no tokens or Docker networks of ours for access control, so no secrets for each run. **Only proposed there, not decided:** the credential proxy goes too, **if ASM-47 holds** (`inconclusive` so far); else it stays as an exception.
+
 - **Decided by the user:** the web server, each driver and each service have a container of their own. The CLI is the exception; it stays a program on the host.
 - **Proposed by the lead, not decided, not tested:** everything else below, that is
   - the colours: what is OpenShell's, what is built on it and kept up by us, what is ours;
@@ -143,11 +145,14 @@ What the layout means for plugins and agents: [14](14-plugin-agent-interfaces.md
 
 - **1 to 500 repositories, each named.** The token for all repositories (TOK-33) needs a second provider with a list that we keep up. It is **not read-only** in every run: it may write issues where the run's own token may write anything. The second provider has to follow that.
 - **Installation and repository IDs** we must look up ourselves; today's minter goes by the repository's name (TOK-10).
+- **Corrected on 2027-01-01:** the next point is not so. The gateway hands a trusted client the minted token ([15](15-levels.md#exceptions), ASM-112).
 - **Polling and the orchestrator** need tokens outside any sandbox. So a small minter of ours stays, and **the App's key lies in two places**. **Inference**, high.
 
 **ASM-99** tests it. It needs a test App's key.
 
 ## A gap: the Docker sidecar's own way out
+
+**A way to close it** was found on 2027-01-01: proposed are Docker in the agent's VM ([17](17-docker-broker.md)), or a Sysbox container [without a network](17-docker-broker.md#no-network).
 
 OpenShell's policies hold for the sandbox, **not for the sidecar**, which has a network of its own. Without a restriction of ours a test container reaches what the agent's policy forbids, and the agent controls the test containers. What limits the damage
 (**inference**, high): the sidecar has no token, and our VPN proxy refuses it without the login. What does not: the local network, the host's published ports and any host that a policy was to keep from the agent. A rule of ours on

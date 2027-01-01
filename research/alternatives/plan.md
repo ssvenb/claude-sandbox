@@ -68,3 +68,16 @@ Written 2027-01-01, before the research, on `claude-code/20270101-fe9747` at `1a
 **Method.** This repository's README, specs, plugins, drivers and example roles for our side. For theirs Anthropic's documentation alone, fetched in full on the day in its `.md` form from the two `llms.txt`, searched for each extension point and for each "not in cloud sessions". Where it is silent: "not found". Nothing is run; what needs proof gets an assumption that names who can test it.
 
 **After the user's [answers](findings/08-users-answers.md)** (2027-01-01) the criteria are weighed anew: how finely rights, roles and orchestration can be set comes first; data at a vendor, closed source, the VPNs and the other agents no longer rule anything out. The heavy profile is the user's.
+
+<a id="follow-up-scion"></a>
+## Follow-up: Google's Scion in depth
+
+Written 2027-01-01, before the research, on `claude-code/20270101-73b604` at `fa0e4318`.
+
+**The user's question.** "How does Scion work?"
+
+**Decision it serves.** Whether Scion could make our code simpler: taken whole, in parts, as a source of ideas, or not at all. Nothing is decided; "leave it" is as good a result.
+
+**Criteria**, in the order of the [user's answers](findings/08-users-answers.md): (1) how finely rights, roles and orchestration can be set: rights at GitHub by role, which roles a lead may start, a cap, CI and reviews delivered to sessions, a session's branch, base and target, model and effort by role; (2) where credentials lie and what an agent reaches; (3) what of ours would go, what we would write; (4) pace, support, who stands behind it. VPNs and the other agents are wishes.
+
+**Method.** Scion's source, documentation, changelog and issues at one commit of the day, read, never run; where documentation and source differ, the source counts and the difference is named. Ours from the README, `spec/` and the components' folders. Where nothing is found: "not found". Assumptions only if a PoC is recommended.

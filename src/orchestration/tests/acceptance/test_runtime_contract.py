@@ -1,5 +1,5 @@
 """RTM-18: the one contract test of the runtime port's backends: what the port promises of networks (RTM-07..RTM-10), volumes (RTM-11,
-RTM-12), secrets (RTM-14), watching and attaching (RTM-15, RTM-16) and ended workloads (RTM-17), whichever backend runs them. Each
+RTM-12), secrets (RTM-14), watching and attaching (RTM-15, RTM-16), ended workloads (RTM-17) and the removal of images (RTM-20), whichever backend runs them. Each
 test runs once for each backend of running.py's BACKENDS, on the real thing, and reaches it through the port alone.
 
 A backend beside Docker is held to it by an entry in BACKENDS. What a test asks of this machine beside the port (whether one of its processes reaches
@@ -17,7 +17,7 @@ import pytest
 
 from support.harness import REPO
 
-from acceptance.real_docker import Outside, Range, own_addresses, reach
+from acceptance.real_docker import Outside, Range, docker, own_addresses, reach
 
 from acceptance import running
 until, ME = running.until, running.ME
@@ -911,6 +911,78 @@ def test_RTM_17_an_ended_workload_is_kept_with_its_status_and_output_until_it_is
     assert port.ok("workload.log", name=kept) == "its last words\n"
     assert port.ok("workload.remove", name=kept) is True
     assert port.error("workload.inspect", name=kept)["kind"] == "not_found"
+
+
+# --- RTM-20: removing images -------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def built(port):
+    """`built(what, runs=False)`: an image as the sandbox's run builds its own (INST-136), one that a workload can be of with `runs`: its ID. Gone after the test."""
+    made = []
+
+    def go(what: str, runs: bool = False, ours: bool = True) -> str:
+        name = port.named(what)
+        recipe = f"FROM {port.backend.image if runs else 'scratch'}\nLABEL of-the-test={port.mark}-{what}\n"
+        if ours:
+            assert port.ok("image.build", name=name, recipe=recipe, labels={"claude-sandbox.inputs": "d1"})["exit"] == 0
+        else:
+            docker("build", "--quiet", "--tag", name, "-", input=recipe)
+        made.append(docker("image", "inspect", "--format", "{{.Id}}", name).strip())
+        return made[-1]
+    yield go
+    for cid in docker("ps", "--all", "--quiet", "--filter", f"label=claude-sandbox.contract={port.mark}", check=False).split():
+        docker("rm", "--force", cid, check=False)
+    for image in made:
+        docker("rmi", "--force", image, check=False)
+
+
+def is_there(image: str) -> bool:
+    return bool(docker("image", "inspect", "--format", "{{.Id}}", image, check=False).strip())
+
+
+def removal(said) -> tuple[list, dict]:
+    """image.remove's answer, {removed, kept}: the IDs removed, and {id: reason} of those kept."""
+    assert isinstance(said, dict) and set(said) == {"removed", "kept"}, f"RTM-20: {said}"
+    assert all(set(k) == {"id", "reason"} and isinstance(k["reason"], str) and k["reason"].strip() for k in said["kept"]), f"RTM-20: {said['kept']}"
+    kept = {k["id"]: k["reason"] for k in said["kept"]}
+    assert len(kept) == len(said["kept"]), f"RTM-20: one image twice: {said['kept']}"
+    return said["removed"], kept
+
+
+def test_RTM_20_each_image_is_removed_by_itself_and_one_that_stays_is_answered_with_the_backends_reason(port, built):
+    """RTM-20: of images asked for together, first two that Docker keeps, as an ended and a running workload are of them, then one that is free, one that was removed before and one more that is free: the free ones are removed and answered so; the two are there still and in `kept`, each with Docker's own message, which
+    names the container; the one that was not there is in neither."""
+    used = {state: built(state, runs=True) for state in ("ended", "running")}
+    for state, image in used.items():
+        port.run(state, image=image, command="sleep", args=["600" if state == "running" else "0"])
+    assert until(lambda: port.ok("workload.inspect", name=port.named("ended"))["state"] == "ended", 20)
+    one, absent, two = built("one"), built("absent"), built("two")
+    docker("rmi", absent)
+    removed, kept = removal(port.ok("image.remove", ids=[*used.values(), one, absent, two]))
+    assert sorted(removed) == sorted([one, two]) and not is_there(one) and not is_there(two), f"RTM-20: removed {removed}, not {[one, two]}"
+    assert set(kept) == set(used.values()) and all(map(is_there, used.values())), f"RTM-20: kept {kept}, not {used}"
+    for state, image in used.items():
+        container = port.ok("workload.inspect", name=port.named(state))["id"]
+        assert "conflict" in kept[image] and container[:12] in kept[image], f"RTM-20: not Docker's reason why the image of the {state} workload stays: {kept[image]!r}"
+
+
+def test_RTM_20_where_every_image_is_kept_or_gone_that_is_no_error(port, built):
+    """RTM-20, RTM-04: asked for one image that a workload is of, by the first 12 digits of its ID: an answer and no error, `removed` empty, and `kept` with the ID as it was given; asked for one that is not there: both empty."""
+    image = built("used", runs=True)
+    port.run("used", image=image, command="sleep", args=["600"])
+    short = image.removeprefix("sha256:")[:12]
+    removed, kept = removal(port.ok("image.remove", ids=[short]))
+    assert removed == [] and set(kept) == {short} and is_there(image), f"RTM-20: {removed}, {kept}"
+    absent = built("absent")
+    docker("rmi", absent)
+    assert removal(port.ok("image.remove", ids=[absent])) == ([], {}), "RTM-20: an image that was not there"
+
+
+def test_RTM_20_an_image_that_is_not_the_sandboxs_stays_and_is_answered_with_a_reason(port, built):
+    """RTM-20, INST-136: an image that the user built by hand is not the port's to remove: it is there still, and in `kept` with a reason; the sandbox's own beside it is removed."""
+    theirs, ours = built("by-hand", ours=False), built("ours")
+    removed, kept = removal(port.ok("image.remove", ids=[theirs, ours]))
+    assert removed == [ours] and set(kept) == {theirs} and is_there(theirs), f"RTM-20: {removed}, {kept}"
 
 
 def test_RTM_01_inspect_answers_a_running_workload_with_no_exit_and_its_networks(port):

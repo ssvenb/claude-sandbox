@@ -45,3 +45,24 @@ Backed by this repository: 715 commits and 66 pull requests from 2026-12-25 to 2
 Four tiers: managed products, self-hosted wholes, foundations, parts. For each: search wide, then read the vendor's or the project's own pages; prices from the vendor's pricing page alone, with the date. A page that cannot be read is named as such, never filled in from memory.
 GitHub's API for licence, last release, recent commits and open issues. Agents of ours collect by tier; each price and each fact a recommendation rests on is read again against its source before it is written here. Nothing is run.
 Only recommended candidates get assumptions.
+
+<a id="follow-up-claude-codes-cloud"></a>
+## Follow-up: Claude Code's cloud in depth
+
+Written 2027-01-01, before the research, on `claude-code/20270101-fe9747` at `1afcdaf0`.
+
+**The user's question.** "And what does Claude Code, cloud lack compared to our project? Is it extensible? Maybe we could host MCP servers on our server which we give Claude Code cloud access to? How could I implement the roles and an orchestrator?"
+
+**Decision it serves.** Whether the one managed candidate that costs nothing more is worth a trial or a build, and which. Nothing is decided; "it cannot be made to fit" is as good a result.
+
+**What is asked of each way to build it**, in this order:
+
+1. Are a role's rights **enforced**, by something the session does not control, or only told to it?
+2. Can a lead start, read, message, wait for and end sessions, with a cap?
+3. Do CI results and reviews reach a session by themselves?
+4. Does the user's subscription carry it, and do Anthropic's terms allow it?
+5. How much is left for us to write and to run?
+
+**Constraints.** The security model stays the measure: what the session has, the agent has (SEC-02), and no long-lived key goes into it (SEC-09). One user on an individual plan (Pro, Max or Ultra), not a Team or Enterprise, unless a page says what that would add.
+
+**Method.** This repository's README, specs, plugins, drivers and example roles for our side. For theirs Anthropic's documentation alone, fetched in full on the day in its `.md` form from the two `llms.txt`, searched for each extension point and for each "not in cloud sessions". Where it is silent: "not found". Nothing is run; what needs proof gets an assumption that names who can test it.

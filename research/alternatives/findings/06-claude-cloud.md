@@ -30,7 +30,7 @@ Words: a **cloud session** is one Claude Code in a VM of Anthropic's. A **projec
 | A cap on sessions at once | ○ | Told to it: ["isn't a hard cap"](https://code.claude.com/docs/en/claude-projects.md#tune-how-claude-runs-a-project). Ours is checked outside the agent |
 | CI results and reviews as messages | ◐ | [Auto-fix](https://code.claude.com/docs/en/claude-code-on-the-web.md#auto-fix-pull-requests): failed checks and review comments, to the session of that pull request; a project's thread also says when the checks pass. For a reviewer on a push, or a branch without a pull request: not found |
 | Integration branch, merge only if approved and green | ○, ＋ | Claude can be told to. Nothing checks it but the branch rules at GitHub |
-| NetBird, AnyConnect, private hosts | ○, ◐ ＋ | No VPN found in hosted environments; Anthropic sends one to [one's own machine](https://code.claude.com/docs/en/claude-projects.md#run-a-thread-on-your-own-computer) for "an API behind your VPN". Single HTTPS calls through a server of ours |
+| NetBird, AnyConnect, private hosts | ○, ◐ ＋ | No VPN found in hosted environments; Anthropic sends one to [one's own machine](https://code.claude.com/docs/en/claude-projects.md#run-a-thread-on-your-own-computer) for "an API behind your VPN". [Not the one the sandbox runs on](#vpn-tunnel). Single HTTPS calls through a server of ours |
 | Google credentials | ◐ | As a [network secret](https://code.claude.com/docs/en/cloud-environments.md#add-network-secrets), whose types include [a service account's **key**](https://claude.com/docs/claude-tag/admins/add-connections.md). Ours needs no key. Interactive SSO: no |
 | API keys outside the sandbox | ● | Network secrets, added after the request has left the VM. By host; ours also by path and method |
 | Docker, compose, a database | ● | [Docker, PostgreSQL, Redis in the image](https://code.claude.com/docs/en/cloud-environments.md#installed-tools) |
@@ -96,7 +96,7 @@ A project's threads need the App for each repository they clone; sessions and sc
 | [Messages between sessions](https://code.claude.com/docs/en/cross-session-messaging.md) | receives; **cannot answer** another machine | not said | |
 | [Messages between projects](https://code.claude.com/docs/en/claude-projects.md#message-another-project) | – | the coordinators, **with replies** | Each pair allowed by you once |
 | [Channels](https://code.claude.com/docs/en/channels.md), [MCP events](https://code.claude.com/docs/en/mcp.md#subscribe-to-events-from-an-mcp-server) | **no** | **no** | Local sessions only |
-| [Remote Control](https://code.claude.com/docs/en/remote-control.md) | – | **yes: a thread on your machine** | There hooks, rules and MCP of that machine do apply |
+| [Remote Control](https://code.claude.com/docs/en/remote-control.md) | – | **yes: a thread on your machine** | There hooks, rules and MCP of that machine do apply. [Not on the sandbox's own host](#vpn-tunnel) |
 | [Self-hosted environments](https://code.claude.com/docs/en/self-hosted-environments.md) (beta) | Team, Enterprise | yes, [without repository skills](https://code.claude.com/docs/en/claude-projects.md#threads-that-skip-repository-skills) | Our machine, image and network |
 | [Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview.md) | – | – | Starts no cloud session (not found); it is a loop on one's own machine |
 
@@ -174,7 +174,10 @@ The user's question of 2027-01-01; a wish, no condition. **Short answer: a tunne
 - **Better than today in one point:** the VPN's session cookie would stay with us. Today it enters the agent's container, the one exception of SEC-10.
 - **Worse in two:** the first door from the internet (SEC-96), now one that leads into somebody else's network; and answers from there are kept in transcripts at Anthropic. The user accepts a vendor for their own code; whether the VPN's owner does is another matter.
 
-**What needs no code:** for a task that needs the VPN, let the project run that thread [on the rented machine](https://code.claude.com/docs/en/claude-projects.md#run-a-thread-on-your-own-computer), where the VPN is up. Anthropic names this case. Claude Code is signed in there as the user does it anywhere, so no login passes through us; but in that thread the agent can reach the login and all of the VPN.
+**What needs no code, but another place:** for a task that needs the VPN, a project can run that thread [on a computer of the user's](https://code.claude.com/docs/en/claude-projects.md#run-a-thread-on-your-own-computer) where the VPN is up. Anthropic names this case. Such a thread works with that computer's files and tools, in auto mode, in no container of ours.
+
+- **Never directly on the machine that runs claude-sandbox** (inference, high). The agent would stand on the host's side of the only boundary there is (SEC-01). As the user who runs the sandbox it could have `run.sh --export` write out the secrets of **all** authentications (SEC-136, SEC-137), the GitHub Apps' private keys and the AnyConnect password among them, and ask the broker for the driver's token (SEC-125). That undoes SEC-09 and every right by role. Another user on that machine narrows this, but still leaves an agent on the host.
+- **On another machine that holds nothing of the sandbox**, or in a container of its own as in [way g](07-claude-cloud-roles.md), with the VPN inside. There the agent still reaches the Claude login, **and so the account's other sessions**, and all of the VPN. So for single tasks, and not beside roles that rest on the cloud's sessions being kept apart.
 
 ### What of ours could be offered
 

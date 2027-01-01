@@ -326,3 +326,7 @@ Way g needs a proxy of ours that holds the Claude login, which Anthropic's terms
 Recorded on findings/08. What counts is the granularity of rights, roles and orchestration; a vendor holding the data and closed source are fine, VPNs and other agents not mandatory, the sandbox is given to nobody for now, Anthropic is not asked.
 Page 07 has a new table that weighs the ways item by item against what ours enforces: on Ultra none equals it; scheduled tasks under an orchestrator of ours come nearest, and take the place of a project for each role as the way to build, if any. First recommendation now: keep roles and orchestrator, change what lies below (Docker Sandboxes), with the free trial beside it.
 Costs: the rented machine, €30 a month, is in every row that needs one, in place of an owned one and a price list's example; the user's case is heavy, on Ultra, with an estimate of the overrun in the cloud. A tunnel for AnyConnect through MCP answered on page 06: single calls, no ports, not worth it alone; added ASM-125. Questions 1 to 6 closed, 7 to 9 open.
+
+## [2027-01-01] lint | alternatives: review round 2 of pull request #614
+
+One finding, right. Page 06 offered, as the way to a VPN that needs no code, a project's thread on the rented machine. That machine runs claude-sandbox: an agent there is on the host, and can export the secrets of all authentications (SEC-01, SEC-09, SEC-125, SEC-136, SEC-137). The page now says so, and limits the way to another machine or a container of its own.

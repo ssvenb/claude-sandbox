@@ -1,4 +1,6 @@
 """plugins/virtualization: Docker under Sysbox and the VMs on the host's KVM: what the build and the boot get, and how the host stage starts the KVM broker, over a stand-in for the services. The broker itself: test_broker.py."""
+import functools
+import http.server
 import json
 import os
 import re
@@ -206,6 +208,21 @@ def test_VIRT_18_a_build_that_fails_stops_the_run_with_its_last_lines(kvm):
     with pytest.raises(RuntimeError, match="(?s)could not be built.*line 39.*404 Not Found") as e:
         virtualization.start(run)
     assert "line 20\n" not in str(e.value) and not run.of("register")
+
+
+@pytest.mark.parametrize("there", [False, True])
+def test_VIRT_18_an_image_that_its_url_has_not_is_said_so_though_docker_names_another_sum(kvm, tmp_path, there):
+    """Regression: of a 404 Docker's ADD --checksum says `digest mismatch`, the sum of the error's page."""
+    (tmp_path / "i").touch()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory=tmp_path))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    run = kvm(IMAGE=f"http://127.0.0.1:{server.server_port}/{'i' if there else 'none'}", IMAGE_SHA256="a" * 64)
+    run.build = {"exit": 1, "output": "ERROR: failed to solve: digest mismatch sha256:b: sha256:a\n"}
+    with pytest.raises(RuntimeError, match="digest mismatch") as e:
+        virtualization.start(run)
+    server.shutdown()
+    server.server_close()
+    assert ("404" in str(e.value)) is not there
 
 
 @pytest.mark.parametrize("probe, why", [

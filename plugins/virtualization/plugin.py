@@ -14,6 +14,8 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from common.host import failed_command, say, warn
@@ -24,6 +26,7 @@ IMAGE = "claude-sandbox-kvm"  # the VM's container's
 PORT = 7023  # where the broker serves the agent, in its own container; bin/kvm knows it too
 READY = 30  # seconds the broker has to answer there once it was started (VIRT-15)
 TRIED = 60  # seconds the container that tries the device has
+ASKED = 20  # seconds the URL of an image has to answer, once its build has failed
 LOOK = 0.2  # seconds between two looks at a container, as somebody waits for it
 WATCH = 2.0  # and as nobody does
 OUTLIVES = 60  # seconds the VM's container may outlive a broker that was killed: more than it does (VIRT-38)
@@ -131,8 +134,19 @@ def built(run, its: dict) -> str:
     except Exception as e:  # noqa: BLE001 - the service's refusal, or that it is away
         run.die(f"the image {image} of its VMs could not be built: {said_by(e)}")
     if done["exit"]:
-        run.die(f"the image {image} of its VMs, with {'its own Debian 13 image' if its['own'] else 'the image of .plugins.virtualization.image'}, could not be built:\n{last(done['output'])}")
+        run.die(f"the image {image} of its VMs, with {'its own Debian 13 image' if its['own'] else 'the image of .plugins.virtualization.image'}, could not be built:\n{last(done['output'])}{unfetched(its['url']) if 'digest mismatch' in done['output'] else ''}")
     return image
+
+
+def unfetched(url: str) -> str:
+    """Why nobody gets the image from there, "" where it is there: Docker takes the page of an error for the image, and says only that it has another SHA-256."""
+    try:
+        urllib.request.urlopen(url, timeout=ASKED).close()
+    except urllib.error.HTTPError as e:
+        return f"\nThe image was not there to be fetched: {url} answers {e.code} {e.reason}"
+    except (OSError, ValueError):  # what became of it since says nothing of the build
+        pass
+    return ""
 
 
 def tried(run, image: str, group: int) -> None:

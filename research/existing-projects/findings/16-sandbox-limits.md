@@ -65,7 +65,7 @@ A sandbox allows listening at loopback only ([os-broker]), which is enough for `
 - **The way is not promised.** OpenShell's documentation calls the exemption of GPU devices from its approval labels temporary, and says that it "does not approve … non-GPU devices" ([os-admission]). The source cannot tell them apart today. A later release may; then only a changed driver helps, which the user's rule excludes.
 - A restart of the gateway ends the VM ([15](15-levels.md#levels)).
 
-**Another way, not recommended:** OpenShell's own MicroVM driver runs a whole sandbox in a VM ([os-runtimes]). That gives the agent no machine in which it is root, and a gateway has one driver.
+**Another way, not recommended:** OpenShell's own MicroVM driver runs a whole sandbox in a VM ([os-runtimes]). That gives the agent no machine in which it is root, and a gateway has one driver. Checked again on 2027-01-01, and as a question of its own: [microvm](../../microvm/findings/03-openshell-vm.md#one-driver).
 
 <a id="guest"></a>
 ## b. The guest's network

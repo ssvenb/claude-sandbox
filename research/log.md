@@ -330,3 +330,19 @@ Costs: the rented machine, €30 a month, is in every row that needs one, in pla
 ## [2027-01-01] lint | alternatives: review round 2 of pull request #614
 
 One finding, right. Page 06 offered, as the way to a VPN that needs no code, a project's thread on the rented machine. That machine runs claude-sandbox: an agent there is on the host, and can export the secrets of all authentications (SEC-01, SEC-09, SEC-125, SEC-136, SEC-137). The page now says so, and limits the way to another machine or a container of its own.
+
+## [2027-01-01] query | microvm: microVMs under our own stack, and OpenShell's MicroVM driver
+
+New topic on the user's questions: could we just use microVMs, what would it make simpler, and would OpenShell's be better for us. Read: our specs and code, Kata 4.5.0, crun and libkrun, Firecracker, gVisor, Sysbox, Docker Sandboxes' pages, OpenShell v0.1.15 and its VM driver. Nothing was run.
+Found: only projects with Docker on run under Sysbox, so the runtime touches little of ours. Kata with QEMU is the one microVM runtime that Docker starts with `exec`; Docker's name server does not reach its guest, and an inner Docker needs a disk of its own. About as many lines come as go. OpenShell's VM gives the agent neither root nor Docker.
+Recommended, not decided: stay on Sysbox; for a stronger wall Docker Sandboxes first, Kata second. Added ASM-126 to ASM-128.
+
+## [2027-01-01] lint | existing-projects, alternatives: pointers to microvm
+
+Page 16's sentence on OpenShell's MicroVM driver checked again: both halves hold. Page 07 called a Docker sidecar in a small VM "the same sidecar": with Kata not by a shared network namespace, corrected. alternatives' substitute for Docker Sandboxes, smolvm, now stands behind Kata.
+
+## [2027-01-01] lint | microvm: review round 1 of pull request #615
+
+One finding, right: OpenShell's #5932 is reviewed, not approved, and a user has run Docker in it on x86-64, where no container started. Its comments had been read cut off. Page 03 now gives the test's result; the condition to look again, and ASM-128, is a release in which Docker runs in the guest, not the closing of #5925.
+Two more points: Kata has two runtimes. Meant is the Rust one, the default; the page cited for Docker was the Go one's. Each claim now says which it is about, and ASM-126 names the runtime and its configuration. That Kata needs no restart of Docker was said too firmly: its own pages differ, Docker's reference speaks for a reload, ASM-126 tries it.
+Found while rereading: nested VMs in Docker Sandboxes are missing on Linux, not everywhere.

@@ -85,6 +85,8 @@ So **both** serve the aim, each in another way. Which one leaves less to maintai
 
 The [survey of the market](../alternatives/index.md) found that **Docker Sandboxes** brings Docker inside, open internet and Claude's login kept outside, for the price of closed source, a sign-in and no rules by path. Recommended, not decided: the same kind of PoC (ASM-113 to ASM-115) before the choice between A and B.
 
+**MicroVMs as the runtime below B**, and OpenShell's MicroVM driver for A, are weighed in [microvm](../microvm/options.md): B stays on Sysbox, and A with that driver is not ready.
+
 ## Option B, the fallback
 
 What was recommended before the PoC:

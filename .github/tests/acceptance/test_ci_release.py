@@ -1,4 +1,4 @@
-"""Acceptance tests of the sandbox's releases (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, CI-62, CI-63, and by them CI-36, CI-57; .github/spec/SECURITY.md: CI-38, CI-51): the job of tests.yml that may write the repository's contents, run as GitHub runs it after the images'
+"""Acceptance tests of the sandbox's releases (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, CI-62, CI-63, and by them CI-36, CI-57; .github/spec/SECURITY.md: CI-38, CI-51): the job of deploy.yml that may write the repository's contents, run as GitHub runs it after the images'
 (ci_registry.py), with stand-ins of docker, gh and the registry. A release `X.Y.Z` is the tag X.Y.Z on each of the four images, the GitHub release of that name with the archive (what is in it: test_ci_archive.py), and the tag X.Y on the same four. The last test asks a real registry.
 What only GitHub shows is tried nowhere: what the job's permissions allow, that a release becomes the latest, two runs at once, one cancelled by a newer push."""
 import io
@@ -293,7 +293,7 @@ def test_CI_51_CI_38_what_that_job_may_and_what_it_changes(released):
     """CI-51, CI-38: no other job but the auto-merge's writes contents; no secret; the token in no command line, handed to gh and to the registry's sign-in alone; the checkout leaves none behind; it builds and pushes no image, and changes nothing but the release and the images' tags X.Y.Z and X.Y."""
     writes = [(name, key) for name, key, lines in every_job() if isinstance(p := permissions(lines), dict) and p.get("contents") == "write" and not name.startswith("auto-merge")]
     job = releasing_job()
-    assert writes == [("tests.yml", job.key)] and permissions(job.lines) == {"contents": "write", "packages": "write"}, f"CI-51: {writes}, {permissions(job.lines)}"
+    assert writes == [("deploy.yml", job.key)] and permissions(job.lines) == {"contents": "write", "packages": "write"}, f"CI-51: {writes}, {permissions(job.lines)}"
     assert "environment" not in job.keys and not re.search(r"\bsecrets\b", "\n".join(job.lines)), "CI-51: the job is handed a secret"
     for step in steps("\n".join(job.lines)):
         assert "uses" not in mapping(step) or re.search(r"persist-credentials:\s*false\b", "\n".join(step)), "CI-51: the checkout leaves the token behind"

@@ -9,8 +9,10 @@ JSON list of glob patterns (`*` within a directory, `**` any number of them).
 
 What a push changes (GW-14): what changed against what the remote branch has (its tip, fetched
 first where the branch moved on since this clone last fetched it, so commits others pushed to it
-do not count as the run's; git itself then refuses a push that is not a fast-forward) and
-against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH), with
+do not count as the run's; git itself then refuses a push that is not a fast-forward), or, for a
+branch the remote does not have, against the nearest commit back along first parents that one of
+origin's branches has, as last fetched (so commits others pushed to the branch before origin
+deleted it do not count either), and against each merge base the pushed commit has with the branch it was cut from ($BASE_BRANCH), with
 the run's target branch ($TARGET_BRANCH, fetched first; where that fails, as last fetched, if ever)
 and with origin's default branch, so a rebase onto or merge of any of them brings in nothing, nor
 does what the target branch already has count, even where
@@ -45,6 +47,13 @@ def remote_tip(remote, ref):
     if not has(remote):
         git("fetch", "-q", "origin", ref)
     return remote if has(remote) else None
+
+
+def nearest(local):
+    """The nearest commit, from the pushed commit back along first parents, that one of origin's
+    branches has as the clone last fetched them; None where there is none."""
+    new = git("rev-list", "--first-parent", local, "--not", "--remotes=origin").stdout.split()
+    return git("rev-parse", "-q", "--verify", f"{new[-1]}^").stdout.strip() or None if new else local
 
 
 def has(sha):
@@ -95,10 +104,12 @@ def unmerged(local, tip, cut):
 
 
 def changed(local, ref, remote):
-    """GW-14: the paths changed against the remote tip and against each merge base, those of them
-    there are; else every path the commit holds."""
+    """GW-14: the paths changed against the remote tip (the nearest commit origin has, for a branch
+    the remote does not have) and against each merge base, those of them there are; else every path
+    the commit holds."""
     tip = remote_tip(remote, ref)
-    bases = [b for b in [tip, *merge_bases(local)] if b]
+    since = nearest(local) if ZERO.fullmatch(remote) else tip
+    bases = [b for b in [since, *merge_bases(local)] if b]
     if not bases:
         out = git("ls-tree", "-r", "-z", "--name-only", local).stdout
         return [p for p in out.split("\0") if p]

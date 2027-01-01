@@ -43,9 +43,9 @@ All E, added from V prices: the platform for the month, then the total **with on
 | *Tier 1* | | | | |
 | **Claude Code, cloud** | 0 / 0 | **100 / 200** | not offered | VM 4 vCPU, 16 GB |
 | Claude Code, self-hosted environments | in the seats | 50 / 150 to 250 | not compared | 2 seats at least: two Standard; Premium with Standard, or two Premium. Own machine |
-| Claude Managed Agents | 13 / 125 | not allowed | 813 / 7,925 | Max and Ultra [bring $100, $200 of API credit](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers.md) a month, usable here |
+| Claude Managed Agents | 13 / 125 | not allowed | 813 / 7,925 | Max and Ultra [bring $100, $200 of API credit](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers.md) a month, usable here. [At most 8 GB and 10 GB of disk](https://platform.claude.com/docs/en/managed-agents/cloud-sandboxes-reference.md), less than heavy asks |
 | Codex Cloud | 0 / 0 | 100 / 200 to 500 | not offered | |
-| OpenAI Agents API, hosted | 58 / 2,246 | not allowed | 858 / 10,046 | If each 20 minutes are billed |
+| OpenAI Agents API, hosted | 230 / 2,246 | not allowed | 1,030 / 10,046 | If each 20 minutes are billed. It has [1, 4 or 16 GB](https://developers.openai.com/api/docs/guides/agents-api/environments/openai-hosted.md), so light takes 16 GB too; with 4 GB, less than the profile, 58 and 858 |
 | Copilot, GitHub's sandbox | 41 / 809 | no other plan | 741 / 8,509 | Max: $100 with $200 of credits; before $12 to $18 of included compute |
 | Copilot, own machine | 0 / 0 | no other plan | 700 / 7,700 | the same plan |
 | Antigravity · Kiro | 0 / 0 | from 100 · 100 / 200 | not comparable | Quotas not in numbers; credits are no tokens |

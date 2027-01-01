@@ -42,7 +42,7 @@ It goes on from [existing-projects](../existing-projects/index.md), which looked
 1. **The user tries Claude Code's cloud with Projects for one project** that needs neither VPN nor another agent (ASM-118). It costs nothing with a plan they have, and no code. It answers more than any PoC: whether what ours has beyond it is missed.
    *Trade-off:* code and chats at Anthropic, `gh pr` refused there, limits reached sooner.
 2. **A PoC of Docker Sandboxes (local), before more is built on OpenShell** (ASM-113 to 115). It has what OpenShell lacks or left open: Docker inside, open internet, Claude's login outside (by our reading of its documentation), a command of ours for each token.
-   *Trade-off:* closed source, a Docker sign-in, no rules by path, a daemon and `/dev/kvm` on the host, no right to ship it as ours. If the closed licence rules it out, **smolvm** (ASM-116), young and nearly one person's.
+   *Trade-off:* closed source, a Docker sign-in, no rules by path, a daemon and `/dev/kvm` on the host, no right to ship it as ours. If the closed licence rules it out, **smolvm** (ASM-116): young, nearly one person's, and with 113 published advisories, 6 critical and 44 high, holes in the very wall it would be. All the critical ones are fixed, but it is a substitute to be doubted, not a safe second choice.
 3. **agentgateway inside our credential proxy**, only if [option B](../existing-projects/options.md) is built (ASM-117). It would spare us writing how TLS is opened for chosen hosts.
    *Trade-off:* a large program for a small task, and sign-ins, minting and runs stay ours.
 

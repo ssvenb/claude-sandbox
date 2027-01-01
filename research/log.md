@@ -301,3 +301,8 @@ A new topic, since its question is another than existing-projects': what could r
 Found: nothing replaces the whole. Claude Code's cloud with Projects is nearest without a new bill, Scion nearest of the self-hosted. Docker Sandboxes, set aside on 2026-12-29 for its closed source, has what OpenShell lacks or left open. Inference outweighs every platform's price; what a subscription carries is published by nobody.
 Recommended, not decided: a trial by the user, a PoC of Docker Sandboxes before the decision on OpenShell, agentgateway only under option B. Added ASM-113 to ASM-118 and six questions.
 Corrected in existing-projects, 03, 08, 10, index and options: iron-proxy moved and cannot pass single hosts on unread, which weakens ASM-50 as a fallback; Agent Vault has a successor; OpenShell's installer defaults to a version with two critical holes.
+
+## [2027-01-01] lint | alternatives: review round 1 of pull request #613
+
+Two findings, both right. smolvm has 113 published advisories, 6 critical and 44 high, not 30: that was the first page of GitHub's API. All counts on the pages were taken again over every page; the others hold. It is now named in the recommendation's trade-off.
+The light month of OpenAI's Agents API was priced with 4 GB, less than the profile: now 16 GB, $230. Looking for the same elsewhere: Claude Managed Agents has at most 8 GB, less than the heavy profile, now said.

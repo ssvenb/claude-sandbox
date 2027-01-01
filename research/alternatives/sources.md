@@ -2,7 +2,7 @@
 
 # Sources
 
-All accessed **2027-01-01**. Each claim on the pages has its link beside it; this is the same list, by page, each address once. All answered that day. Licences, releases, commits since 2026-12-01, open issues and advisories are GitHub's API on that day (`repos/O/N`, `/releases/latest`, `/commits`, `/security-advisories`).
+All accessed **2027-01-01**. Each claim on the pages has its link beside it; this is the same list, by page, each address once. All answered that day. Licences, releases, commits since 2026-12-01, open issues and advisories are GitHub's API on that day (`repos/O/N`, `/releases/latest`, `/commits`, `/security-advisories`); the advisories counted over all its pages.
 
 **How they were read.** Five helpers read the pages, one for each tier and two for the first, and noted each price and refusal word for word. The prices and the quotes that the recommendation and the cost table rest on were then read a second time: Anthropic's, OpenAI's, GitHub's, Docker's, Amp's, Paradev's, Tembo's, Capy's, Devin's plan, exe.dev's, smolvm's,
 SlicerVM's, Scion's, agentgateway's, iron-proxy's, and the rates of E2B, Northflank, Modal, Fly, Vercel, Daytona, Cloudflare and microsandbox. The rest was read once.
@@ -127,6 +127,7 @@ SlicerVM's, Scion's, agentgateway's, iron-proxy's, and the rates of E2B, Northfl
 
 ### [Costs](findings/05-costs.md)
 
+- **developers.openai.com**, container sizes: <https://developers.openai.com/api/docs/guides/agents-api/environments/openai-hosted.md>
 - **api-docs.deepseek.com**: <https://api-docs.deepseek.com/quick_start/pricing>
 - **aws.amazon.com**: <https://aws.amazon.com/bedrock/agentcore/pricing/>
 - **code.claude.com**: <https://code.claude.com/docs/en/costs.md>

@@ -90,7 +90,8 @@ def test_VIRT_15_a_kvm_broker_that_ends_or_serves_nobody_stops_the_run_with_its_
     assert shown == list(range(11, 31)), f"VIRT-15: of the broker's 30 lines it shows {shown}: {said[-2500:]}"
 
 
-WRONG = {"nobody has it": (lambda h: {"image": url(h, "gone", "good.qcow2"), "imageSha256": h.sums["good.qcow2"]}, r"404|not found"),
+# The one that nobody has is an image that no build of this host has had: one that Docker has by its SHA-256 already needs no fetch, and can be built.
+WRONG = {"nobody has it": (lambda h: {"image": url(h, "gone", "blank.qcow2"), "imageSha256": h.sums["blank.qcow2"]}, r"404|not found"),
          "another SHA-256": (lambda h: {"image": url(h, "image", "good.qcow2"), "imageSha256": "0" * 64}, r"sha-?256|checksum|digest"),
          "no SHA-256": (lambda h: {"image": url(h, "image", "good.qcow2")}, r"imageSha256"),
          "a backing file": (lambda h: {"image": url(h, "image", "backing.qcow2"), "imageSha256": h.sums["backing.qcow2"]}, r"backing"),

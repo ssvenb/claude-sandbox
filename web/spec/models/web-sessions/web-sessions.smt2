@@ -282,7 +282,7 @@
 (not-modelled WEB-325@3fcc313e036d "how the extended view lays out its text: a standalone fact, cannot conflict")
 (clause WEB-171@c6231e6b8b5b (and (= event e-board) (not runs-listed)) (band omitted))
 (not-modelled WEB-172@83c146153e8a "an order: a standalone fact, cannot conflict")
-(clause WEB-173@45889d1f45ec (and (= event e-panel) (not group-defined)) (group-error on-panel))
+(clause WEB-173@31dfadf1f319 (and (= event e-panel) (not group-defined)) (group-error on-panel))
 (not-modelled WEB-174@bddb25e4a53b "where such sessions are listed: a standalone fact, cannot conflict")
 (not-modelled WEB-35@08bfe29a35d9 "a feature the web UI does not have: no outcome of the model")
 (not-modelled WEB-36@b77742a80475 "which process holds the sessions: no outcome of the model")

@@ -36,7 +36,7 @@ while True:
 RECIPE = f'FROM python:3.13-alpine\nENV AGENT_PROGRAM={base64.b64encode(AGENT.encode()).decode()}\nENTRYPOINT ["python3", "-u", "-c", "import base64, os; exec(base64.b64decode(os.environ[\'AGENT_PROGRAM\']))"]\n'
 DETACH = "\x10\x11"  # Ctrl-P Ctrl-Q
 # What run.sh has no business in (INST-162): the settings, the state and the secrets, wherever they are.
-NOT_ITS = (f"{HOME}/.config/claude-sandbox", HOME_STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox", f"{HOME}/.claude", ROOTS, "/run/claude-sandbox-stack", "/etc/claude-sandbox")
+NOT_ITS = (f"{HOME}/.config/claude-sandbox", HOME_STATE, f"{HOME}/.agent-workspaces", f"{HOME}/.local/share/claude-sandbox", f"{HOME}/.claude", ROOTS, "/etc/claude-sandbox")
 TRACES = "/var/tmp/of-run-sh"
 
 # A terminal of the host's with a program in it: a line of JSON on its input types ("type") or sizes it ("size"); each piece of what it shows is a line of base64 on its output, its end `exit <status>`.
@@ -158,7 +158,7 @@ def host():
         h.committed("an agent that answers")
         h.sh(f"mkdir -m 777 {TRACES}")
         h.installed = h.install()
-        # What an earlier version of the sandbox's left in the home, which is nobody's token any more (MIG-15).
+        # A key and a token in the home, which are nobody's.
         h.sh(f"mkdir -p -m 700 {HOME_STATE}; umask 077; cd {HOME_STATE}; [ -e service.key ] || echo of-before >service.key; [ -e driver.token ] || printf 'driver.%064d' 0 >driver.token", user=NAME)
         yield h
     finally:
@@ -242,7 +242,7 @@ def test_SEC_125_run_sh_shows_the_token_nowhere_while_it_is_attached(stack, term
     t.until("agent up", 300)
     its = secrets_of(stack)
     seen = of_processes(stack, its)
-    files = {path: what for path, what in on_the_host(stack, its).items() if DRIVER in what and not path.startswith((f"{ROOTS}/", "/run/claude-sandbox-stack/"))}
+    files = {path: what for path, what in on_the_host(stack, its).items() if DRIVER in what and not path.startswith(f"{ROOTS}/")}
     t.type("bye\r")
     t.ended()
     assert not seen and not files, f"SEC-125: the token is in {seen} {files}"

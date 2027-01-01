@@ -1,0 +1,145 @@
+=== today's installation: healthy 0.5 s later, images {'today'}, claude-sandbox-stack.service enabled and inactive
+    after a boot: healthy 16.6 s later, the unit active
+=== units of ours: today's installation
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service -> /etc/systemd/system/claude-sandbox-stack.service
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  file    /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer
+  (475 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  loaded  system: claude-sandbox-stack.service: loaded active/exited enabled; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: 18 mount units, which systemd makes of the mounts there are: run-claude\x2dsandbox\x2dstack-agent.mount run-claude\x2dsandbox\x2dstack-authorities.crt.mount run-claude\x2dsandbox\x2dstack-certificates.mount run-claude\x2dsandbox\x2dstack-credentials.mount run-claude\x2dsandbox\x2dstack-credproxy.mount run-claude\x2dsandbox\x2dstack-data.mount run-claude\x2dsandbox\x2dstack-delegation.mount run-claude\x2dsandbox\x2dstack-driver.token.mount run-claude\x2dsandbox\x2dstack-environment.mount run-claude\x2dsandbox\x2dstack-executor.token.mount run-claude\x2dsandbox\x2dstack-homes.mount run-claude\x2dsandbox\x2dstack-mirrors.mount run-claude\x2dsandbox\x2dstack-passwd.mount run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount run-claude\x2dsandbox\x2dstack-runs.mount run-claude\x2dsandbox\x2dstack-service.key.mount run-claude\x2dsandbox\x2dstack-sessions.mount run-claude\x2dsandbox\x2dstack-volumes.mount
+  (system: 312 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => OTHERS: /etc/systemd/system/claude-sandbox-stack.service, /etc/systemd/system/multi-user.target.wants/claude-sandbox-stack.service, /home/nina/.local/share/systemd/timers/stamp-claude-sandbox-sweep-runs.timer, system: claude-sandbox-stack.service, system: run-claude\x2dsandbox\x2dstack-agent.mount, system: run-claude\x2dsandbox\x2dstack-authorities.crt.mount, system: run-claude\x2dsandbox\x2dstack-certificates.mount, system: run-claude\x2dsandbox\x2dstack-credentials.mount, system: run-claude\x2dsandbox\x2dstack-credproxy.mount, system: run-claude\x2dsandbox\x2dstack-data.mount, system: run-claude\x2dsandbox\x2dstack-delegation.mount, system: run-claude\x2dsandbox\x2dstack-driver.token.mount, system: run-claude\x2dsandbox\x2dstack-environment.mount, system: run-claude\x2dsandbox\x2dstack-executor.token.mount, system: run-claude\x2dsandbox\x2dstack-homes.mount, system: run-claude\x2dsandbox\x2dstack-mirrors.mount, system: run-claude\x2dsandbox\x2dstack-passwd.mount, system: run-claude\x2dsandbox\x2dstack-plugin\x2ddata.mount, system: run-claude\x2dsandbox\x2dstack-runs.mount, system: run-claude\x2dsandbox\x2dstack-service.key.mount, system: run-claude\x2dsandbox\x2dstack-sessions.mount, system: run-claude\x2dsandbox\x2dstack-volumes.mount
+    the open run's containers: ['claude-sandbox-executor-964e579d', 'claude-sandbox-run-964e579d', 'sandbox-7c7ebc']; mounted in the agent's: [('/run/claude-sandbox-broker/80232b3b5a58f73b/3', '/run/claude-sandbox'), ('/run/claude-sandbox-broker/80232b3b5a58f73b/4', '/run/credentials'), ('/run/claude-sandbox-broker/80232b3b5a58f73b/1', '/home/node/.claude'), ('/run/claude-sandbox-broker/80232b3b5a58f73b/2', '/run/credential-proxy/claude')]
+
+=== migrate.sh in one go: exit 0, 26.5 s, all 12 healthy 1.2 s later
+    made anew: ['agent', 'credentials', 'credproxy', 'delegation', 'jobs', 'orchestrator', 'plugin-data', 'poll', 'sandbox', 'sweep', 'web', 'web-server']; started again besides: none; images: {'0.1.0'}
+    the web UI's pages: no answer for 15.5 s (from 10.4 s on)
+    the web UI's API: no answer for 24.1 s (from 1.9 s on)
+    jobs: ended at 7.3 s, its next started at 11.6 s (4.2 s down), healthy at 25.6 s
+    sweep: ended at 7.4 s, its next started at 16.3 s (8.9 s down), healthy at 17.7 s
+    orchestrator: ended at 7.6 s, its next started at 12.4 s (4.8 s down), healthy at 23.0 s
+    credentials: ended at 7.8 s, its next started at 23.9 s (16.1 s down), healthy at 25.3 s
+    poll: ended at 7.8 s, its next started at 19.1 s (11.3 s down), healthy at 20.3 s
+    plugin-data: ended at 7.9 s, its next started at 20.3 s (12.4 s down), healthy at 21.5 s
+    delegation: ended at 7.9 s, its next started at 21.3 s (13.3 s down), healthy at 22.5 s
+    credproxy: ended at 8.0 s, its next started at 22.4 s (14.4 s down), healthy at 23.7 s
+    web: ended at 8.3 s, its next started at 17.7 s (9.3 s down), healthy at 20.0 s
+    web-server: ended at 10.6 s, its next started at 25.9 s (15.3 s down), healthy at 27.0 s
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 75, each once, prompt 1 answered, still open
+PASS  migrate.sh in one go: only what differs is made anew, and the run goes on
+=== units of ours: migrate.sh in one go
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+    17:18:28.4  0. the new images fetched
+    17:18:29.4  1. the stack's unit stopped and disabled: no boot runs it from here on
+    17:18:29.8  2. the two containers stopped that have the home copies
+    17:18:29.8  3. the home copies moved: state/agent/homes to state/homes
+    17:18:30.3  4. the unit deleted, systemd told
+    17:18:53.5  5. the new install-host.sh, which brings the stack up
+    17:18:53.6  6. what was staged unmounted, then its directory deleted
+    17:18:53.7  7. the stamp of the timer of the version before the stack
+    17:18:54.1  8. each container of the file runs
+PASS  all 12 healthy, of the images {'0.1.0'}
+PASS  what the home copies held is in state/homes, state/agent/homes is an empty place to mount at
+PASS  /run/claude-sandbox-stack is gone
+=== units of ours: in one go
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+    the home copies, and what the run's agent has mounted by now:
+      total 16
+      drwx------  3 nina nina 4096 Dec 30 17:18 .
+      drwx------ 11 nina nina 4096 Dec 30 17:18 ..
+      drwx------  3 nina nina 4096 Dec 30 17:18 claude
+      -rw-rw-rw-  1 nina nina    5 Dec 30 17:18 of-before
+      /dev/sda1 /run/claude-sandbox ext4 ro,relatime,idmapped,discard,errors=remount-ro,commit=30 0 0
+      /dev/sda1 /home/node/.claude ext4 rw,relatime,idmapped,discard,errors=remount-ro,commit=30 0 0
+      /dev/sda1 /run/credential-proxy/claude ext4 ro,relatime,idmapped,discard,errors=remount-ro,commit=30 0 0
+      written by the run after the migration at /home/node/.claude/of-the-run, found in the volume at: ['./state/homes/claude/7c7ebc/of-the-run']
+
+=== migrate.sh once more, all being done: exit 0, 2.3 s, all 12 healthy 0.5 s later
+    made anew: none; started again besides: none; images: {'0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: answered throughout
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 191, each once, prompt 2 answered, still open
+PASS  migrate.sh once more, all being done: only what differs is made anew, and the run goes on
+=== units of ours: migrate.sh once more, all being done
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+=== 0.1.1 by the command: exit 0, 1.3 s, all 12 healthy 1.2 s later
+    made anew: ['jobs']; started again besides: none; images: {'agent': '0.1.0', 'credentials': '0.1.0', 'credproxy': '0.1.0', 'delegation': '0.1.0', 'jobs': '0.1.1', 'orchestrator': '0.1.0', 'plugin-data': '0.1.0', 'poll': '0.1.0', 'sandbox': '0.1.0', 'sweep': '0.1.0', 'web': '0.1.0', 'web-server': '0.1.0'}
+    the web UI's pages: answered throughout
+    the web UI's API: no answer for 0.3 s (from 0.5 s on)
+    jobs: ended at 0.7 s, its next started at 1.2 s (0.6 s down), healthy at 2.3 s
+    the open run: its 3 containers the same, never restarted; run.sh's terminal: lines 1 to 255, each once, prompt 3 answered, still open
+PASS  0.1.1 by the command: only what differs is made anew, and the run goes on
+=== units of ours: 0.1.1 by the command
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (481 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 302 units looked at)
+  not ours: 15 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+PASS  
+PASS  ./install.sh of 0.1.0: exit 0
+PASS  run.sh of 0.1.0 starts another run
+PASS  a boot: the same containers, all healthy, with no unit
+=== units of ours: after a boot
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (472 files looked at in 8 directories)
+  loaded  system: claude-sandbox-broker.service: loaded active/running static; by ExecStart, ExecStartEx, ControlGroup, Id
+  loaded  system: claude-sandbox-broker.socket: loaded active/running enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 293 units looked at)
+  not ours: 12 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+PASS  no unit of ours but the broker's two
+
+VERDICTS (in one go) confirmed; (units) confirmed; (after it) confirmed

@@ -196,7 +196,7 @@ def remove_old(ask, env: dict, known: dict, tell) -> None:
             if labels.get(OWNER, mine) != mine:
                 continue  # another user's
             if HOST_LABEL in labels:
-                continue  # the services' own: install.sh's to remove (STK-13)
+                continue  # the services' own: the user's to remove (INST-135)
             if labels.get(KIND_LABEL) == "sign-in" and labels.get(AGENT_LABEL) not in signed and sign_in_tag(labels.get(AGENT_LABEL) or "") in i["names"]:
                 continue
             owner = (labels.get(AGENT_LABEL), labels.get(KIND_LABEL), labels.get(NAME_LABEL))

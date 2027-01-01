@@ -1,0 +1,16 @@
+=== 0935e14b to 3fe72bbc: 64 files, of the list of page 10: none, so by the rule a bugfix
+=== a first installation of 0.1.0. sudo ./install-host.sh --user nina: exit 0, 3 s; containers of the stack: 0; it says: ✓ not brought up yet: ./install.sh does it
+=== units of ours: after the first install-host.sh
+  file    /etc/systemd/system/claude-sandbox-broker.service
+  file    /etc/systemd/system/claude-sandbox-broker.socket
+  file    /etc/systemd/system/sockets.target.wants/claude-sandbox-broker.socket -> /etc/systemd/system/claude-sandbox-broker.socket
+  (436 files looked at in 6 directories)
+  loaded  system: claude-sandbox-broker.service: loaded inactive/dead static; by ExecStart, ExecStartEx, Id, Names
+  loaded  system: claude-sandbox-broker.socket: loaded active/listening enabled; by Listen, FileDescriptorName, ControlGroup, Id
+  (system: 257 units looked at)
+  not ours: 0 docker-<id>.scope, which Docker itself has systemd make for each container that runs, whoever's, and which end with it
+  lingering: nobody
+  cron, tmpfiles.d, rc.local, init.d, udev: nothing of ours
+  => ONLY THE BROKER'S TWO
+NOT all healthy: {'agent': 'running healthy', 'credentials': 'running healthy', 'credproxy': 'running healthy', 'delegation': 'created (no check)', 'jobs': 'running unhealthy', 'orchestrator': 'running unhealthy', 'plugin-data': 'created (no check)', 'poll': 'created (no check)', 'sandbox': 'running healthy', 'sweep': 'running healthy', 'web': 'running unhealthy', 'web-server': 'created (no check)'}
+    ./install.sh: exit 1, 31 s; all 12 healthy None s later; images: ['0.1.0']

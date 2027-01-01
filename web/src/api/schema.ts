@@ -358,7 +358,7 @@ export interface Section {
 export interface ServerInfo {
   /** The commit the server runs; "unknown" where nothing says */
   commit: string;
-  /** The commands that update it, run in the checkout in this order */
+  /** The commands that update it, in this order, each under a line that says what it is for where there is more than one way */
   update: string[];
 }
 

@@ -1,0 +1,14 @@
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64
+🔌 credential-proxy: 127.0.0.1:47920 → anthropic
+a plain request through the tunnel: {"id": "msg_lab", "type": "message", "role": "assistant", "model": "m", "content": [{"type": "text", "text": "answer-of-the-stand-in"}], "stop_reason": "end_turn", "stop_sequence": null, "usage": {"in
+a path the route does not allow: 403
+Claude Code: {"duration_api_ms":168,"stop_reason":"end_turn","session_id":"5eeae676-f959-4d6f-8d2d-4c63eb6d70d8","total_cost_usd":0.000036,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":3,"output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_search_requests":0,"web_fetch_requests":0},"service_tier":"standard","cache_creation":{"ephemeral_1h
+the forwarder's log: 
+one of Claude's hosts directly: 000
+curl to our proxy's port (the rule names python alone): curl: (7) Failed to connect to host.openshell.internal port 17814 after 17 ms: Could not connect to server
+== denials
+[1798640212.955] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED api.anthropic.com [reason:policy_dns_ineligible]
+[1798640212.977] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.3:443 reason=endpoint api.anthropic.com:443 is not allowed by any policy
+[1798640212.977] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(123) -> api.anthropic.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1798640213.578] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.2:17814 reason=binary '/usr/bin/curl' not allowed in policy 'our_credential_proxy' (ances
+[1798640213.578] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/bin/curl(130) -> host.openshell.internal:17814 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]

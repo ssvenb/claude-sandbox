@@ -55,8 +55,9 @@ SERVICES_NAME = re.compile(rf"([0-9a-f]{{12}}_)?{PROJECT}-({'|'.join(SERVICES)}|
 
 # The home directory of whoever a container from the sandbox's own images runs as (STK-40).
 HOME = "/home/sandbox"
-# The stack's volume (ARCHITECTURE.md › The stack's volume): what the sandbox's containers see at these places of that home, and its directory in the volume.
-KEPT = {".local/state/claude-sandbox": "state", ".agent-workspaces": "workspaces", ".local/share/claude-sandbox": "data"}
+# The stack's volume (ARCHITECTURE.md › The stack's volume): what the sandbox's containers see at these places of that home, and its directory in the volume; one in another
+# comes before it.
+KEPT = {".local/state/claude-sandbox/agent/homes": "state/homes", ".local/state/claude-sandbox": "state", ".agent-workspaces": "workspaces", ".local/share/claude-sandbox": "data"}
 
 
 def volume_name(uid):
@@ -308,7 +309,7 @@ OPS = {
     # which stack.py says what each may be (SEC-122). The broker answers these on a socket of their own alone (STACK, SEC-123).
     "stack.up": {"certificates": (_option("certificates", dict), None), "environment": (_option("environment", str), None),
                  "without": (_option("without", list), None), "flags": (_option("flags", list), None),
-                 "images": (_option("images", dict), None), "authorities": (_option("authorities", str), None)},  # and the published driver's, called after it: check()
+                 "authorities": (_option("authorities", str), None)},  # and the published driver's, called after it: check()
     "stack.restart": {"container": (_str(NAME, "container"), REQUIRED)},
     "stack.status": {},
     "stack.token": {},
@@ -532,7 +533,7 @@ INSPECT_CONTAINERS = ["inspect", "--type", "container"]
 INSPECT_IMAGES = ["image", "inspect"]
 INFO = ["info", "--format", "{{json .}}"]
 def images_argv(a):
-    # --all: an image that has lost its tag is among them, which Docker 29 leaves out otherwise (STK-13, INST-136).
+    # --all: an image that has lost its tag is among them, which Docker 29 leaves out otherwise (INST-136).
     return ["images", "--all", "--quiet", "--no-trunc", *(["--filter", f"label={INPUTS}"] if a["built"] else []),
             *([a["reference"]] if a["reference"] else [])]
 

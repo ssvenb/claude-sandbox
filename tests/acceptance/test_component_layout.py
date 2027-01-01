@@ -163,11 +163,12 @@ def declaring() -> dict:
 
 
 def in_the_file(host, root) -> set:
-    """The services of the compose file that install-host.sh of this checkout writes."""
+    """The services of the compose file's template as install-host.sh of this checkout renders it, beside root's stack.py: with those that the file itself has with an option alone (STK-02)."""
     host.root()
     done = host.install_host(root=root)
     assert done.returncode == 0, done.stdout + done.stderr
-    text = (host.compose / "compose.yml").read_text()
+    assert (host.compose / "compose.yml").is_file(), done.stdout + done.stderr
+    text = (host.broker / "compose.yml").read_text()
     return set(re.findall(r"^  ([a-z][a-z0-9-]*):", text[re.search(r"^services:", text, re.M).end():re.search(r"^networks:", text, re.M).start()], re.M))
 
 

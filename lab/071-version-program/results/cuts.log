@@ -1,0 +1,40 @@
+=== cuts: Cut short before each of the nine writes of a bugfix and of a minor; then the same commit's job again, or the next push
+PASS  cut at write 1 of 9 of a bugfix, then the job again: releases ['0.1.1'], tags fit
+PASS  cut at write 1 of 9 of a bugfix, then the next push: releases ['0.1.1'], tags fit
+PASS  cut at write 2 of 9 of a bugfix, then the job again: releases ['0.1.1'], tags fit
+PASS  cut at write 2 of 9 of a bugfix, then the next push: releases ['0.1.1'], tags fit
+PASS  cut at write 3 of 9 of a bugfix, then the job again: releases ['0.1.1'], tags fit
+PASS  cut at write 3 of 9 of a bugfix, then the next push: releases ['0.1.1'], tags fit
+PASS  cut at write 4 of 9 of a bugfix, then the job again: releases ['0.1.1'], tags fit
+PASS  cut at write 4 of 9 of a bugfix, then the next push: releases ['0.1.1'], tags fit
+PASS  cut at write 5 of 9 of a bugfix, then the job again: releases ['0.1.1'], tags fit
+PASS  cut at write 5 of 9 of a bugfix, then the next push: releases ['0.1.1'], tags fit
+PASS  cut at write 6 of 9 of a bugfix, then the job again: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 6 of 9 of a bugfix, then the next push: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 7 of 9 of a bugfix, then the job again: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 7 of 9 of a bugfix, then the next push: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 8 of 9 of a bugfix, then the job again: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 8 of 9 of a bugfix, then the next push: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 9 of 9 of a bugfix, then the job again: releases ['0.1.1'], tags fit
+PASS  cut at write 9 of 9 of a bugfix, then the next push: releases ['0.1.1', '0.1.2'], tags fit
+PASS  cut at write 1 of 9 of a minor, then the job again: releases ['0.2.0'], tags fit
+PASS  cut at write 1 of 9 of a minor, then the next push: releases ['0.2.0'], tags fit
+PASS  cut at write 2 of 9 of a minor, then the job again: releases ['0.2.0'], tags fit
+PASS  cut at write 2 of 9 of a minor, then the next push: releases ['0.2.0'], tags fit
+PASS  cut at write 3 of 9 of a minor, then the job again: releases ['0.2.0'], tags fit
+PASS  cut at write 3 of 9 of a minor, then the next push: releases ['0.2.0'], tags fit
+PASS  cut at write 4 of 9 of a minor, then the job again: releases ['0.2.0'], tags fit
+PASS  cut at write 4 of 9 of a minor, then the next push: releases ['0.2.0'], tags fit
+PASS  cut at write 5 of 9 of a minor, then the job again: releases ['0.2.0'], tags fit
+PASS  cut at write 5 of 9 of a minor, then the next push: releases ['0.2.0'], tags fit
+PASS  cut at write 6 of 9 of a minor, then the job again: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 6 of 9 of a minor, then the next push: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 7 of 9 of a minor, then the job again: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 7 of 9 of a minor, then the next push: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 8 of 9 of a minor, then the job again: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 8 of 9 of a minor, then the next push: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 9 of 9 of a minor, then the job again: releases ['0.2.0', '0.2.1'], tags fit
+PASS  cut at write 9 of 9 of a minor, then the next push: releases ['0.2.0', '0.2.1'], tags fit
+    (148 s)
+
+VERDICTS (cut short) confirmed

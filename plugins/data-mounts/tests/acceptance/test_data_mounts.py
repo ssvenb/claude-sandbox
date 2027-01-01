@@ -105,7 +105,7 @@ def passages(text: str) -> list[str]:
 
 @pytest.mark.parametrize("text", [DESCRIPTION, README], ids=["the plugin's description", "the README"])
 def test_DM_05_where_a_projects_data_lies_and_who_can_get_at_it_from_the_host_is_said(text):
-    """DM-05: the plugin's description and the README say that a project's data lies in the stack's volume, that from the host nobody but root can put a file there or take one out, (What it says of what lay in the home before: tests/acceptance/test_migration_install.py.)"""
+    """DM-05: the plugin's description and the README say that a project's data lies in the stack's volume, that from the host nobody but root can put a file there or take one out."""
     said = " ".join(passages(text))
     assert re.search(r"\bvolume\b", said), f"DM-05: not said that it lies in the stack's volume: {said[:1500]}"
     assert re.search(r"\broot\b", said) and re.search(r"\bhost\b", said), f"DM-05: not said that from the host root alone gets at it: {said[:1500]}"

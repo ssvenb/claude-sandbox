@@ -114,21 +114,20 @@ def test_STK_18_whose_the_stack_was_is_said_before_anything_is_anothers(host, cu
         assert "no longer works" not in host.install_host().stderr and '"1001:1001"' in file.read_text()
 
 
-@pytest.mark.parametrize("cut", ["daemon-reload", "enable --now claude-sandbox-broker.socket", "try-restart claude-sandbox-broker.service", "enable claude-sandbox-stack.service"])
+@pytest.mark.parametrize("cut", ["daemon-reload", "enable --now claude-sandbox-broker.socket", "try-restart claude-sandbox-broker.service"])
 def test_SEC_119_a_broker_whose_install_was_cut_short_runs_the_new_code_after_the_next(host, cut):
     """Regression: the files written and the broker not restarted, the next run found them as they should be and left the old code running for good."""
     host.root()
     assert host.install_host().returncode == 0
     works = (host.stubs / "systemctl").read_text()
     (host.broker / "broker.py").write_text("old")
-    (host.units / "claude-sandbox-stack.service").write_text("old")
     (host.stubs / "systemctl").write_text(works.replace("\n", f'\n[ "$*" != "{cut}" ] || exit 1\n', 2).replace(f'\n[ "$*" != "{cut}" ] || exit 1\n', "\n", 1))
     assert host.install_host().returncode != 0
     (host.stubs / "systemctl").write_text(works)
     done = host.install_host()
     assert done.returncode == 0, done.stdout + done.stderr
     asked = calls(done, "systemctl daemon-reload", "systemctl enable", "systemctl try-restart")
-    assert "systemctl try-restart claude-sandbox-broker.service" in asked and "systemctl enable claude-sandbox-stack.service" in asked and "systemctl daemon-reload" in asked
+    assert "systemctl try-restart claude-sandbox-broker.service" in asked and "systemctl daemon-reload" in asked
     assert calls(host.install_host(), "systemctl daemon-reload", "systemctl enable", "systemctl try-restart") == [], "and once"
 
 
@@ -162,22 +161,69 @@ def test_INST_153_what_dpkg_cannot_remove_is_not_installed_over_and_is_said(host
     assert done.returncode == 0 and "Sysbox did not install" in done.stderr and calls(done, "apt-get install -y /", "dpkg --configure") == []
 
 
-def test_what_the_services_were_removed_for_is_followed_by_their_return_however_it_ends(host):
-    """INST-151: also where install-host.sh stops in the middle: root's program is asked to bring them back once, after what restarts Docker."""
+def of_the_user(host, version=None):
+    """A copy of this checkout, or of what a release's archive unpacks to, that the test may change."""
     root = host.tmp / "of the user"
     shutil.copytree(REPO, root, symlinks=True, ignore=shutil.ignore_patterns("__pycache__", ".git", ".venv", "node_modules", "tests", "lab", "dist", "research"))
-    program = root / "src/broker/stack.py"
-    program.write_text(f"import sys\nwith open({str(host.logfile)!r}, 'a') as f:\n    f.write(f'stack.py {{sys.argv[1]}}\\n')\nsys.exit(sys.argv[1] == 'back' and 'root\\'s unit failed' or 0)\n")
+    if version:
+        (root / "release").write_text(f"{version}\n")
+    return root
+
+
+def with_options(host, root):
+    """The stack has options: where root keeps them, /var/lib/claude-sandbox on a machine, is the test's."""
+    kept = host.tmp / "kept"
+    (kept / "1001").mkdir(parents=True)
+    (kept / "1001/options.json").write_text("{}")
+    script = root / "install-host.sh"
+    text = script.read_text()
+    assert text.count("/var/lib/claude-sandbox/$(") == 1
+    script.write_text(text.replace("/var/lib/claude-sandbox/$(", f"{kept}/$("))
+
+
+STACK_UP = "docker compose -f {}/compose.yml up -d"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_INST_151_what_the_services_were_removed_for_is_followed_by_the_stacks_command_however_it_ends(host, fails):
+    """Also where install-host.sh stops in the middle; once, and after what restarts Docker."""
+    root = of_the_user(host)
     host.root()
+    assert host.install_host(root=root).returncode == 0  # the compose file is there
+    with_options(host, root)
     (host.stubs / "sysbox-runc").unlink()
     host.stub("curl", '[ "$1" = -fsSLo ] && echo deb >"$2"\nexit 0\n')
-    host.stub("apt-get", "exit 1\n")
+    if fails:
+        host.stub("apt-get", "exit 1\n")
     done = host.install_host("--sysbox-version", "0.7.1", root=root)
-    assert done.returncode == 1 and "Sysbox did not install" in done.stderr
-    asked = [c for c in done.log if c.startswith(("stack.py", "apt-get install -y /"))]
-    assert [c.split("/")[0] for c in asked] == ["stack.py make-way", "apt-get install -y ", "stack.py back"]
-    [said] = [line for line in done.stderr.splitlines() if "services are down" in line]
-    assert "systemctl restart claude-sandbox-stack.service" in said and "root's unit failed" in done.stderr
+    assert done.returncode == (1 if fails else 0) and ("Sysbox did not install" in done.stderr) is fails
+    asked = [c for c in done.log if c.startswith((STACK_UP.format(host.compose), "apt-get install -y /"))]
+    assert [c.split()[0] for c in asked] == ["apt-get", "docker"], asked
+
+
+def test_INST_165_INST_166_the_stacks_command_is_the_last_step_and_its_failure_is_said_with_what_to_do(host):
+    root = of_the_user(host)
+    with_options(host, root)
+    host.root()
+    done = host.install_host(root=root)
+    assert done.returncode == 0 and "./install.sh brings them up" not in done.stdout, done.stdout + done.stderr
+    assert done.log[-1].startswith(STACK_UP.format(host.compose)) and "--remove-orphans" in done.log[-1]
+    docker = (host.stubs / "docker").read_text()
+    (host.stubs / "docker").write_text(docker.replace("\n", '\ncase "$*" in *" up -d"*) echo "of Docker" >&2; exit 1 ;; esac\n', 1))
+    done = host.install_host(root=root)
+    assert done.returncode == 0 and "of Docker" in done.stderr and "Set up, but for what is said above" in done.stdout
+    assert f"sudo {STACK_UP.format(host.compose)}" in done.stderr and "sudo docker rm -f <container>" in done.stderr
+
+
+def test_STK_05_the_archives_version_names_the_images_and_one_that_is_none_stops_it_before_the_file_is_another(host):
+    root = of_the_user(host, "0.1.3")
+    host.root()
+    assert host.install_host(root=root).returncode == 0
+    file = host.compose / "compose.yml"
+    assert 'image: "ghcr.io/ssvenb/claude-sandbox-runs:0.1"' in (before := file.read_text())
+    (root / "release").write_text("main\n")
+    done = host.install_host(root=root)
+    assert done.returncode == 1 and "'main' is no version of a release" in done.stderr and file.read_text() == before
 
 
 def test_INST_16_install_host_leaves_nothing_in_the_checkout_it_runs_from(host):
@@ -235,6 +281,17 @@ def test_a_docker_that_does_not_answer_is_said_and_holds_nothing_up(host):
     assert done.returncode == 0 and "Docker does not say its version" in done.stderr, done.stdout + done.stderr
 
 
+@pytest.mark.parametrize("state, status", [("inactive", 1), ("failed", 0)])
+def test_INST_146_a_docker_that_somebody_stopped_is_said_and_stops_it_before_the_address_range_and_one_that_failed_does_not(host, state, status):
+    host.root()
+    host.stub("docker", '[ "$1" = compose ]\n')
+    host.stub("systemctl", f'case "$*" in "show -p ActiveState --value docker.service") echo {state} ;; esac\n')
+    done = host.install_host()
+    assert done.returncode == status, done.stdout + done.stderr
+    assert ("sudo systemctl start docker" in done.stderr) is (state == "inactive") is ("address range" not in done.stdout)
+    assert state == "failed" or not host.broker.exists() and not calls(done, "systemctl start", "systemctl restart")
+
+
 def test_a_new_broker_is_restarted_onto(host):
     host.root()
     assert host.install_host().returncode == 0
@@ -244,30 +301,6 @@ def test_a_new_broker_is_restarted_onto(host):
     assert calls(done, "systemctl daemon-reload", "systemctl try-restart") == [
         "systemctl daemon-reload", "systemctl try-restart claude-sandbox-broker.service"]
     assert (host.broker / "broker.py").read_bytes() == (REPO / "src/broker/broker.py").read_bytes()
-
-
-@pytest.mark.parametrize("copy, goes_on", [((), False), ((".unfinished",), True), (("stack.py",), True)], ids=["of the version before", "begun by this version", "this version's"])
-def test_MIG_02_only_beside_the_broker_of_the_version_before_it_stops_and_names_the_script(host, copy, goes_on):
-    host.root()
-    host.broker.mkdir(parents=True, exist_ok=True)
-    for name in ("broker.py", "sandbox_api.py", *copy):
-        (host.broker / name).write_text("# of another version\n")
-    done = host.install_host()
-    assert (done.returncode == 0) is goes_on, done.stdout + done.stderr
-    assert (f"sudo {REPO}/migrate-to-stack.py --user svc" in done.stderr) is not goes_on
-    if not goes_on:
-        assert not [c for c in done.log if not c.startswith("id ")] and sorted(p.name for p in host.broker.iterdir()) == ["broker.py", "sandbox_api.py"]
-
-
-def test_MIG_03_beside_the_sandbox_services_old_unit_install_sh_stops_and_names_the_script(host):
-    """The unit is found where the installer writes its own (XDG_CONFIG_HOME)."""
-    unit = host.home / ".config/systemd/user/claude-sandbox-sandbox.service"
-    unit.parent.mkdir(parents=True, exist_ok=True)
-    unit.symlink_to("nowhere")
-    before = tree(host.home)
-    done = host.install()
-    assert done.returncode == 1 and f"sudo {REPO}/migrate-to-stack.py --user {ME}" in done.stderr, done.stdout + done.stderr
-    assert tree(host.home) == before
 
 
 def test_install_host_never_restarts_docker_under_running_containers(host):

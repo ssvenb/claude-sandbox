@@ -1,19 +1,23 @@
-# The stack (ARCHITECTURE.md › The stack): the template of /etc/claude-sandbox/compose.yml, which install-host.sh
-# writes for the one user its broker serves (stack.py render: @UID@, @GID@, the networks' blocks, @SERVICES@ here, and @BESIDE@) and which root's stack.py alone
-# brings up. The drivers' containers and networks are not in it: stack.py adds what each driver's manifest declares (`containers`, `networks`, `published`: CMP-14), by the anchors
-# here. A change of this file, of what a manifest declares there, or of the broker that the rest relies on (SEC-149), counts its version up: ./install.sh then asks for install-host.sh to be run again (STK-09).
-x-claude-sandbox-version: 12
-# Where the images are fetched from that stack.up is given a digest of (STK-05), each by its name below: from no other place, whatever NAME asks for (SEC-122). Here they go by that name alone.
+# The stack (ARCHITECTURE.md › The stack): the template of /etc/claude-sandbox/compose.yml. install-host.sh renders it for the one user its broker serves (stack.py render: @UID@, @GID@,
+# the networks' blocks, @SERVICES@ here, @BESIDE@ and @PULL_POLICY@) and leaves that beside root's stack.py, which makes the file of it by the stack's options (@LOG_LEVEL@ and @MOUNTED_FILES@ among
+# them). The drivers' containers and networks are not in it: stack.py adds what each driver's manifest declares (`containers`, `networks`, `published`: CMP-14), by the anchors
+# here. A change of this file, of what a manifest declares there, or of the broker that the rest relies on (SEC-149), counts its version up: a clone's ./install.sh then asks for install-host.sh to be run again (STK-09).
+x-claude-sandbox-version: 13
+# Where a release's images are, each by its name below and the tag X.Y of its version (STK-05): in no other place, whatever NAME asks for (SEC-122). A clone's go by that name alone.
 x-claude-sandbox-registry: ghcr.io/ssvenb
 # The programs of the sandbox's own by which what the user has entered is exported and imported (CFG-30, CFG-31), by the container each is started in. JSON on a line each.
 x-claude-sandbox-exports: {"sandbox": "src/services/sandbox/host/export.py", "credentials": "src/services/credentials/host/export.py"}
 x-claude-sandbox-imports: {"sweep": "src/interfaces/driver/host/importing.py"}
 name: claude-sandbox
 
-# What each container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to another (SEC-107). stack.py has one made
-# anew that has something else mounted by now (another key or directory), which one that runs has not: a digest in its labels says which.
+# The stack's volume (STK-21), which stack.py makes: external, so that no command of Compose's removes it (STK-22).
+volumes:
+  stack: {name: "claude-sandbox-@UID@", external: true}
+
+# What each container is: the user's own, with nothing to gain (SEC-110), and no way from one of its networks to another (SEC-107). Compose does not look into the files of root's
+# that one has mounted: a digest of them in its labels has it made anew where one holds something else by now (STK-06).
 x-container: &container
-  pull_policy: never
+  pull_policy: "@PULL_POLICY@"
   user: "@UID@:@GID@"
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -26,17 +30,17 @@ x-container: &container
 
 # What each container from the sandbox's own images is handed of itself (STK-40, STK-16): an /etc/passwd in which the user of its ID is `sandbox`, and the authorities that the host trusts, in the
 # place of Debian's; root's own, both. Where the host has no such store the second is stack.py's to leave out, and Debian's hold.
-x-account: &account {type: bind, source: /run/claude-sandbox-stack/passwd, target: /etc/passwd, read_only: true, bind: {create_host_path: false}}
-x-trusted: &trusted {type: bind, source: /run/claude-sandbox-stack/authorities.crt, target: /etc/ssl/certs/ca-certificates.crt, read_only: true, bind: {create_host_path: false}}
+x-account: &account {type: bind, source: "/var/lib/claude-sandbox/@UID@/passwd", target: /etc/passwd, read_only: true, bind: {create_host_path: false}}
+x-trusted: &trusted {type: bind, source: "/var/lib/claude-sandbox/@UID@/authorities.crt", target: /etc/ssl/certs/ca-certificates.crt, read_only: true, bind: {create_host_path: false}}
 
 # A service's besides: its log level is stack.py's to say, by the environment file, which no service has: another one makes it anew (SVC-07).
 x-service: &service
   <<: *container
   image: claude-sandbox-services
-  environment: {HOME: /home/sandbox, CLAUDE_SANDBOX_LOG: "${CLAUDE_SANDBOX_LOG:-}"}
+  environment: {HOME: /home/sandbox, CLAUDE_SANDBOX_LOG: "@LOG_LEVEL@"}
   # The directory that has the service's own in it is NAME's too (SVC-11, SEC-94), and nobody's to write to: made anew with each container, since the image has nobody's.
   tmpfs: ["/tmp", "/home/sandbox/.local/state/claude-sandbox:uid=@UID@,gid=@GID@,mode=0500"]
-x-labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.kind: service, claude-sandbox.log: "${CLAUDE_SANDBOX_LOG:-}"}
+x-labels: &labels {claude-sandbox.owner: "@UID@", claude-sandbox.kind: service, claude-sandbox.log: "@LOG_LEVEL@"}
 
 # Whether a container is ready, which install.sh waits for (STK-06): asked each second as it starts, then now and then. A service answers itself a ping; what
 # asks the services says by a file of its /tmp that it is connected to each it uses.
@@ -50,30 +54,30 @@ x-isolated: &isolated {com.docker.network.bridge.gateway_mode_ipv4: isolated, co
 # to the host's name server, whose answer would be a stranger's address. Not `ndots:1`: a name without a dot at its end would be tried with a search domain first.
 x-alone: &alone ["ndots:0"]
 
-# What is mounted, each at its place in the home that every container has: the sources are what stack.py opened of it, as the broker opens a mount's, and
-# mounted there (SEC-109). Where that is missing Docker is to fail, not to make a directory of root's. The key, the tokens and the
-# environment file are root's own, each for the containers that name it here and for no other (SEC-124); each service's directories lie in the stack's volume, which only stack.py knows: Compose could remove one that is named here (STK-22).
-x-key: &key {type: bind, source: /run/claude-sandbox-stack/service.key, target: "/home/sandbox/.local/state/claude-sandbox/service.key", read_only: true, bind: {create_host_path: false}}
+# What is mounted, each at its place in the home that every container has. The key, the tokens and the environment file are root's own, where stack.py keeps them, each for the containers that name
+# it here and for no other (SEC-124); where one is missing Docker is to fail, not to make a directory of root's. A service's directories are named by their places in the stack's volume, which Docker
+# looks up each time and out of which it follows no link; none lies inside another that a container can write to, which could leave one there to a third (SEC-109, STK-48).
+x-key: &key {type: bind, source: "/var/lib/claude-sandbox/@UID@/service.key", target: "/home/sandbox/.local/state/claude-sandbox/service.key", read_only: true, bind: {create_host_path: false}}
 # Of the containers that are no service's: the environment file, and where the services are (SVC-71).
-x-environment: &environment {type: bind, source: /run/claude-sandbox-stack/environment, target: "/home/sandbox/.config/claude-sandbox/environment", read_only: true, bind: {create_host_path: false}}
+x-environment: &environment {type: bind, source: "/var/lib/claude-sandbox/@UID@/environment", target: "/home/sandbox/.config/claude-sandbox/environment", read_only: true, bind: {create_host_path: false}}
 
 # What a driver's container has mounted, and the sweep's: the driver's token, by which it asks the services, and the environment file.
 x-drivers: &drivers
   - *account
   - *trusted
-  - {type: bind, source: /run/claude-sandbox-stack/driver.token, target: "/home/sandbox/.local/state/claude-sandbox/driver.token", read_only: true, bind: {create_host_path: false}}
+  - {type: bind, source: "/var/lib/claude-sandbox/@UID@/driver.token", target: "/home/sandbox/.local/state/claude-sandbox/driver.token", read_only: true, bind: {create_host_path: false}}
   - *environment
 
 # The sandbox service comes first, to put the others on the open runs' networks (NET-06), whose containers it knows by the labels
-# claude-sandbox.kind and claude-sandbox.service. It alone has the Docker broker's socket (SEC-111): the directory by its own path, which is root's and which stack.py
-# looks at, since the socket is another file once its unit was restarted.
+# claude-sandbox.kind and claude-sandbox.service. It alone has the Docker broker's socket (SEC-111): the directory by its own path, which is root's,
+# since the socket is another file once its unit was restarted.
 services:
   sandbox:
     <<: *service
     # The names of the stack's other containers, which no plugin's may have (SBX-46); and the directory on the way to the home copies, NAME's as the one above it is.
-    environment: {HOME: /home/sandbox, CLAUDE_SANDBOX_LOG: "${CLAUDE_SANDBOX_LOG:-}", CLAUDE_SANDBOX_BESIDE: "@BESIDE@"}
+    environment: {HOME: /home/sandbox, CLAUDE_SANDBOX_LOG: "@LOG_LEVEL@", CLAUDE_SANDBOX_BESIDE: "@BESIDE@"}
     tmpfs: ["/tmp", "/home/sandbox/.local/state/claude-sandbox:uid=@UID@,gid=@GID@,mode=0500", "/home/sandbox/.local/state/claude-sandbox/agent:uid=@UID@,gid=@GID@,mode=0500"]
-    labels: {<<: *labels, claude-sandbox.service: sandbox, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_SANDBOX:-}"}
+    labels: {<<: *labels, claude-sandbox.service: sandbox, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/sandbox/host/daemon.py]
     ports: ["127.0.0.1:17810:17810"]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, sandbox]}
@@ -82,18 +86,18 @@ services:
       - *account
       - *trusted
       - *key
-      - {type: bind, source: /run/claude-sandbox-stack/sessions, target: "/home/sandbox/.local/state/claude-sandbox/sessions", bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/runs, target: "/home/sandbox/.local/state/claude-sandbox/runs", bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/volumes, target: "/home/sandbox/.local/state/claude-sandbox/volumes", bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/homes, target: "/home/sandbox/.local/state/claude-sandbox/agent/homes", bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/mirrors, target: "/home/sandbox/.agent-workspaces", bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/data, target: "/home/sandbox/.local/share/claude-sandbox", bind: {create_host_path: false}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/sessions", volume: {subpath: state/sessions, nocopy: true}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/runs", volume: {subpath: state/runs, nocopy: true}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/volumes", volume: {subpath: state/volumes, nocopy: true}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/agent/homes", volume: {subpath: state/homes, nocopy: true}}
+      - {type: volume, source: stack, target: "/home/sandbox/.agent-workspaces", volume: {subpath: workspaces, nocopy: true}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/share/claude-sandbox", volume: {subpath: data, nocopy: true}}
       - {type: bind, source: /run/claude-sandbox, target: /run/claude-sandbox, read_only: true, bind: {create_host_path: false}}
 
   agent:
     <<: *service
     depends_on: [sandbox]
-    labels: {<<: *labels, claude-sandbox.service: agent, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_AGENT:-}"}
+    labels: {<<: *labels, claude-sandbox.service: agent, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/agent/host/daemon.py]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, agent]}
     logging: {driver: journald, options: {tag: claude-sandbox-agent}}
@@ -101,12 +105,13 @@ services:
       - *account
       - *trusted
       - *key
-      - {type: bind, source: /run/claude-sandbox-stack/agent, target: "/home/sandbox/.local/state/claude-sandbox/agent", bind: {create_host_path: false}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/agent", volume: {subpath: state/agent, nocopy: true}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/agent/homes", volume: {subpath: state/homes, nocopy: true}}
 
   credentials:
     <<: *service
     depends_on: [sandbox]
-    labels: {<<: *labels, claude-sandbox.service: credentials, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_CREDENTIALS:-}"}
+    labels: {<<: *labels, claude-sandbox.service: credentials, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/credentials/host/daemon.py]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, credentials]}
     logging: {driver: journald, options: {tag: claude-sandbox-credentials}}
@@ -114,12 +119,12 @@ services:
       - *account
       - *trusted
       - *key
-      - {type: bind, source: /run/claude-sandbox-stack/credentials, target: "/home/sandbox/.local/state/claude-sandbox/credentials", bind: {create_host_path: false}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/credentials", volume: {subpath: state/credentials, nocopy: true}}
 
   plugin-data:
     <<: *service
     depends_on: [sandbox]
-    labels: {<<: *labels, claude-sandbox.service: plugin-data, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_PLUGIN_DATA:-}"}
+    labels: {<<: *labels, claude-sandbox.service: plugin-data, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/plugin_data/host/daemon.py]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, plugin-data]}
     logging: {driver: journald, options: {tag: claude-sandbox-plugin-data}}
@@ -127,13 +132,13 @@ services:
       - *account
       - *trusted
       - *key
-      - {type: bind, source: /run/claude-sandbox-stack/plugin-data, target: "/home/sandbox/.local/state/claude-sandbox/plugin-data", bind: {create_host_path: false}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/plugin-data", volume: {subpath: state/plugin-data, nocopy: true}}
 
   # Its routes may lead to a service of the host that listens on more than loopback (NET-09, CPX-10).
   credproxy:
     <<: *service
     depends_on: [sandbox]
-    labels: {<<: *labels, claude-sandbox.service: credproxy, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_CREDPROXY:-}"}
+    labels: {<<: *labels, claude-sandbox.service: credproxy, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/credproxy/host/daemon.py]
     extra_hosts: ["host.docker.internal:host-gateway"]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, credproxy]}
@@ -142,12 +147,12 @@ services:
       - *account
       - *trusted
       - *key
-      - {type: bind, source: /run/claude-sandbox-stack/credproxy, target: "/home/sandbox/.local/state/claude-sandbox/credproxy", bind: {create_host_path: false}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/credproxy", volume: {subpath: state/credproxy, nocopy: true}}
 
   delegation:
     <<: *service
     depends_on: [sandbox]
-    labels: {<<: *labels, claude-sandbox.service: delegation, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_DELEGATION:-}"}
+    labels: {<<: *labels, claude-sandbox.service: delegation, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/delegation/host/daemon.py]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, delegation]}
     logging: {driver: journald, options: {tag: claude-sandbox-delegation}}
@@ -155,12 +160,12 @@ services:
       - *account
       - *trusted
       - *key
-      - {type: bind, source: /run/claude-sandbox-stack/delegation, target: "/home/sandbox/.local/state/claude-sandbox/delegation", bind: {create_host_path: false}}
+      - {type: volume, source: stack, target: "/home/sandbox/.local/state/claude-sandbox/delegation", volume: {subpath: state/delegation, nocopy: true}}
 
   poll:
     <<: *service
     depends_on: [sandbox]
-    labels: {<<: *labels, claude-sandbox.service: poll, claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_POLL:-}"}
+    labels: {<<: *labels, claude-sandbox.service: poll, claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/services/poll/host/daemon.py]
     healthcheck: {<<: *asked, test: [CMD, /opt/venv/bin/python, /opt/claude-sandbox/src/services/interface/server/ready.py, poll]}
     logging: {driver: journald, options: {tag: claude-sandbox-poll}}
@@ -174,7 +179,7 @@ services:
     <<: *container
     image: claude-sandbox-runs
     environment: &asks {HOME: /home/sandbox, CLAUDE_SANDBOX_SERVICES: "sandbox=sandbox:17810,agent=agent:17811,credentials=credentials:17812,plugin-data=plugin-data:17813,credproxy=credproxy:17814,delegation=delegation:17815,poll=poll:17816"}
-    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_JOBS:-}"}
+    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/interfaces/driver/host/executor.py]
     extra_hosts: ["host.docker.internal:host-gateway"]
     healthcheck: *connected
@@ -182,17 +187,17 @@ services:
     volumes:
       - *account
       - *trusted
-      - {type: bind, source: /run/claude-sandbox-stack/executor.token, target: /run/stack/executor.token, read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: /run/claude-sandbox-stack/environment, target: /run/stack/environment, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "/var/lib/claude-sandbox/@UID@/executor.token", target: /run/stack/executor.token, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "/var/lib/claude-sandbox/@UID@/environment", target: /run/stack/environment, read_only: true, bind: {create_host_path: false}}
       # The certificates that were added to the host by hand (STK-37), for the plans of the runs that ask for them.
-      - {type: bind, source: /run/claude-sandbox-stack/certificates, target: /run/stack/certificates, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "/var/lib/claude-sandbox/@UID@/certificates", target: /run/stack/certificates, read_only: true, bind: {create_host_path: false}}
 
   # The sweep of the kept runs (SVC-63), hourly and as run.sh --sweep-runs asks through the sandbox service.
   sweep:
     <<: *container
     image: claude-sandbox-drivers
     environment: *asks
-    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "${CLAUDE_SANDBOX_MOUNTED_SWEEP:-}"}
+    labels: {claude-sandbox.owner: "@UID@", claude-sandbox.mounted: "@MOUNTED_FILES@"}
     command: [/opt/venv/bin/python, /opt/claude-sandbox/src/interfaces/driver/host/sweeper.py]
     healthcheck: *connected
     logging: {driver: journald, options: {tag: claude-sandbox-sweep}}

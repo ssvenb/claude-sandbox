@@ -190,13 +190,13 @@ import shutil  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
-from typing import NamedTuple  # noqa: E402
 
 if __name__ == "__main__":  # as its container runs it: the core's packages, from the same checkout
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from common.host import SANDBOX, Repeated, get_logger  # noqa: E402
 from interfaces.driver.host import environment  # noqa: E402
+from interfaces.driver.host.kinds import OF_A_RUN, OF_THE_STACK  # noqa: E402
 from interfaces.service.host import jobs  # noqa: E402
 from interfaces.service.host.client import TOKEN_VARIABLE, Client, Error, Unreachable, file_token, own_token  # noqa: E402
 
@@ -216,30 +216,6 @@ SAY_SO = 60.0  # seconds a run's executor goes on trying to say how its job ende
 log = get_logger("job executor")
 
 
-class Kind(NamedTuple):
-    """What the executor knows of a kind of job: which services may send it (JOB-09), how many arguments it takes, whether it outlives its
-    service's connection (JOB-08), whether it reads lines from its service (`say`), and whether it runs in an empty directory of its own, gone with it."""
-    of: tuple
-    args: tuple
-    kept: bool = False
-    lines: bool = False
-    apart: bool = False
-
-
-OF_A_RUN = {  # a run's executor's
-    "stage": Kind(("sandbox",), (1,), kept=True), "page-command": Kind(("sandbox",), (2, 3), apart=True), "page-server": Kind(("sandbox",), (1,), kept=True),
-    "mint": Kind(("credentials",), (3,)), "provide": Kind(("credentials",), (3,)), "gives": Kind(("credentials",), (2,)),
-    "credential-provider": Kind(("credproxy",), (2,)),
-}
-OF_THE_STACK = {  # the stack's
-    "catalog": Kind(("poll", "credentials"), (1,), apart=True), "action": Kind(("poll",), (4,), apart=True),
-    "worker": Kind(("poll",), (3,), lines=True, apart=True), "status": Kind(("poll",), (2,), apart=True), "suggest": Kind(("poll",), (2,), apart=True),
-    "view-provide": Kind(("credentials",), (4,), apart=True),
-    "agents": Kind(("agent",), (0,)), "agent-signed-in": Kind(("agent",), (1,)), "agent-sign-in": Kind(("agent",), (1,), lines=True),
-    "agent-suggest": Kind(("agent",), (1,)), "agent-models": Kind(("agent",), (2,), apart=True), "agent-forget": Kind(("agent",), (2,)),
-    "watch": Kind(("poll", "credentials", "credproxy", "sandbox"), (0,), lines=True), "google-check": Kind(("credentials",), (1,)),
-    "plan": Kind(("sandbox",), (0,)), "settings": Kind(("sandbox", "credentials"), (0,), lines=True),
-}
 KINDS = {**OF_A_RUN, **OF_THE_STACK}
 STACKS = ("poll", "credentials", "credproxy", "agent", "sandbox")  # the services with jobs for the stack's executor
 RUNS = ("sandbox", "credentials", "credproxy")  # and for a run's

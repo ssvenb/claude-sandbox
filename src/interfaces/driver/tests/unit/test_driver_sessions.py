@@ -204,7 +204,7 @@ def test_a_driver_starts_no_session_daemon_and_hears_where_to_look_for_the_one_t
     held = sessions.connect(services_home.env)
     held.service.wait = 0
     host, port = address_of(services_home.path, "sandbox")
-    with pytest.raises(sessions.Failed, match=rf"{host}:{port}.*systemctl status claude-sandbox-stack\.service, sudo journalctl -t claude-sandbox-sandbox$"):
+    with pytest.raises(sessions.Failed, match=rf"{host}:{port}.*sudo docker compose -f /etc/claude-sandbox/compose\.yml ps --all, sudo journalctl -t claude-sandbox-sandbox$"):
         held.list()
     assert free(port)
 

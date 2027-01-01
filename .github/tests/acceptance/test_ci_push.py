@@ -137,7 +137,7 @@ def test_ci_03_ci_08_ci_18_a_push_of_ci_s_files_or_of_the_examples_alone_runs_th
 
 # --- CI-17: a push changing the shared test harness runs every component's unit tests -----------------
 
-@pytest.mark.parametrize("harness", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py"])
+@pytest.mark.parametrize("harness", ["conftest.py", "tests/support/harness.py", "tests/stubs/fake.py", "tests/support/README.md"])
 def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_component(tmp_path, harness):
     """CI-17: pytest's unit folders and the page test runner's, of every component and across them."""
     got = push(tmp_path, changed=[harness, CODE[BROKER]])
@@ -147,11 +147,11 @@ def test_ci_17_a_push_changing_the_shared_harness_runs_the_unit_tests_of_every_c
 
 # --- CI-18: a push changing a file of no component runs the unit tests across components --------------
 
-@pytest.mark.parametrize("path", ["spec/REQUIREMENTS.md", "spec/check.py", "pyproject.toml",
-                                  "run.sh", "install.sh", "README.md", "tests/unit/test_links.py", "tests/integration/test_i.py"])
+@pytest.mark.parametrize("path", ["spec/check.py", "pyproject.toml",
+                                  "run.sh", "install.sh", "lab/001-x/run.sh", "tests/unit/test_links.py", "tests/integration/test_i.py"])
 def test_ci_18_a_push_changing_a_file_of_no_component_runs_the_unit_tests_across_components(tmp_path, path):
-    """CI-18: tests/unit, and (CI-08) no component's unit tests."""
-    got = push(tmp_path, changed=[path])
+    """CI-18: tests/unit, and (CI-08) no component's unit tests; whatever Markdown file it changes with it."""
+    got = push(tmp_path, changed=[path, "README.md"])
     assert (got["unit"], got["vitest"], got["acceptance"]) == (["tests/unit"], [], []), got
 
 
@@ -183,6 +183,13 @@ ACCEPTANCE = [*(f"{c}/tests/acceptance/test_acceptance.py" for c in sorted(EVERY
 def test_ci_10_ci_09_a_push_changing_an_acceptance_folder_runs_no_tests(tmp_path, path):
     """CI-10: not that folder's, a component's, the root's or the image's, and no other's; CI-09: no unit tests, those across components (CI-18) among them."""
     got = push(tmp_path, added=[path])
+    assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [], []), got
+
+
+@pytest.mark.parametrize("paths", [["CLAUDE.md"], ["README.md"], ["spec/REQUIREMENTS.md"], ["lab/001-x/README.md"], ["plugins/README.md"], ["tests/README.md"], ["CLAUDE.md", ACCEPTANCE[0]]], ids=" and ".join)
+def test_ci_09_ci_18_a_push_changing_markdown_files_of_no_component_runs_no_unit_tests(tmp_path, paths):
+    """CI-09, CI-18: such files alone, or with an `acceptance/` folder's."""
+    got = push(tmp_path, changed=paths)
     assert (got["acceptance"], got["unit"], got["vitest"]) == ([], [], []), got
 
 

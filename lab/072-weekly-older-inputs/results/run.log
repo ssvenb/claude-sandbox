@@ -1,0 +1,24 @@
+=== the control, images.py of today: if weekly and nothing_newer(registry):
+    after the push: the images' jobs that failed: ['claude-sandbox-services'] ; `main` of another inputs than the commit's: ['claude-sandbox-services']
+    the weekly run, no package newer: every image's job ended well: True ; pushed: {} ; `main` of another inputs than the commit's: ['claude-sandbox-services']
+    so a release made where all four jobs succeeded would have ['claude-sandbox-services'] OF OLDER INPUTS beside the newer compose file
+    the next weekly run, no package newer: pushed: none
+    the archive's job today, by its `if:`, with one image's job failed: starts: True ; its condition: !cancelled() && needs.images.result != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
+    2 passed in 39.33s
+PASS  today's early end leaves the older image under `main`, and the job is green
+=== the condition: if weekly and nothing_newer(registry) and not changed(name):
+    after the push: the images' jobs that failed: ['claude-sandbox-services'] ; `main` of another inputs than the commit's: ['claude-sandbox-services']
+    the weekly run, no package newer: every image's job ended well: True ; pushed: {'claude-sandbox-services': ['b4e0b97', 'main']} ; `main` of another inputs than the commit's: []
+    so a release made where all four jobs succeeded would have four images of this commit's inputs
+    the next weekly run, no package newer: pushed: none
+    a package newer: all four are pushed, as today
+    the archive's job today, by its `if:`, with one image's job failed: starts: True ; its condition: !cancelled() && needs.images.result != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch)
+    2 passed in 51.78s
+PASS  the weekly run repairs the image, and all four are of the commit's inputs
+=== CI's own tests of the weekly build and of the images, with the condition
+    ........................................................................ [ 69%]
+    ................................                                         [100%]
+    104 passed in 678.28s (0:11:18)
+PASS  they pass with the condition
+
+VERDICTS (the control) confirmed; (with the condition) confirmed; (CI's own tests) confirmed

@@ -274,7 +274,7 @@ or a volume by its place. SVC-88 has the tests fail on host code that names one.
 |---|---|
 | names of containers | `sandbox-<RUN_ID>` (6 hexadecimal digits, and nothing after them); `claude-sandbox-run-…`, `claude-sandbox-executor-…`, `claude-sandbox-plugin-…`, `claude-sandbox-sign-in-…`; `claude-sandbox-<service>-<n>` |
 | labels | `claude-sandbox.` followed by `owner`, `kind`, `service`, `session`, `run`, `home`, `container`, `tied`, `log`, `mounted`; on images `inputs`, `agent`, `name`, `file`, `host-image` and `arg.…`; `com.docker.compose.project` where its value is the stack's project, `claude-sandbox` ([why](../../../broker/spec/ARCHITECTURE.md#whose-a-container-is)) |
-| names of images | `claude-sandbox-services`, `claude-sandbox-runs` and `claude-sandbox-drivers` (STK-38) and `claude-sandbox-web-server`, which the stack runs after the next boot, and `claude-agent`, in every spelling Docker takes for them. A plugin's image is called `claude-sandbox-<name>`, with a tag or without, which Docker takes for nothing else |
+| names of images | `claude-sandbox-services`, `claude-sandbox-runs` and `claude-sandbox-drivers` (STK-38) and `claude-sandbox-web-server`, which the stack runs, a clone's by these very names and a release's with the registry before them (STK-05), and `claude-agent`, in every spelling Docker takes for them. A plugin's image is called `claude-sandbox-<name>`, with a tag or without, which Docker takes for nothing else |
 
 It builds an image from a `recipe` alone, since a `context` is a directory the *service* sees, the service key's among them, and removes none.
 

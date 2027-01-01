@@ -1,0 +1,27 @@
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64, sidecar's runtime sysbox-runc version: 	0.7.2
+sidecar: user namespace  0 165536 65536, port range 42000 42009, privileged: false
+client in the sandbox: 1000 0000000000000000 client 26.1.5+dfsg1 server 29.10.2 
+== attach: docker run -it, typed input
+tty and answer: True exit code: 3
+== attach with piped stdin: from-stdin
+== exec: in out code 5 
+== build of a directory of the workspace
+buildkit: built, and it holds the file
+== a published port
+random port 42000
+host.openshell.internal: from-test-container
+localhost: curl: (7) Failed to connect to localhost port 42000 after 1 ms: Could not connect to server
+localhost with a forwarder in the sandbox: from-test-container
+a port outside the listed range: curl: (7) Failed to connect to host.openshell.internal port 43000 after 22 ms: Could not connect to server
+== bind mount of the workspace
+by-sandbox
+by-container
+1000 /work/a
+0 /work/c
+its own file removed by the sandbox: yes
+1000 /work/u
+a bind mount of a path only the sandbox has: drwxr-xr-x    2 root     root          4096 Dec 30 14:13 /o
+== a set-uid root file from a test container, started by the agent
+-rwsr-xr-x 1 0 0
+run by the agent: uid=1000(sandbox) gid=1000(sandbox) groups=1000(sandbox)
+== without the client certificate, from the sandbox: error during connect: Get "https://host.openshell.internal:2376/v1.45/version": remote error: tls: certificate required

@@ -54,9 +54,9 @@ def test_SVC_05_without_systemd_install_sh_registers_no_service_unit_says_why_an
 
 # --- STK-29, SVC-29, SEC-99 ---------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("before", ["nothing there", "what an earlier version left"])
+@pytest.mark.parametrize("before", ["nothing there", "files by these names"])
 def test_STK_29_SEC_101_install_sh_makes_no_key_and_no_token_and_touches_none(host, before):
-    """STK-29, SVC-29, SEC-99, SEC-101: root's program alone makes the service key and the tokens: after ./install.sh there is no file of either in the home, nor the directory where they were; where an earlier version left them, a link among them, each is as it was, and the run says nothing of what they hold."""
+    """STK-29, SVC-29, SEC-99, SEC-101: root's program alone makes the service key and the tokens: after ./install.sh there is no file of either in the home, nor a directory for them; where files by these names lie there, a link among them, each is as it was, and the run says nothing of what they hold."""
     host.session()
     state, files = host.home / STATE, {"service.key": "k" * 32, "driver.token": "driver." + "1" * 64}
     if before != "nothing there":

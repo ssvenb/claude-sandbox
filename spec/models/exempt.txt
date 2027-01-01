@@ -55,11 +55,9 @@
 (exempt "SECURITY.md: Logging"
   "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
 
-; The migration script (REQUIREMENTS.md and SECURITY.md: Installation and running › The migration script), once and for all.
-(exempt "REQUIREMENTS.md: Installation and running › The migration script"
-  "one script, run once and deleted with its requirements once the migration is done (MIG-16): the installer's model takes a host without what it migrates")
-(exempt "SECURITY.md: Installation and running › The migration script"
-  "one script, run once and deleted with its requirements once the migration is done (MIG-16): the installer's model takes a host without what it migrates")
-
 (exempt "REQUIREMENTS.md: Components"
   "how the repository is laid out and what its files may name, each rule checked over the whole tree by a test of its own")
+
+; The migration script (REQUIREMENTS.md: Installation and running › The migration script), once and for all.
+(exempt "REQUIREMENTS.md: Installation and running › The migration script"
+  "one script, run once and deleted with its requirements once the migration is done (MIG-27): the installer's model takes a host without what it migrates, on which MIG-22 stops nothing")

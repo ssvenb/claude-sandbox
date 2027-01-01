@@ -446,19 +446,19 @@ def test_RTM_06_a_reach_past_the_port_is_reported_with_its_line(path, text, line
 # --- STK-14: the containers of the stack, as root's file has them of the template and of the drivers' manifests (CMP-14) ----------
 
 TEMPLATE = "src/broker/compose.yml"
-HOME_, STAGED = "/home/sandbox", "/run/claude-sandbox-stack"  # STK-40
+HOME_, ROOTS = "/home/sandbox", "/var/lib/claude-sandbox/@UID@"  # STK-40; what root keeps of the stack (STK-29)
 # What a container of the stack is, key by key (SEC-107, SEC-110, STK-02, STK-04): a key that is not here opens it, and so does another value.
 SERVICE_IS = {
-    "pull_policy": "never", "user": "@UID@:@GID@", "cap_drop": ["ALL"],
+    "pull_policy": "@PULL_POLICY@", "user": "@UID@:@GID@", "cap_drop": ["ALL"],
     "security_opt": ["no-new-privileges:true"], "read_only": True,
     "tmpfs": ["/tmp"], "init": True, "restart": "unless-stopped", "networks": ["services"],
     "sysctls": {"net.ipv4.ip_forward": "0", "net.ipv4.conf.all.rp_filter": "1", "net.ipv4.conf.default.rp_filter": "1"},
 }
 
 
-# What the sandbox service has mounted (ARCHITECTURE.md, The stack): of the user's, by its name under STAGED; and the directory of the Docker broker's socket, by its own path (SEC-111).
-SANDBOX_HAS = {"sessions": ".local/state/claude-sandbox/sessions", "runs": ".local/state/claude-sandbox/runs", "volumes": ".local/state/claude-sandbox/volumes",
-               "homes": ".local/state/claude-sandbox/agent/homes", "mirrors": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
+# What the sandbox service has mounted (ARCHITECTURE.md, The stack): of the stack's volume, by the place there; and the directory of the Docker broker's socket, by its own path (SEC-111).
+SANDBOX_HAS = {"state/sessions": ".local/state/claude-sandbox/sessions", "state/runs": ".local/state/claude-sandbox/runs", "state/volumes": ".local/state/claude-sandbox/volumes",
+               "state/homes": ".local/state/claude-sandbox/agent/homes", "workspaces": ".agent-workspaces", "data": ".local/share/claude-sandbox"}
 # The containers that are no service's (STK-30): their image (STK-38), their program, and the one token each has, with where.
 BESIDE = {"jobs": ("claude-sandbox-runs", "src/interfaces/driver/host/executor.py", "executor.token", "/run/stack"),
           "sweep": ("claude-sandbox-drivers", "src/interfaces/driver/host/sweeper.py", "driver.token", ".local/state/claude-sandbox")}
@@ -469,12 +469,17 @@ ISOLATED = {"internal": True, "driver_opts": {f"com.docker.network.bridge.gatewa
 BROKER = {"type": "bind", "source": "/run/claude-sandbox", "target": "/run/claude-sandbox", "read_only": True, "bind": {"create_host_path": False}}
 
 
-def bound(name: str, target: str, read_only: bool) -> dict:
-    return {"type": "bind", "source": f"{STAGED}/{name}", "target": target if target.startswith("/") else f"{HOME_}/{target}", **({"read_only": True} if read_only else {}),
-            "bind": {"create_host_path": False}}
+def bound(name: str, target: str) -> dict:
+    """What root keeps, by its name there, to be read alone."""
+    return {"type": "bind", "source": f"{ROOTS}/{name}", "target": target if target.startswith("/") else f"{HOME_}/{target}", "read_only": True, "bind": {"create_host_path": False}}
 
 
-OF_ITSELF = [bound("passwd", "/etc/passwd", True), bound("authorities.crt", "/etc/ssl/certs/ca-certificates.crt", True)]  # what each container from the sandbox's own images is handed of itself (STK-40, STK-16)
+def placed(place: str, target: str) -> dict:
+    """A directory of the stack's volume, by its place there (SEC-109)."""
+    return {"type": "volume", "source": "stack", "target": f"{HOME_}/{target}", "volume": {"subpath": place, "nocopy": True}}
+
+
+OF_ITSELF = [bound("passwd", "/etc/passwd"), bound("authorities.crt", "/etc/ssl/certs/ca-certificates.crt")]  # what each container from the sandbox's own images is handed of itself (STK-40, STK-16)
 OF_NAME = "uid=@UID@,gid=@GID@,mode=0500"  # a directory made anew with the container, NAME's and nobody's to write to
 
 
@@ -491,22 +496,22 @@ def root_stack():
 
 def wanted_of_a_driver(driver: str, name: str, its: dict) -> dict:
     """What a container that a driver's manifest declares is to be (CMP-14), by what may differ between two of them."""
-    networks, mounted = its.get("networks", ["services"]), f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"
+    networks = its.get("networks", ["services"])
     labels = {"claude-sandbox.owner": "@UID@", **({"claude-sandbox.kind": "relay", "claude-sandbox.service": "relay"} if its.get("relay") else {})}
     found = {**SERVICE_IS, "networks": networks, **({"dns_opt": ["ndots:0"]} if networks != ["services"] else {}), **({"depends_on": its["after"]} if "after" in its else {})}
     if "image" not in its:
         from interfaces.driver.host import environment
         from services.interface import wire
         program, *more = its["command"]
-        return {**found, "image": "claude-sandbox-drivers", "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {**labels, "claude-sandbox.mounted": mounted},
+        return {**found, "image": "claude-sandbox-drivers", "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {**labels, "claude-sandbox.mounted": "@MOUNTED_FILES@"},
                 "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/drivers/{driver}/{program}", *more], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
-                "volumes": [*OF_ITSELF, bound("driver.token", f"{wire.STATE}/driver.token", True), bound("environment", environment.FILE, True)]}
+                "volumes": [*OF_ITSELF, bound("driver.token", f"{wire.STATE}/driver.token"), bound("environment", environment.FILE)]}
     handed = its.get("handed", {})
     assert OF_A_REGISTRY.fullmatch(its["image"]) and set(handed) <= HANDED and not any(name.startswith("CLAUDE_SANDBOX") for name in its.get("environment", {})), name
-    return {**found, "image": its["image"], "labels": {**labels, **({"claude-sandbox.mounted": mounted} if handed else {})}, **{k: its[k] for k in ("command", "environment") if k in its},
+    return {**found, "image": its["image"], **({"pull_policy": "missing"} if "@" in its["image"] else {}), "labels": {**labels, **({"claude-sandbox.mounted": "@MOUNTED_FILES@"} if handed else {})}, **{k: its[k] for k in ("command", "environment") if k in its},
             **({"healthcheck": {**ASKED, "test": ["CMD", *its["asked"]]}} if "asked" in its else {}),
             **({"extra_hosts": ["host.docker.internal:host-gateway"],  # NET-09
-                "volumes": [{"type": "bind", "source": f"{STAGED}/sign-in.{what}", "target": at, "read_only": True, "bind": {"create_host_path": False}} for what, at in handed.items()]} if handed else {})}
+                "volumes": [bound(f"sign-in/{what}", at) for what, at in handed.items()]} if handed else {})}
 
 
 def opened_containers(text: str, drivers=REPO / "drivers") -> list[str]:
@@ -521,22 +526,22 @@ def opened_containers(text: str, drivers=REPO / "drivers") -> list[str]:
     above = [f"{HOME_}/{state}:{OF_NAME}"]  # the directory in which each service has its own (SVC-11, SEC-94)
     for name, has in file["services"].items():
         manifest = wire.manifest(name) if name in wire.SERVICES else {}
-        keeps = [*(bound(n, at, False) for n, at in SANDBOX_HAS.items()), BROKER] if name == "sandbox" else [bound(at, f"{state}/{at}", False)] if (at := wire.DIRECTORIES.get(name)) else []
-        mounted = f"${{CLAUDE_SANDBOX_MOUNTED_{name.upper().replace('-', '_')}:-}}"
+        keeps = [*(placed(n, at) for n, at in SANDBOX_HAS.items()), BROKER] if name == "sandbox" else [placed(f"state/{at}", f"{state}/{at}")] if (at := wire.DIRECTORIES.get(name)) else []
+        keeps += [placed("state/homes", f"{state}/agent/homes")] if name == "agent" else []
         wanted = {
-            **SERVICE_IS, "image": BESIDE[name][0], "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": mounted},
+            **SERVICE_IS, "image": BESIDE[name][0], "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_SERVICES": wire.named()}, "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.mounted": "@MOUNTED_FILES@"},
             "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/{BESIDE[name][1]}"], "healthcheck": {**ASKED, "test": ["CMD", "test", "-e", str(environment.READY)]},
-            "volumes": [*OF_ITSELF, bound(BESIDE[name][2], f"{BESIDE[name][3]}/{BESIDE[name][2]}", True), {**bound("environment", environment.FILE, True), **({"target": str(environment.ELSEWHERE)} if name == "jobs" else {})},
-                        *([{**bound("certificates", "", True), "target": str(environment.ELSEWHERE.with_name("certificates"))}] if name == "jobs" else [])],  # STK-37
+            "volumes": [*OF_ITSELF, bound(BESIDE[name][2], f"{BESIDE[name][3]}/{BESIDE[name][2]}"), {**bound("environment", environment.FILE), **({"target": str(environment.ELSEWHERE)} if name == "jobs" else {})},
+                        *([{**bound("certificates", ""), "target": str(environment.ELSEWHERE.with_name("certificates"))}] if name == "jobs" else [])],  # STK-37
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "jobs" else {}),  # NET-09
         } if name in BESIDE else wanted_of_a_driver(of_drivers[name][0], name, of_drivers[name][1]) if name in of_drivers else {
-            **SERVICE_IS, "image": "claude-sandbox-services", "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "${CLAUDE_SANDBOX_LOG:-}", **({"CLAUDE_SANDBOX_BESIDE": "@BESIDE@"} if name == "sandbox" else {})},
+            **SERVICE_IS, "image": "claude-sandbox-services", "environment": {"HOME": HOME_, "CLAUDE_SANDBOX_LOG": "@LOG_LEVEL@", **({"CLAUDE_SANDBOX_BESIDE": "@BESIDE@"} if name == "sandbox" else {})},
             "tmpfs": ["/tmp", *above, *([f"{HOME_}/{state}/agent:{OF_NAME}"] if name == "sandbox" else [])],
             "healthcheck": {**ASKED, "test": ["CMD", "/opt/venv/bin/python", "/opt/claude-sandbox/src/services/interface/server/ready.py", name]},
-            "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "${CLAUDE_SANDBOX_LOG:-}", "claude-sandbox.service": name, "claude-sandbox.mounted": mounted},
+            "labels": {"claude-sandbox.owner": "@UID@", "claude-sandbox.kind": "service", "claude-sandbox.log": "@LOG_LEVEL@", "claude-sandbox.service": name, "claude-sandbox.mounted": "@MOUNTED_FILES@"},
             "command": ["/opt/venv/bin/python", f"/opt/claude-sandbox/src/services/{name.replace('-', '_')}/{manifest.get('command')}"],
             **({"ports": [f"127.0.0.1:{manifest.get('port')}:{manifest.get('port')}"]} if name == "sandbox" else {}),
-            "volumes": [*OF_ITSELF, bound("service.key", f"{state}/{wire.KEY}", True), *keeps],
+            "volumes": [*OF_ITSELF, bound("service.key", f"{state}/{wire.KEY}"), *keeps],
             **({"depends_on": ["sandbox"]} if name != "sandbox" else {}),  # NET-06
             **({"extra_hosts": ["host.docker.internal:host-gateway"]} if name == "credproxy" else {}),  # NET-09
         }
@@ -552,8 +557,30 @@ def opened_containers(text: str, drivers=REPO / "drivers") -> list[str]:
         its = {"labels": {"claude-sandbox.owner": "@UID@"}, **own.get(name, {}), "ipam": {"config": [{"subnet": f"@{name.upper()}@"}]}}
         if name not in ("services", *own) or file["networks"].get(name) != its:
             wrong.append(f"networks: {name}: {json.dumps(file['networks'].get(name))}: " + (f"not {json.dumps(its)}" if name in ("services", *own) else "the stack has none"))
-    unknown = {k for k in file if not k.startswith("x-")} - {"name", "services", "networks"}
-    return wrong + [f"{key}: the stack has none" for key in sorted(unknown)]
+    if file.get("volumes") != {"stack": {"name": "claude-sandbox-@UID@", "external": True}}:
+        wrong.append(f"volumes: {json.dumps(file.get('volumes'))}: the stack has its own alone, which no command of Compose's removes (STK-22)")
+    unknown = {k for k in file if not k.startswith("x-")} - {"name", "services", "networks", "volumes"}
+    return wrong + inside_another(file["services"]) + [f"{key}: the stack has none" for key in sorted(unknown)]
+
+
+def inside_another(services: dict) -> list[str]:
+    """STK-48, SEC-109: each directory of the stack's volume that a container has and that lies inside one which a container, the same or another, can write to: whoever has that could leave a link in the inner one's place."""
+    has = [(name, m["volume"]["subpath"], bool(m.get("read_only"))) for name, its in services.items() for m in its.get("volumes") or [] if isinstance(m, dict) and m.get("type") == "volume"]
+    return [f"{one}: volumes: it has {at} of the stack's volume, which lies inside {of}, and that {other} can write to" for one, at, _ in has for other, of, readonly in has if not readonly and at.startswith(f"{of}/")]
+
+
+@pytest.mark.parametrize("name, at, other, of", [("agent", "state/agent/homes", "agent", "state/agent"), ("poll", "state/credentials/runs", "credentials", "state/credentials"), ("poll", "data/data", "sandbox", "data")])
+@pytest.mark.parametrize("read_only", [True, False])
+def test_STK_48_a_directory_inside_one_that_a_container_can_write_to_is_named_with_both(name, at, other, of, read_only):
+    import yaml
+    services = yaml.safe_load(rendered())["services"]
+    assert inside_another(services) == []
+    services[name].setdefault("volumes", []).append({**placed(at, "x"), "read_only": read_only})
+    assert inside_another(services) == [f"{name}: volumes: it has {at} of the stack's volume, which lies inside {of}, and that {other} can write to"]
+
+
+def test_STK_48_one_inside_a_directory_that_is_only_read_or_beside_one_of_a_longer_name_is_none():
+    assert inside_another({"a": {"volumes": [{**placed("state/x", "x"), "read_only": True}, placed("state/xy", "y")]}, "b": {"volumes": [placed("state/x/y", "z")]}}) == []
 
 
 def test_STK_14_the_compose_file_opens_no_container():
@@ -632,12 +659,12 @@ def test_CMP_14_two_drivers_that_are_both_published_are_refused():
     ("    depends_on: [sandbox]\n", "", "agent: depends_on"), ("claude-sandbox.service: poll", "claude-sandbox.service: agent", "poll: labels"),
     ("claude-sandbox.kind: service, ", "", "delegation: labels"),
     ("  poll:\n    <<: *service\n", "  poll:\n    <<: *service\n    volumes_from: [sandbox]\n", "poll: volumes_from"), ("  init: true\n", "  init: true\n  privileged: true\n", "credentials: privileged"),
-    ("source: /run/claude-sandbox-stack/agent,", "source: /etc,", "agent: volumes"), ("networks:\n  services:\n", "networks:\n  services:\n    external: true\n", "networks: "),
+    ("subpath: state/agent,", "subpath: state,", "agent: volumes"), ("external: true", "external: false", "volumes: "), ("networks:\n  services:\n", "networks:\n  services:\n    external: true\n", "networks: "),
     ("  poll:\n", "  other: {}\n\n  poll:\n", "other: no service"),
-    ("  sweep:\n    <<: *container\n", "  sweep:\n    <<: *container\n    ports: [\"127.0.0.1:1:1\"]\n", "sweep: ports"), ("stack/driver.token, target", "stack/service.key, target", "sweep: volumes"),
+    ("  sweep:\n    <<: *container\n", "  sweep:\n    <<: *container\n    ports: [\"127.0.0.1:1:1\"]\n", "sweep: ports"), ("@UID@/driver.token", "@UID@/service.key", "sweep: volumes"),
     ("  jobs:\n    <<: *container\n", "  jobs:\n    <<: *container\n    group_add: [docker]\n", "jobs: group_add"),
-    ("stack/executor.token, target", "stack/driver.token, target", "jobs: volumes"),
-    ("      # The certificates that were added", "      - {type: bind, source: /run/claude-sandbox-stack/of-the-home, target: \"/home/sandbox/.an-agent\", read_only: true, bind: {create_host_path: false}}\n      # The certificates that were added", "jobs: volumes"),
+    ("@UID@/executor.token", "@UID@/driver.token", "jobs: volumes"),
+    ("      # The certificates that were added", "      - {type: bind, source: /var/lib/claude-sandbox/@UID@/of-the-home, target: \"/home/sandbox/.an-agent\", read_only: true, bind: {create_host_path: false}}\n      # The certificates that were added", "jobs: volumes"),
 ])
 def test_STK_14_what_opens_a_container_is_named_with_its_service_and_key(instead, by, named):
     text = rendered()

@@ -175,7 +175,7 @@ def world(tmp_path, short_tmp, monkeypatch, request, docker_env):
 
 @pytest.fixture
 def served(short_tmp, docker_env):
-    """HOME's delegation service as its container starts it and orchestrator driver as its user unit does, each a
+    """HOME's delegation service and orchestrator driver, as their containers start them, each a
     process of its own (acceptance/delegation_service.py's Delegating); `served.home` their HOME."""
     needs_services()
     home = short_tmp / "svc-home"

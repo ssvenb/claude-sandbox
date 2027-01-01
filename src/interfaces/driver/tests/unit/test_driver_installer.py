@@ -276,12 +276,6 @@ def test_INST_26_STK_39_a_clones_images_are_built_by_which_drivers_are_left_out(
     assert json.loads(stack.told[BUILD]["input"]) == {"without": ["a-driver"]}
 
 
-def test_STK_05_out_of_the_archive_nothing_is_built_and_roots_program_is_told_the_images(stack):
-    stack.options["images"] = {"i": "sha256:" + "0" * 64}
-    stack.run()
-    assert [c[1:] for c in stack.calls] == [one for one in ALL if one != BUILD] and json.loads(stack.told[UP]["input"])["images"] == stack.options["images"]
-
-
 def test_the_drivers_flags_are_handed_over_by_the_option_each_becomes(stack, two):
     stack.args = installer.parse(two, ["--listen", "h", "--name", "a", "--name", "b", "--fast", "--skip", "o"])
     stack.drivers = [d for d in two if d.name == "w"]

@@ -1,0 +1,54 @@
+ok   host 0 try  1: agent       stopped, the run's end +0.88 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 0 try  2: credentials stopped, the run's end +0.53 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 0 try  3: plugin-data stopped, the run's end -0.82 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try  4: credproxy   stopped, the run's end -1.46 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try  5: delegation  stopped, the run's end -0.45 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try  6: poll        stopped, the run's end -0.88 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try  7: sandbox     stopped, the run's end +0.64 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 0 try  8: agent       stopped, the run's end -1.29 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try  9: credentials stopped, the run's end -0.59 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try 10: plugin-data stopped, the run's end -0.17 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 0 try 11: credproxy   stopped, the run's end +1.13 s from it; its networks were still there, the stopped container still names 2; up: exit 0
+ok   host 0 try 12: delegation  stopped, the run's end -0.48 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try 13: poll        stopped, the run's end -1.37 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try 14: sandbox     stopped, the run's end +0.52 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 0 try 15: agent       stopped, the run's end -0.03 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 0 try 16: credentials stopped, the run's end -1.50 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 0 try 17: plugin-data stopped, the run's end +1.14 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try  1: credentials stopped, the run's end -1.96 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try  2: plugin-data stopped, the run's end +0.89 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try  3: credproxy   stopped, the run's end +0.56 s from it; its networks were still there, the stopped container still names 2; up: exit 0
+ok   host 1 try  4: delegation  stopped, the run's end -1.48 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try  5: poll        stopped, the run's end -0.52 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try  6: sandbox     stopped, the run's end -0.70 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try  7: agent       stopped, the run's end +0.11 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try  8: credentials stopped, the run's end +0.65 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try  9: plugin-data stopped, the run's end -2.12 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try 10: credproxy   stopped, the run's end -2.39 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try 11: delegation  stopped, the run's end +0.84 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try 12: poll        stopped, the run's end -0.77 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try 13: sandbox     stopped, the run's end +0.55 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try 14: agent       stopped, the run's end -2.49 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try 15: credentials stopped, the run's end -0.72 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 1 try 16: plugin-data stopped, the run's end +0.39 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 1 try 17: credproxy   stopped, the run's end -1.58 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try  1: plugin-data stopped, the run's end +1.32 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 2 try  2: credproxy   stopped, the run's end +1.29 s from it; its networks were still there, the stopped container still names 2; up: exit 0
+ok   host 2 try  3: delegation  stopped, the run's end -2.27 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try  4: poll        stopped, the run's end -2.16 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try  5: sandbox     stopped, the run's end +0.84 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 2 try  6: agent       stopped, the run's end +0.44 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 2 try  7: credentials stopped, the run's end +0.18 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 2 try  8: plugin-data stopped, the run's end -1.27 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try  9: credproxy   stopped, the run's end -0.08 s from it; its networks were still there, the stopped container still names 2; up: exit 0
+ok   host 2 try 10: delegation  stopped, the run's end -0.07 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try 11: poll        stopped, the run's end -0.18 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try 12: sandbox     stopped, the run's end -1.87 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 2 try 13: agent       stopped, the run's end -0.78 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try 14: credentials stopped, the run's end -0.93 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+ok   host 2 try 15: plugin-data stopped, the run's end +0.39 s from it; its networks were still there, the stopped container still names 1; up: exit 0
+ok   host 2 try 16: credproxy   stopped, the run's end +1.48 s from it; its networks were still there, the stopped container still names 2; up: exit 0
+ok   host 2 try 17: delegation  stopped, the run's end +1.30 s from it; its networks were gone, the stopped container still names 0; up: exit 0
+
+51 tries, 0 failed
+VERDICT confirmed

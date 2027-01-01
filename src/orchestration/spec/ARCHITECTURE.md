@@ -228,7 +228,7 @@ before the port. A caller takes what it then cannot read as `failed`, never as m
 ### What each service keeps
 
 The file backend keeps each item below the service's directory in [the stack's volume](../../../spec/ARCHITECTURE.md#the-stacks-volume), at the places the services have had since before there was a port, so that no version of the stack has to move what
-the one before it kept (STO-12), and [the migration](../../../spec/ARCHITECTURE.md#migrations) is a copy. This table is the file backend's alone: a service names its collections and
+the one before it kept (STO-12). This table is the file backend's alone: a service names its collections and
 keys, never a file. A collection it does not list lies at `<the service's directory>/<collection>/<key's parts>`. A `/` in a
 key's part is a `+` in a file's name.
 

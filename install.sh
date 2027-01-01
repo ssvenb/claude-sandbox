@@ -52,13 +52,6 @@ case $status in
   *) exit 1 ;;
 esac
 [ "$HELP" = 0 ] || usage
-# An installation of the version before the services' stack is moved over by the migration script alone (MIG-03).
-old_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/claude-sandbox-sandbox.service"
-if [ -e "$old_unit" ] || [ -L "$old_unit" ]; then
-  printf '❌ install.sh: %s is there: an earlier version is installed, which is to be moved over first. Run: sudo %s/migrate-to-stack.py --user %s, then sudo %s/install-host.sh --user %s, then this again.\n' \
-    "$old_unit" "$here" "$(id -un)" "$here" "$(id -un)" >&2
-  exit 1
-fi
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n▸ %s\n' "$*"; }

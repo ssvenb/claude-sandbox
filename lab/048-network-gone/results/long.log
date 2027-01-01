@@ -1,0 +1,4 @@
+ok   agent down until the networks went, 33 s; it names 0 of them; up: exit 0
+ok   plugin-data down until the networks went, 33 s; it names 0 of them; up: exit 0
+ok   credproxy down until the networks went, 63 s; it names 0 of them; up: exit 0
+ok   credentials down until the networks went, 33 s; it names 0 of them; up: exit 0

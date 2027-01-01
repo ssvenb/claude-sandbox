@@ -147,7 +147,7 @@ class Configured:
         if write:
             self.write()
         if self.services is not None and enter:
-            self.services.enter()  # what no save takes is laid beside the services (MIG-19 may leave it): the run is to say so itself
+            self.services.enter()  # what no save takes is laid beside the services: the run is to say so itself
         if after is not None:
             after()
         self.sb.docker()

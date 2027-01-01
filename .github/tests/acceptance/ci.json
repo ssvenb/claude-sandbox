@@ -3,6 +3,7 @@
     {"part": "what an event runs", "take": ["acceptance/test_ci_pull_request.py", "acceptance/test_ci_push.py", "acceptance/test_ci_default_branch.py"], "dist": "load"},
     {"part": "the sandbox's images for the registry", "take": ["acceptance/test_ci_images.py"], "dist": "load"},
     {"part": "the weekly images, and the archive of the host's part", "take": ["acceptance/test_ci_weekly.py", "acceptance/test_ci_archive.py"], "dist": "load"},
+    {"part": "the releases", "take": ["acceptance/test_ci_release.py"], "dist": "load"},
     {"part": "the web server's image for the registry", "take": ["acceptance/test_ci_web_image.py"], "dist": "load"},
     {"part": "the rest"}
   ]

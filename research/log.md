@@ -290,3 +290,7 @@ Recorded the user's seven decisions of 2027-01-01 and checked them against OpenS
 The seventh, that all access goes through OpenShell without tokens or networks of ours, came after a first version (commit 384ed094) and changed it: that one had a secret for each sandbox, unix sockets in a shared volume between sandboxes (ASM-105) and a relay of ours for browsers.
 Found: rules by path tell the callers of a shared service apart; `/dev/kvm` by a CDI name of our own, an exemption that OpenShell calls temporary; no UDP; no way between sandboxes; the gateway's restart ends the local VM. Proposed: QEMU in the agent's sandbox and Docker in it, against the user's Sysbox broker, which OpenShell cannot govern; a router before the VPN containers.
 Corrected: page 13 kept a small GitHub minter of ours; the gateway hands out minted tokens. Added ASM-104 and ASM-106 to ASM-112 (ASM-103 is another branch's; ASM-105 was dropped before it reached the target branch and is not to be reused). Five questions for the user.
+
+## [2027-01-01] lint | existing-projects: the user's design, review round 1
+
+Three findings, all taken; each showed a recommendation as decided. The VM in the agent's own sandbox goes against decisions 1 and 4 too: now said on 15, 16 and the index, and a question of its own, so there are six. Docker in the VM (07) and the end of the credential proxy (13) are marked as proposed, the latter only if ASM-47 holds.

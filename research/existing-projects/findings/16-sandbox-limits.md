@@ -8,7 +8,7 @@ Of 2027-01-01, for [the design of page 15](15-levels.md). **Facts** are from Ope
 
 | Question | Answer |
 |---|---|
-| a. `/dev/kvm` in a sandbox, for a user without root | **Yes by the source**, by a setting meant for graphics cards. **Put QEMU into the agent's own sandbox.** It must run without its own `-sandbox`. **ASM-104** |
+| a. `/dev/kvm` in a sandbox, for a user without root | **Yes by the source**, by a setting meant for graphics cards. Recommended, against decisions 1 and 4: QEMU in the agent's own sandbox. It must run without its own `-sandbox`. **ASM-104** |
 | b. The guest's network | TCP to what the policy allows, and names of allowed hosts. **No UDP, no ping.** Open internet by our forward proxy, set in the guest. **ASM-107** |
 | c. Connections into a sandbox | From a browser: **yes**, by the gateway's service URL. From another sandbox: **nothing offered**. **ASM-109** |
 | d. Changing a policy while it runs | Network rules and credentials yes; files, devices, volumes, image, user no |
@@ -55,7 +55,7 @@ A sandbox allows listening at loopback only ([os-broker]), which is enough for `
 | **`/dev/kvm`** | **open to every program of the agent** | open to QEMU alone |
 | The device | from the sandbox's start, by the project's setting | when asked for |
 
-**Recommendation: the agent's sandbox.** It is decision 5 as it stands, and adapts to OpenShell. What it costs:
+**Recommendation: the agent's sandbox. Not decided, and against two of the [user's decisions](15-levels.md#the-decisions):** 1 gives the KVM broker a container of its own, and 4 gives everything that the agent controls a sandbox of its own. It fits 5 (QEMU in an OpenShell sandbox) and 7 (all access through OpenShell, which offers nothing between two sandboxes). The user has to choose ([question 2](15-levels.md#questions)). What it costs:
 
 - **The host's KVM is reached by the agent's programs directly**, not only from inside a guest. A fault in the kernel's KVM weighs more. #606 avoids that.
 - **Nobody enforces how QEMU is started.** Nested virtualization off (#606's SEC-157), a limit on VMs for the host and the end of an idle VM go. What stays is the sandbox's limit on memory and CPU.
@@ -100,7 +100,7 @@ The clock: KVM gives the guest its clock, so no NTP is needed. **Inference**, me
 | **The host itself** | none, plain HTTP, loopback only | Any program on the host can open it, as the web UI without a sign-in today |
 | **Another machine** | HTTPS with a wildcard name and certificate, and `enable_gateway_service_auth`: a client certificate in the browser, or **an access token typed in by hand, for 10 minutes at most** | No sign-in through our `oauth2-proxy`. A second port and name beside the web UI's, against WEB-143 |
 
-**Recommendation:** use it as it is. Our buttons link to the URL; VS Code's secret and our relays for both go. **ASM-109.** For access from elsewhere the user has to choose ([question 4](15-levels.md#questions)). The exception would be our web server as a relay, by the gateway's `ForwardTcp` ([os-forward]): more code, but our own sign-in and address.
+**Recommendation:** use it as it is. Our buttons link to the URL; VS Code's secret and our relays for both go. **ASM-109.** For access from elsewhere the user has to choose ([question 5](15-levels.md#questions)). The exception would be our web server as a relay, by the gateway's `ForwardTcp` ([os-forward]): more code, but our own sign-in and address.
 
 ### From another sandbox: nothing is offered
 

@@ -10,8 +10,8 @@ More on: [KVM, a guest's network, connections into a sandbox](16-sandbox-limits.
 **The design holds by the sources, with few parts of ours; nothing of it is tested.**
 
 - **Shared containers work without secrets of ours**: OpenShell's rules by path let each sandbox reach only its own part of a broker.
-- **The agent's VM belongs into the agent's own sandbox**, as OpenShell joins no two sandboxes. Then the KVM broker is not needed.
-- **Docker fits the rule only inside that VM.** A Sysbox container is beyond OpenShell. So this page recommends **against** decisions 3 and 6 as they stand: the user has to choose ([question 1](#questions)).
+- **Recommended: the agent's VM in the agent's own sandbox**, as OpenShell joins no two sandboxes. Then the KVM broker is not needed. **This goes against decision 1**, which gives that broker a container of its own, **and decision 4**, which gives all that the agent controls a sandbox of its own. Decision 7 speaks for it. Its price: every program of the agent reaches `/dev/kvm`. The user has to choose ([question 2](#questions)).
+- **Docker fits the rule only inside that VM.** A Sysbox container is beyond OpenShell. So this page also recommends **against** decisions 3 and 6 as they stand ([question 1](#questions)).
 - **Two larger things of ours stay as exceptions**: the forward proxy for open internet, and what a VPN needs (a name server, and a router where there is more than one). The smaller ones are [listed](#exceptions).
 - **Each restart of the gateway ends the local VM**, as it ends every sandbox.
 
@@ -108,7 +108,7 @@ A thick line goes through the sandbox's supervisor and is allowed by its policy.
 |---|---|---|
 | **gcp-vm's broker** | **Yes**, by path for `up`, `down` and `status`. `ssh` no longer goes through it: the VM has an address of its own (VM-77), and the sandbox service adds a rule "this address, port 22" to that one sandbox when the VM is up, and takes it away after. Rules can change while it runs ([16](16-sandbox-limits.md#change)) | **machine** |
 | **Delegation service** (the orchestrator's tools) | **Yes**, by path; for MCP even by tool ([os-rules]) | **machine** |
-| **KVM broker** | Falls away: QEMU runs in the agent's sandbox ([16](16-sandbox-limits.md#kvm)) | — |
+| **KVM broker** | Recommended: none, with QEMU in the agent's sandbox, against decisions 1 and 4 ([16](16-sandbox-limits.md#kvm)). If it stays: **yes**, by path, as gcp-vm's | —, else **machine** |
 | **VPN** | **Yes, with the router**: the policy names each host and port inside ([18](18-vpn-per-credential.md)). As an explicit proxy no: OpenShell then sees only that the VPN is used, not for what | **config**, by credential |
 | **Demo, VS Code** | They are the agent's side: a sandbox each | **session** |
 | **Docker in a Sysbox container** | **No**: TCP only, and its own way out is beyond OpenShell | **session**, and an exception ([17](17-docker-broker.md)) |
@@ -148,7 +148,7 @@ A thick line goes through the sandbox's supervisor and is allowed by its policy.
 | **Credential proxy for agents' sign-ins** | **Drop, if ASM-47 holds** | The gateway keeps the credential, the agent has a placeholder. Claude by a token of `claude setup-token`; Copilot has an example profile ([os-profiles-15]); DeepSeek's key needs a profile of ours. No sign-in through OpenShell's own pages: that was declined (#3331). If ASM-47 fails, our proxy is an exception (ASM-75) |
 | **GitHub minter**, also for polling and the orchestrator | **Drop** | **Fact:** a trusted client with an operator's certificate gets a usable token from the gateway, refreshed when needed: `GetProviderCredentials` ([os-getcred]). The App's key then lies in the gateway alone. This **corrects [13](13-container-layout.md#github-tokens-g1-to-g5)**, which kept a small minter. **ASM-112** |
 | **Docker networks of ours** (NET-01 to NET-07) | **Drop as access control** | No agent-controlled container has a network |
-| **Tokens between our services** (SVC-25, SEC-116, SEC-117) | **Drop, if nobody else uses the host** | They kept runs and plugins apart, and trusted code may share ([10](10-users-answers.md#the-answers)). **What they still keep out: other programs and users of the host**, which reach a container's port. Question 3 |
+| **Tokens between our services** (SVC-25, SEC-116, SEC-117) | **Drop, if nobody else uses the host** | They kept runs and plugins apart, and trusted code may share ([10](10-users-answers.md#the-answers)). **What they still keep out: other programs and users of the host**, which reach a container's port. Question 4 |
 | VS Code's secret (SEC-114) | **Drop** | The gateway's service URL |
 | **Forward proxy for open internet** | **Exception** | OpenShell allows no "any public host" (#3856, open). Who may use the proxy is OpenShell's rule; that it refuses private addresses and the host is ours. Without it: no open internet, a list of hosts |
 | **Name server for VPN names**, with one line in the supervisor's image | **Exception**, with the first VPN | A supervisor resolves names itself and knows none of the VPN's (lab/054). The line is a setting that OpenShell reads, but the driver has no field for it |
@@ -219,10 +219,14 @@ can show files to a sandbox, but only non-secret ones ([os-files]). Of our plugi
 <a id="questions"></a>
 ## Questions only the user can answer
 
-1. **Docker: in the agent's VM, without Sysbox and its broker?** It is the one way that is wholly OpenShell's, but it needs KVM on the host, more memory and half a minute or more to start. It replaces your decisions 3 and 6. The other way keeps Sysbox as an exception to the rule ([17](17-docker-broker.md)).
-2. **Do you accept the forward proxy as an exception?** Without it agents have no open internet. With it: HTTP and HTTPS only; no UDP and no ping, also in the VM.
-3. **Does anybody but you, or any program you do not trust, run on the host?** If not, the tokens between our services can go. If so, they stay as an exception, as OpenShell guards only what sandboxes do.
-4. **How do you open demo and VS Code from another machine?** OpenShell's service URLs have no sign-in on the host itself. From elsewhere its browser sign-in asks for a token by hand and lasts 10 minutes ([16](16-sandbox-limits.md#into)), or your browser gets a client certificate. Else our relay behind your sign-in is one more exception.
-5. **Is it acceptable that each restart or update of the gateway ends the local VMs, and that a demo loses `sudo`?**
+1. **Docker: in the agent's VM, without Sysbox and its broker?** It is the one way that is wholly OpenShell's, but it needs KVM on the host, more memory and half a minute or more to start. It replaces your decisions 3 and 6, and needs a yes to question 2. The other way keeps Sysbox as an exception to the rule ([17](17-docker-broker.md)).
+2. **May the local VM run in the agent's own sandbox, without a KVM broker?** That replaces parts of your decisions 1 and 4.
+   - **For it:** your rule (decision 7). OpenShell has no way from one sandbox into another, so the agent reaches `ssh` in the VM only if both are in one.
+   - **The price:** every program of the agent can use the host's KVM directly, so a fault in the kernel's KVM weighs more. Nobody enforces how QEMU is started: no ban on nested virtualization, no limit on VMs for the host, no end of an idle one.
+   - **If no:** the VM gets a sandbox of its own and the broker stays. Then the agent's `ssh` needs a channel of ours that OpenShell does not control, as one more exception, and Docker cannot run in that VM without it either.
+3. **Do you accept the forward proxy as an exception?** Without it agents have no open internet. With it: HTTP and HTTPS only; no UDP and no ping, also in the VM.
+4. **Does anybody but you, or any program you do not trust, run on the host?** If not, the tokens between our services can go. If so, they stay as an exception, as OpenShell guards only what sandboxes do.
+5. **How do you open demo and VS Code from another machine?** OpenShell's service URLs have no sign-in on the host itself. From elsewhere its browser sign-in asks for a token by hand and lasts 10 minutes ([16](16-sandbox-limits.md#into)), or your browser gets a client certificate. Else our relay behind your sign-in is one more exception.
+6. **Is it acceptable that each restart or update of the gateway ends the local VMs, and that a demo loses `sudo`?**
 
 **Confidence:** high on what OpenShell does; medium on the levels and on what can be dropped (our requirements were read, not each use in the code).

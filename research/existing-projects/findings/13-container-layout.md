@@ -4,7 +4,7 @@
 
 Of 2026-12-30. Worked out by the user with the lead. **Not a decision to adopt OpenShell:** that is still open ([options](../options.md)). Names in brackets are rows of [sources.md](../sources.md).
 
-**Since 2027-01-01** the user has decided more about it, and much of the below is replaced, above all the Docker sidecar, the credential proxy and the secrets for each run: [15](15-levels.md).
+**Since 2027-01-01** the user has decided more about it ([15](15-levels.md#the-decisions)): no Docker sidecar, and no tokens or Docker networks of ours for access control, so no secrets for each run. **Only proposed there, not decided:** the credential proxy goes too, **if ASM-47 holds** (`inconclusive` so far); else it stays as an exception.
 
 - **Decided by the user:** the web server, each driver and each service have a container of their own. The CLI is the exception; it stays a program on the host.
 - **Proposed by the lead, not decided, not tested:** everything else below, that is
@@ -152,7 +152,7 @@ What the layout means for plugins and agents: [14](14-plugin-agent-interfaces.md
 
 ## A gap: the Docker sidecar's own way out
 
-**A way to close it** was found on 2027-01-01: Docker in the agent's VM ([17](17-docker-broker.md)), or a Sysbox container [without a network](17-docker-broker.md#no-network).
+**A way to close it** was found on 2027-01-01: proposed are Docker in the agent's VM ([17](17-docker-broker.md)), or a Sysbox container [without a network](17-docker-broker.md#no-network).
 
 OpenShell's policies hold for the sandbox, **not for the sidecar**, which has a network of its own. Without a restriction of ours a test container reaches what the agent's policy forbids, and the agent controls the test containers. What limits the damage
 (**inference**, high): the sidecar has no token, and our VPN proxy refuses it without the login. What does not: the local network, the host's published ports and any host that a policy was to keep from the agent. A rule of ours on

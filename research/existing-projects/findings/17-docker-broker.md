@@ -8,7 +8,7 @@ Of 2027-01-01. What "we replace it with the sysbox broker" can mean, and what th
 
 **OpenShell offers nothing for Sysbox.** **Fact:** its Docker driver has no setting for another runtime ([os-docker-src15]). So every Sysbox container is outside its policies, whoever starts it: decisions 3 and 6 do not go together with 4 and 7.
 
-**Recommendation: Docker in the agent's VM**, which runs in the agent's sandbox. Then no container is outside a policy, and no Sysbox, no broker for it, no port and no certificate is needed. **ASM-110.** For hosts without KVM: a GCP VM, or Sysbox as an exception.
+**Recommendation: Docker in the agent's VM**, which runs in the agent's sandbox ([question 2](15-levels.md#questions)). Neither is decided. Then no container is outside a policy, and no Sysbox, no broker for it, no port and no certificate is needed. **ASM-110.** For hosts without KVM: a GCP VM, or Sysbox as an exception.
 
 ## The ways
 

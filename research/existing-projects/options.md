@@ -37,6 +37,8 @@ different work off us ([below](#what-each-takes-off-us)). Which counts for more 
 
 It does not change the recommendation or the order above: gaps 1, 2 and 4 come first, whatever the layout. It changes **how A would look** ([15](findings/15-levels.md)) and adds [seven things to show](findings/15-levels.md#poc). Against the table below (inference, medium):
 
+As page 15 proposes it, which the user has not decided:
+
 - **Less:** the credential proxy goes as a whole if ASM-47 holds, and so do the GitHub minter, the secrets for each run, the sidecar with its ports and certificates, and our relays to demo and VS Code.
 - **More:** `/dev/kvm` in the agent's sandbox and Docker in a VM there; containers on three levels in the sandbox service; a router, once there is a second VPN.
 - **Better in A than in B:** what the agent controls has no network but by a policy.

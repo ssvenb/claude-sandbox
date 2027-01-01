@@ -24,7 +24,7 @@ The user's design of 2027-01-01, if it is adopted: [a container for each part, a
 - **It would not save much code:** by our estimate (inference, medium) under a tenth of ours, with work for each of its weekly releases. What it saves is keeping up the wall around the agent ourselves ([costs](options.md#what-a-costs)).
 - **It cannot run in our own sandboxes** (Sysbox); work on it needs a virtual machine.
 
-**The user's design of 2027-01-01** ([15](findings/15-levels.md)), **with all access through OpenShell, holds by the sources; nothing of it is tested.** Rules by path replace our secrets for shared brokers. The agent's VM belongs into the agent's own sandbox. Docker fits the rule only in that VM, not in Sysbox, against two of the user's own decisions.
+**The user's design of 2027-01-01** ([15](findings/15-levels.md)), **with all access through OpenShell, holds by the sources; nothing of it is tested.** Rules by path replace our secrets for shared brokers. **Two recommendations go against the user's own decisions and are for the user to settle:** the agent's VM in the agent's own sandbox without a KVM broker (against 1 and 4; its price is `/dev/kvm` open to all programs of the agent), and Docker in that VM instead of Sysbox (against 3 and 6).
 Exceptions left: the forward proxy, and a router from the second VPN on. Each restart of the gateway ends the local VM.
 
 **Without OpenShell: keep our architecture, move Docker, the VPN and the GitHub token out of the agent's container, and let trusted code share containers.**
@@ -53,7 +53,7 @@ Six were answered on 2026-12-30 ([answers](findings/10-users-answers.md#the-answ
 | 4 | Can you give a GitHub token of a user that can read one private repository, and a token of `claude setup-token`, for two more runs of the PoC? | ASM-79 and ASM-47, two of the four gaps |
 | 5 | What should become less: the keeping up of the wall around the agent and its credentials (A takes that off us), or code of our own (A saves little; sharing trusted containers saves some, not measured)? | Which option serves your aim better |
 
-The design of 2027-01-01 adds five of its own: [page 15](findings/15-levels.md#questions).
+The design of 2027-01-01 adds six of its own: [page 15](findings/15-levels.md#questions).
 
 ## What we could not find out
 

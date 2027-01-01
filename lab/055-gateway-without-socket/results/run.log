@@ -1,0 +1,16 @@
+openshell 0.1.15, driver from desktop v0.1.15, docker 29.10.2, kernel 6.12.122+deb13-cloud-amd64
+driver: running 2026-12-30T14:17:28.572699Z  INFO openshell_driver_docker: Starting Docker compute driver socket=/sock/driver.sock
+gateway: Server Status Gateway: lab Server: https://127.0.0.1:17670 Status: Connected Authentication: Authenticated (mTLS transport) Version: 0.1.15 
+2026-12-30T14:17:36.970483Z  INFO openshell_server: Using compute driver driver=docker-apart
+2026-12-30T14:17:36.970534Z  INFO openshell_server: Using remote compute driver endpoint driver=docker-apart socket=/sock/driver.sock
+2026-12-30T14:17:36.977601Z  INFO driver.initialize{otel.name="driver.initialize" driver.name=docker-apart}: openshell_server::compute: Compute driver connected configured_driver=docker-apart advertised_driver=docker
+mounts of the gateway: /gateway.toml /sock /state  user 1000:1000
+mounts of the driver: /driver.toml /drv /sock /var/run/docker.sock  user 1000:1000
+create: exit 0 [1.0s] Starting sandbox Container created
+exec: exit 0 runs as 1000
+stop: exit 0 ✓ Stopped sandbox s
+  s     2026-12-30 14:17:38  Stopped
+start: exit 0 ✓ Started sandbox s
+exec after start: exit 0 kept
+delete: exit 0 ✓ Deleted sandbox s
+left of it: 0 containers

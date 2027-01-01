@@ -1,7 +1,8 @@
 """Acceptance tests of the trace check between `research/`, `lab/` and the requirements (REQUIREMENTS.md,
 "Tests in CI": CI-23; the traces of ORC-261, ORC-263, ORC-264, ORC-266), through the workflow job that runs
-it as GitHub runs it: the workflow's triggers, the job's `if:` for each event, then its steps (a `uses:`
-step's: none) in a small repository of their own, the job's result whether every step exits 0.
+it as GitHub runs it: the workflow's triggers, then the job's steps (a `uses:` step's: none) in a small
+repository of their own, the job's result whether every step exits 0. For which changes the job runs:
+test_ci_pull_request.py and, by the branch pushed to, test_ci_default_branch.py.
 
 The traced repository: `research/assumptions.md` (`| ID | Page | Assumption | Status | Experiment |`, its
 statuses `untested`, `doable`, `not doable`, `inconclusive`), experiments `lab/<NNN>-<slug>/README.md` that
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from ci_tree import PAGES
-from test_ci_pull_request import condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
+from test_ci_pull_request import Event, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
 REPO = Path(__file__).resolve().parents[3]
 WORKFLOWS = REPO / ".github/workflows"
@@ -72,9 +73,9 @@ def consistent() -> dict:
     }
 
 
-def check(tmp_path, files: dict, event="push", draft=False, branch="feature", ref_type="branch") -> tuple[bool | None, str]:
-    """Run the trace job on a repository holding these files (and the repository's own `.github/`): None
-    where its `if:` does not hold for the event, else whether it succeeded, and what its steps printed."""
+def check(tmp_path, files: dict) -> tuple[bool, str]:
+    """Run the trace job's steps on a repository holding these files (and the repository's own `.github/`):
+    whether it succeeded, and what its steps printed."""
     workflow, job = the_job()
     root = tmp_path / "repo"
     root.mkdir()
@@ -82,15 +83,8 @@ def check(tmp_path, files: dict, event="push", draft=False, branch="feature", re
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
-    github = {"event_name": event, "ref_name": branch if event == "push" else "1/merge", "ref_type": ref_type,
-              "base_ref": "" if event == "push" else "main", "head_ref": "" if event == "push" else "feature",
-              "event": {"before": "0" * 40, "repository": {"default_branch": "main"},
-                        **({"pull_request": {"draft": draft}} if event == "pull_request" else {})}}
-    context = {**dict(github=github), "steps": {}, "matrix": {}, "env": {}, "needs": {}}
+    context = {"github": {"event_name": "push"}, "steps": {}, "matrix": {}, "env": {}, "needs": {}}
     lines = job.splitlines()[1:]
-    keys = mapping(lines)
-    if "if" in keys and not condition(scalar(lines, keys["if"]), context):
-        return None, ""
     context["env"] = env_of(lines, context)
     said, ran = "", 0
     for step in steps(job):
@@ -98,7 +92,7 @@ def check(tmp_path, files: dict, event="push", draft=False, branch="feature", re
         if "run" not in skeys or ("if" in skeys and not condition(scalar(step, skeys["if"]), context)):
             continue
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_"))}
-        env.update(context["env"], **env_of(step, context), GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY="o/r",
+        env.update(context["env"], **env_of(step, context), GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY="o/r",
                    GITHUB_WORKSPACE=str(root), GITHUB_OUTPUT=str(tmp_path / "out"), RUNNER_TEMP=str(tmp_path))
         done = subprocess.run(["bash", "-eo", "pipefail", "-c", interpolate(run_script(step), context)], cwd=root,
                               capture_output=True, text=True, env=env)
@@ -112,8 +106,8 @@ def check(tmp_path, files: dict, event="push", draft=False, branch="feature", re
 
 # --- when it runs ----------------------------------------------------------------------------------------------
 
-def test_ci_23_the_trace_check_runs_on_every_push_and_pull_request_event():
-    """CI-23: its workflow starts on a push to any branch (on the default one's the job does not run, CI-57: below), and on a pull request opened, reopened, pushed to or marked ready for
+def test_ci_23_the_trace_check_s_workflow_starts_on_every_push_and_pull_request_event():
+    """CI-23: its workflow starts on a push to any branch (on the default one's the job does not run, CI-57: test_ci_default_branch.py), and on a pull request opened, reopened, pushed to or marked ready for
     review, with no `paths:` filter (GitHub's own diff would leave a run out)."""
     workflow, _ = the_job()
     text = workflow.read_text()
@@ -128,20 +122,9 @@ def test_ci_23_the_trace_check_runs_on_every_push_and_pull_request_event():
 @pytest.mark.parametrize("event, draft", [("push", False), ("pull_request", False), ("pull_request", True)],
                          ids=["a push", "a ready pull request", "a draft pull request"])
 def test_ci_23_the_trace_check_fails_a_broken_trace_on_each_event_a_draft_included(tmp_path, event, draft):
-    """CI-23: the job runs, and fails, for each of these events, a draft pull request's included."""
-    files = consistent()
-    files["lab/001-orm/README.md"] = experiment("[ASM-09]", "confirmed")
-    ok, said = check(tmp_path, files, event, draft)
-    assert ok is not None, f"the trace check does not run on {event}{' (draft)' if draft else ''}"
-    assert ok is False, f"the trace check passes a broken trace on {event}:\n{said}"
-
-
-@pytest.mark.parametrize("branch, ref_type, runs", [("feature", "branch", True), ("main/x", "branch", True), ("main", "tag", True), ("main", "branch", False)])
-def test_ci_23_ci_57_the_trace_check_runs_on_a_push_to_every_branch_but_the_default_one(tmp_path, branch, ref_type, runs):
-    files = consistent()
-    files["lab/001-orm/README.md"] = experiment("[ASM-09]", "confirmed")
-    ok, said = check(tmp_path, files, branch=branch, ref_type=ref_type)
-    assert ok is (False if runs else None), f"a push to the {ref_type} {branch}: {ok}\n{said}"
+    """CI-23: the job runs, and fails, for each of these events, a draft pull request's included, where the event changes a requirement that cites no experiment there is."""
+    path = "spec/REQUIREMENTS.md"
+    assert Event(tmp_path, [path], event, draft=draft, texts={path: "- **ORM-01** The store shall keep rows. (PoC: lab/009-none)\n"}).run(JOB) is False
 
 
 # --- where it passes -----------------------------------------------------------------------------------------

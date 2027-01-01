@@ -1,0 +1,30 @@
+# providers/github.yaml of v0.1.15 with narrower rules: one repository's API paths, clone and fetch of it alone
+id: github-lab
+display_name: GitHub, one repository
+category: source_control
+credentials:
+  - name: api_token
+    env_vars: [GH_TOKEN]
+    required: true
+    auth_style: bearer
+    header_name: authorization
+endpoints:
+  - host: api.github.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: {method: GET, path: "/repos/@REPO@"}
+      - allow: {method: GET, path: "/repos/@REPO@/**"}
+      - allow: {method: GET, path: "/user"}
+      - allow: {method: GET, path: "/installation/repositories"}
+  - host: github.com
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow: {method: GET, path: "/@REPO@.git/info/refs"}
+      - allow: {method: POST, path: "/@REPO@.git/git-upload-pack"}
+      - allow: {method: GET, path: "/@REPO@/info/refs"}
+      - allow: {method: POST, path: "/@REPO@/git-upload-pack"}
+binaries: ["/usr/bin/gh", "/usr/bin/git", "/usr/lib/git-core/**", "/usr/bin/curl"]

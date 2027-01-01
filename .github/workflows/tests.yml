@@ -6,7 +6,7 @@ name: tests
 # integration stage: the unit, integration and acceptance tests of the components it changes and of those
 # built on them (CI-05, CI-53), and the tests across components and the image's where it changes the core or
 # the root (CI-54); of one that changes .github/ alone, this file too, or examples/ alone, that one's own tests and no others (CI-05); a draft runs none of them until it is marked ready for review (CI-11). On each of these events:
-# the lint, the traces and the architecture's checks. What runs is .github/ci.py's to say. A push to the default branch runs none of all this,
+# the architecture's checks, and the lint and the trace check where what they read has changed (CI-13, CI-23). What runs is .github/ci.py's to say. A push to the default branch runs none of all this,
 # only the images and then the release (CI-57). Once a week, on the default branch's head:
 # every unit test, then every image built anew for Debian's updates (CI-47).
 on:
@@ -38,7 +38,7 @@ jobs:
       actions: read  # which runs finished (CI-06)
     outputs:
       # Of a push or of a pull request that is not a draft (.github/ci.py says what each holds): of a push the unit tests and the model
-      # check alone (CI-10); a draft's are empty: it runs none of these jobs (CI-11, SPEC-10), and so are those of a push to the default branch (CI-57). And every unit folder once a week (CI-47).
+      # check alone (CI-10); a draft's are empty but for lint and trace: it runs none of the other jobs (CI-11, SPEC-10), and so are those of a push to the default branch (CI-57). And every unit folder once a week (CI-47).
       unit: ${{ steps.weekly.outputs.unit || steps.push.outputs.unit || steps.pull.outputs.unit }}
       vitest: ${{ steps.weekly.outputs.vitest || steps.push.outputs.vitest || steps.pull.outputs.vitest }}
       tests: ${{ steps.pull.outputs.tests || '[]' }}
@@ -50,6 +50,8 @@ jobs:
       spec: ${{ steps.push.outputs.spec || steps.pull.outputs.spec }}
       spec_models: ${{ steps.push.outputs.spec_models || steps.pull.outputs.spec_models }}
       spec_shards: ${{ steps.push.outputs.spec_shards || steps.pull.outputs.spec_shards || '[0]' }}
+      lint: ${{ steps.push.outputs.lint || steps.pull.outputs.lint }}
+      trace: ${{ steps.push.outputs.trace || steps.pull.outputs.trace }}
       images: ${{ steps.image.outputs.images || '[]' }}
     steps:
       - uses: actions/checkout@v5
@@ -70,11 +72,11 @@ jobs:
       # CI-07: the commit checked out is the merge that GitHub made of the pull request into its base, which is its first parent.
       - name: The tests this pull request runs
         id: pull
-        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        if: github.event_name == 'pull_request'
         run: |
           changed=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
           printf 'changed:\n%s\n' "$changed"
-          printf '%s\n' "$changed" | python3 -I .github/ci.py pull | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "$changed" | python3 -I .github/ci.py ${{ github.event.pull_request.draft && 'draft' || 'pull' }} | tee -a "$GITHUB_OUTPUT"
       # Which of them have changed each one's own run of the job `images` finds out (CI-41). A schedule runs on the default branch alone (CI-47).
       - name: The images (a push to the default branch, or the weekly run)
         id: image
@@ -89,9 +91,11 @@ jobs:
           units=$(python3 -I .github/ci.py units)  # by itself, so that its failure fails the step
           printf '%s\n' "$units" | tee -a "$GITHUB_OUTPUT"
 
+  # CI-13, on a push to another branch than the default one and a pull request, a draft's included, that changes what it reads.
   lint:
     name: Lint (ruff)
-    if: github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -101,19 +105,20 @@ jobs:
       # repository's own, not a lab/ directory elsewhere.
       - run: uv run --frozen --only-group dev ruff check --output-format github --extend-exclude ./lab .
 
-  # CI-23, on every push but the default branch's (CI-57) and every pull request, a draft's included: the traces between research/ (the
+  # CI-23, on a push to another branch than the default one and a pull request, a draft's included, that changes what it reads: the traces between research/ (the
   # assumptions table), lab/ (each experiment's front matter) and the requirements' (PoC: lab/…)
   # citations hold. It reads lab/'s README.md files and runs nothing there (CI-22).
   trace:
     name: Traces between research/, lab/ and the requirements (CI-23)
-    if: github.event_name != 'push' || github.ref_type != 'branch' || github.ref_name != github.event.repository.default_branch
+    needs: changes
+    if: needs.changes.outputs.trace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - run: python3 -I .github/trace.py
 
-  # SVC-52, on a pull request that is not a draft and changes a file outside .github/ and examples/, whatever else it changes, and on no push (CI-60; an acceptance test: CI-10): each file that a container of the stack runs, a service's or a driver's, is in the
+  # SVC-52, on a pull request that is not a draft and changes a file outside .github/ and examples/ that is no Markdown file, whatever else it changes, and on no push (CI-60; an acceptance test: CI-10): each file that a container of the stack runs, a service's or a driver's, is in the
   # tree and executable there; a failure names the container and the file.
   unit-commands:
     name: Unit commands (SVC-52)

@@ -1,0 +1,104 @@
+**Feasibility:** no assumptions
+
+# Sources
+
+All accessed 2026-12-29, those under [Follow-up](#follow-up) on 2026-12-30. OpenShell's files are read at v0.1.14 (`7cccb5afd881b06427c0aa0f053f8e429befd348`), so `docs/…` below means
+`https://github.com/ai-openshell/openshell/blob/v0.1.14/docs/…`. Stars, issues and commits are GitHub's API on that day; commits of the last month are since 2026-11-29.
+
+## OpenShell
+
+| Name | Source |
+|---|---|
+| os-repo | https://github.com/ai-openshell/openshell (README, releases, API); `https://github.com/NVIDIA/OpenShell` redirects there |
+| os-desktop | https://github.com/ai-openshell/desktop at `94d6a576a1b0af5262866ca2f846b15891d02642` |
+| os-docker | `crates/openshell-driver-docker/README.md` of os-desktop |
+| os-docker-src | `crates/openshell-driver-docker/src/lib.rs` of os-desktop: `DockerSandboxDriverConfig`, `docker_supervisor_host_config`, line 1156 `gateway_manages_lifecycle: true` |
+| os-arch | `docs/about/architecture.mdx`, published at https://docs.nvidia.com/openshell/latest/about/architecture |
+| os-matrix | `docs/about/support-matrix.mdx` |
+| os-security | `docs/security/best-practices.mdx` |
+| os-rules | `docs/how-it-works/policies/network-rules.mdx`, `docs/how-it-works/policies/schema.mdx` |
+| os-providers | `docs/how-it-works/providers/overview.mdx` |
+| os-profiles | `docs/how-it-works/providers/profiles.mdx`, `providers/github-app.yaml` |
+| os-google | `docs/how-it-works/providers/google.mdx` |
+| os-minter | `crates/openshell-credential-issuer/src/refresh/minter.rs`; the strategies in `proto/openshell.proto`, lines 2686 to 2696 |
+| os-sandboxes | `docs/how-it-works/sandboxes/overview.mdx` |
+| os-runtimes | `docs/how-it-works/sandboxes/runtimes.mdx` |
+| os-child | `docs/how-it-works/sandboxes/child-sandboxes.mdx` |
+| os-gw | `docs/how-it-works/gateways/overview.mdx`, `docs/how-it-works/gateways/authentication.mdx` |
+| os-config | `docs/how-it-works/gateways/configuration.mdx` |
+| os-container | `docs/how-it-works/gateways/container-deployment.mdx`; `install.sh`, from line 1131 |
+| os-ext, os-mw, os-drivers | `docs/extensibility/overview.mdx`, `docs/extensibility/supervisor-middleware/index.mdx`, `docs/extensibility/drivers.mdx` |
+| os-driver-proto | `proto/compute_driver.proto` |
+| os-shutdown | `crates/openshell-server/src/compute/mod.rs`, from line 4691 (`cleanup_on_shutdown`); `proto/compute_driver.proto`, lines 121 to 123 |
+| os-recovery | os-arch; `crates/openshell-sandbox-backend/src/boundary_protocol.rs`, line 593 (30 s) |
+| os-010 | `docs/upgrade/0-1-0.mdx` |
+| os-maint | `MAINTAINERS.md` |
+| os-adv | https://github.com/ai-openshell/openshell/security/advisories: GHSA-g344-x5pr-jph6, GHSA-3wpq-8cfx-pc7f, GHSA-ph5m-9489-x9qm, GHSA-94c7-w546-2p4f, GHSA-rh98-cmrc-mr4w |
+| os-4910, os-6945 | https://github.com/ai-openshell/openshell/issues/4910, https://github.com/ai-openshell/openshell/issues/6945 (users' reports, both still to be triaged) |
+| os-4970, os-5897 | https://github.com/ai-openshell/openshell/issues/4970, https://github.com/ai-openshell/openshell/issues/5897 |
+| os-3331, os-2192 | https://github.com/ai-openshell/openshell/issues/3331, https://github.com/ai-openshell/openshell/issues/2192 |
+| cncf | https://www.cncf.io/blog/2026/11/10/welcoming-openshell-to-the-cncf-open-governance-to-secure-agentic-ai/ |
+
+## The others
+
+| Name | Source |
+|---|---|
+| Docker Sandboxes | https://docs.docker.com/sandboxes/security/, https://docs.docker.com/sandboxes/architecture/, https://docs.docker.com/sandboxes/credentials/injection/, https://docs.docker.com/sandboxes/security/defaults/, https://docs.docker.com/sandboxes-cli/install/, https://docs.docker.com/sandboxes-cli/configuration/credentials/, https://github.com/docker/sbx-releases |
+| agent-sandbox (SIG) | https://github.com/kubernetes-sigs/agent-sandbox at `8aa38cb`: README, `docs/scope-and-layering.md` |
+| Agent Substrate | https://github.com/agent-substrate/substrate at `e25999d9`: README, `docs/guides/egress-credential-injection.md`, `docs/guides/operator-install.md` |
+| Coder | https://github.com/coder/coder at `8da14c7`: `docs/ai-governance/control/agent-firewall/index.md`, `docs/ai-governance/control/sandbox-agents.md` |
+| agentcage | https://github.com/agentcage/agentcage at `1ca4ffe`: README, `docs/explain/security-model.md`, `docs/reference/policy-api.md`, `docs/get-started/install.md` |
+| mattolson/agent-sandbox | https://github.com/mattolson/agent-sandbox at `ea9d9ed`: README, `docs/policy/schema.md`, `docs/secrets.md` |
+| nono | https://github.com/nolabs-ai/nono at `d51bd46`: README, `docs/cli/features/credential-injection.mdx`, `docs/cli/internals/security-model.mdx` |
+| Netclode | https://github.com/angristan/netclode at `cf1a0e5`: README, `docs/secret-proxy.md`; no licence file |
+| iron | https://github.com/ironsh/iron-proxy at `a6e4d22`: README, `iron-proxy.example.yaml`, `internal/transform/gcpauth/tokensource.go`, `internal/transform/secrets/secrets.go` (Basic authentication); its advisories GHSA-wr9r-h2x5-jqjc, GHSA-vfgh-6jv3-4348 |
+| vault | https://github.com/Infisical/agent-vault at `d88065e`: README |
+| clawker | https://github.com/schmitthub/clawker at `4bab995`: README |
+| srt | https://github.com/anthropic-experimental/sandbox-runtime at `47408b1`: README |
+
+<a id="follow-up"></a>
+## Follow-up of 2026-12-30
+
+OpenShell's paths are at v0.1.14 as above, the driver's at `94d6a576` of os-desktop. v0.1.15 came out on 2026-12-30; its release notes name nothing that changes these findings.
+
+| Name | Source |
+|---|---|
+| os-ws | `docs/how-it-works/workspaces.mdx` |
+| os-proto | `proto/openshell.proto`, the `authorization` option of each call (`CreateSandbox`, `ExecSandbox`: scope `sandbox:write`, workspace role `user`) |
+| os-routes | `crates/openshell-gateway-interceptors/src/routes.rs`, `INTERCEPTABLE_METHODS`; `docs/extensibility/gateway-interceptors.mdx` |
+| os-sbx-methods | `crates/openshell-server/src/auth/sandbox_methods.rs` |
+| os-mcp | `docs/how-it-works/sandboxes/mcp-tools.mdx` |
+| os-driver-main | `crates/openshell-driver-docker/src/main.rs` of os-desktop; `crates/openshell-core/src/external_driver_socket.rs` (`SameUidUnixIncoming`) |
+| os-schema | `docs/how-it-works/policies/schema.mdx` |
+| os-upstream | `crates/openshell-supervisor-network/src/upstream_proxy.rs`, its head comment |
+| os-upstream-tcp | `crates/openshell-supervisor-network/src/proxy.rs`, `dial_transparent_upstream` |
+| os-vm | `crates/openshell-driver-vm/README.md` of os-desktop |
+| os-5197, os-5380, os-5796, os-6524 | https://github.com/ai-openshell/openshell/issues/5197, https://github.com/ai-openshell/openshell/issues/5380, https://github.com/ai-openshell/openshell/issues/5796, https://github.com/ai-openshell/openshell/issues/6524 |
+| os-5937 | https://github.com/ai-openshell/openshell/pull/5937 |
+| moby-hijack, moby-conn, moby-ports | https://github.com/moby/moby/blob/master/client/hijack.go, https://github.com/docker/go-connections/blob/main/sockets/sockets.go, https://github.com/moby/moby/blob/master/daemon/libnetwork/portallocator/portallocator_linux.go |
+| os-process | `crates/openshell-sandbox/src/process.rs`, `PROXY_ENV_VARS` and `strip_proxy_env`; `crates/openshell-sandbox/src/boundary_exec.rs`, line 213 |
+| buildkit, buildkit-sync | https://github.com/moby/buildkit (README), https://github.com/moby/buildkit/blob/master/session/filesync/filesync.go ("sending files from client") |
+| compose-readme | https://github.com/docker/compose/blob/main/README.md (installed into `~/.docker/cli-plugins`) |
+| k8s-pods | https://kubernetes.io/docs/concepts/workloads/pods/ ("shares the network namespace") |
+| docker-dproxy, docker-cproxy | https://docs.docker.com/engine/daemon/proxy/, https://docs.docker.com/engine/cli/proxy/ |
+| sysbox-storage, sysbox-dind | https://github.com/nestybox/sysbox/blob/master/docs/user-guide/storage.md, https://github.com/nestybox/sysbox/blob/master/docs/user-guide/dind.md; last release v0.7.2 (2026-11-23), Apache-2.0, 228 open issues and pull requests |
+| gitlab-dind | https://docs.gitlab.com/ci/docker/docker_in_docker/ |
+| tc-config, tc-dind | https://java.testcontainers.org/features/configuration/, https://java.testcontainers.org/supported_docker_environment/continuous_integration/dind_patterns/ (read from the repository's `docs/`) |
+| tc-cloud | https://testcontainers.com/cloud/docs/ |
+| dsbx-arch, dsbx-iso | https://docs.docker.com/sandboxes/architecture/, https://docs.docker.com/sandboxes/security/isolation/ |
+| ocproxy | https://github.com/cernekee/ocproxy; last change 2021-11-05, no release, 26 open issues and pull requests |
+| netbird-faas, netbird-6812 | https://docs.netbird.io/use-cases/cloud/netbird-on-faas, https://github.com/netbirdio/netbird/pull/6812; last release v0.86.1 (2026-12-28), 817 open issues and pull requests |
+| os-3856 | https://github.com/ai-openshell/openshell/issues/3856, comments up to 2026-12-28 |
+| os-hosts | `crates/openshell-policy/src/lib.rs`, `TldWildcard` and `InvalidHostWildcard`, at v0.1.14 and v0.1.15 |
+| os-dns | `crates/openshell-supervisor-network/src/policy_dns/mod.rs`, line 481 (rules without a host are skipped); `policy_dns/runtime.rs`, `MAX_MAPPINGS` 1024, both address families together; at v0.1.14 and v0.1.15 |
+| os-6705 | https://github.com/ai-openshell/openshell/issues/6705 (open, `state:accepted`) |
+| os-app | `docs/how-it-works/providers/profiles.mdx`, "GitHub App Installation Tokens"; `providers/github-app.yaml`; `crates/openshell-credential-issuer/src/refresh/github_app.rs`; `docs/how-it-works/gateways/configuration.mdx`, `enable_workspace_secrets`; all at v0.1.15 |
+| os-tls | `crates/openshell-sandbox/src/child_env.rs`, `tls_env_vars`; `crates/openshell-sandbox/src/process.rs` and `boundary_exec.rs`, `openpty`; at v0.1.15 |
+| os-attach | `docs/how-it-works/sandboxes/overview.mdx`, "Connect to a Sandbox"; `proto/openshell.proto`, `ExecSandboxEvent` |
+| os-virtual | `crates/openshell-supervisor-network/src/proxy.rs` at v0.1.15: `virtual_connect_stream`, used for each transparent open, then `dial_upstream` |
+| iron-tenancy | README of `iron-proxy`, section "Tenancy mode" |
+| iron, again | README of 2026-12-30, section "Tunnel listener"; last release v0.67.0 (2026-12-30) |
+
+## Our side
+
+The repository at `e11ef753`: `spec/`, `src/broker`, `src/services/*/spec`, `src/interfaces/*/spec`, `plugins/*`, `drivers/web/proxy.py`, `drivers/web/front.py`. The follow-up read it at `240b21d4`.

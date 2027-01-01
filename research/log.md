@@ -406,3 +406,9 @@ Branch names differ between clones and worktrees; the pace is now counted from t
 Read the shared stand, the ten READMEs and their results, and #618's reviews. Wrote findings/10, which answers the user's question and holds agentgateway against OpenShell in the levels design; the plan names the question and the criteria, written together with the page, as the PoC had its own beforehand. No new sources, no new assumption.
 ASM-117: `untested` to `inconclusive` (lab/077). Page 04, its flag still `open`, the index, sources, existing-projects' pages 10 and 15 and its index follow. Corrected on page 04: rules inside an opened tunnel do know the caller. ASM-47 and ASM-104 to ASM-112 name OpenShell and keep their status.
 Recorded as the user's: the run with a real Claude token, "Leave it open"; connections that outlive a rule taken away, "Accept it". Nothing is decided. Open for the user: the tab opening of 084, the real login, whether the levels design goes on with agentgateway.
+
+## [2027-01-01] lint | alternatives: agentgateway as the policy point, review round 1 of pull request #619
+
+Two findings, both right. What the page itself called first steps had no ID: added ASM-129 (Claude's real login added by agentgateway) and ASM-130 (no way round on a real host), both `untested`, so the entry above's "no new assumption" no longer holds; page 10's flag is `open`.
+The gateway can also know its callers by a secret of ours (lab/078), which the comparison had left out; the question to the user on decision 7 is now that choice, with networks needed either way for "no way round".
+Three more points, from the lead: what of ours lab/054 needed for one VPN; a row on "no way round"; the two architectural proposals come from the reviewer's report, relayed by the lead, not from #618 itself.

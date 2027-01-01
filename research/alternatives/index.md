@@ -54,7 +54,7 @@ The user's question, [planned](plan.md#follow-up-scion) and answered on 2027-01-
 
 The user's question, answered on 2027-01-01 from a PoC (lab/077 to 086): [page 10](findings/10-agentgateway-policy-point.md).
 
-**Could all access go through it in the design with containers on three levels? Yes for what was tried**: eight experiments `confirmed` within their limits, two `inconclusive` for want of a real Claude login (ASM-117 is one). It needs a Docker network for each session, against a part of the user's decision 7, and five settings that are not its defaults. Minting tokens, writing the rules, `maxSessions` and ownership stay ours.
+**Could all access go through it in the design with containers on three levels? Yes for what was tried**: eight experiments `confirmed` within their limits, two `inconclusive` for want of a real Claude login (ASM-117 is one). It needs a Docker network for each session, or else a secret of ours for each, both against a part of the user's decision 7, and five settings that are not its defaults. To be shown first: the real Claude login (ASM-129) and a real host (ASM-130). Minting tokens, writing the rules, `maxSessions` and ownership stay ours.
 Nothing is decided; [three points](findings/10-agentgateway-policy-point.md#open) are open for the user.
 
 ## Across the tiers

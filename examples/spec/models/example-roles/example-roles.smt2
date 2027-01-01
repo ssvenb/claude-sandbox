@@ -353,6 +353,7 @@
 (not-modelled ORC-211@9f298265c5d5 "the lead's roles list: a fact of the lead's file")
 (not-modelled ORC-240@a1605baee79f "the PoC engineer's task and where its experiments go: no step of the cycle")
 (not-modelled ORC-241@4bdf88a7773b "the PoC engineer's push paths: a standalone fact, the tokens' model (SPEC-32) holds allowedPaths")
+(not-modelled ORC-314@4fbf6b39c202 "what an experiment needs stays under lab/ and not under .github/: no step of the cycle; that a change under .github/ is the quality engineer's is ORC-310's clause")
 (not-modelled ORC-242@985f3d66f4ab "what the PoC engineer reads first: no step of the cycle")
 (not-modelled ORC-243@a7b10ece7724 "what the PoC engineer writes down before it experiments: no step of the cycle")
 (not-modelled ORC-244@f2943d468903 "how much the PoC engineer builds per assumption: no step of the cycle")

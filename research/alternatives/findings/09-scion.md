@@ -79,7 +79,7 @@ flowchart TB
 | **Driving the CLI** | It runs in `tmux`, with [every prompt off](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/harnesses/claude/config.yaml#L95). **A message is [pasted into the terminal](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/pkg/agent/tmuxdeliver/steps.go#L67)** and Enter pressed. Status comes back by Claude Code's [hooks](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/harnesses/claude/home/.claude/settings.json), and by the agent saying so with `sciontool status` | source |
 | **Chat in the web UI** | The agent's `scion message`, not its conversation as it runs. Claude's question tool is [switched off](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/harnesses/claude/home/.claude/settings.json#L20); questions go by message | source, [messaging](https://googlecloudplatform.github.io/scion/hosted/user/messaging/) |
 | **Agents and agents** | `scion start`, `message`, `look`, `stop`, `delete` from the shell, [taught by skills](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/resources/platform_skills/scion-agent-manage/SKILL.md). A lead is [told when a child changes state](https://googlecloudplatform.github.io/scion/hosted/user/messaging/), so it need not ask | source, documentation |
-| **Workspace** | A clone for each agent inside its container, a git worktree for each, or one folder for all. Branch `scion/<name>`, or one named at the start | [workspaces](https://googlecloudplatform.github.io/scion/local/workspace/) |
+| **Workspace** | A clone for each agent inside its container, a git worktree for each, or one folder for all. A clone's branch is `scion/<name>`, a worktree's just the agent's name; or one named at the start | [workspaces](https://googlecloudplatform.github.io/scion/local/workspace/) |
 | **Changes come back** | The agent pushes and opens its pull request with `gh`. Base and target set at the start, an integration branch, a merge tool: **not found** | the same |
 | **After a stop** | Home and workspace are folders of the host and stay. `suspend` and `resume` continue the conversation; after `stop` it [begins anew](https://googlecloudplatform.github.io/scion/local/agent-lifecycle/). Agents going on by themselves after a reboot: not found | documentation |
 | **Workstation or hosted** | The same program. **Workstation**: on loopback, a one-time link as sign-in, the host's own CLI logins given to agents. **[Hosted on one node](https://googlecloudplatform.github.io/scion/hosted/single-node/overview/)**: reachable, sign-in by Google, GitHub or OIDC, nothing taken from the host, SQLite. The mode without a server is [removed](https://googlecloudplatform.github.io/scion/reference/local-mode-removal/) | documentation |
@@ -114,8 +114,8 @@ What counts most for the user ([answer 1](08-users-answers.md)). **●** enforce
 | Rights at GitHub by role | **○** | The token is [made from the project](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/pkg/hub/github_app_mint.go#L79); nothing of agent or template goes into it. Its [design](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/.design/github-app.md) once had `github_permissions` in a template; in the code it was not found |
 | The reviewer is somebody else than the coder | **○** | One App for the whole Hub; an App for each agent was [rejected in the design](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/.design/github-app.md). GitHub lets [nobody approve their own pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews) |
 | Merge only what is approved and green, into the integration branch | **○** | Not found: no call of GitHub's merge in the source. GitHub's own branch rules remain |
-| Which roles a lead may start | **○** | Not found in source, documentation or issues. It may pick any template and write new ones |
-| Cap on a lead's sessions | **◐** | [By project](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/pkg/hub/seed.go#L2387), unlimited as shipped, and [by machine](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/pkg/hub/seed.go#L2391), 100. Not by lead |
+| Which roles a lead may start | **○** | Proposed, not built: an [exploratory design of 2026-02-11](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/.design/multi-agent-explore.md#L58) gives a template `allowed_templates`, "what this role can spawn"; in the code neither that nor the next row's field was found. A lead may pick any template and write new ones |
+| Cap on a lead's sessions | **◐** | [By project](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/pkg/hub/seed.go#L2387), unlimited as shipped, and [by machine](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/pkg/hub/seed.go#L2391), 100. Not by lead: `max_sub_agents` is in the same design alone |
 | CI delivered to a session | **◐** | `github.ci_completed`: the agent [subscribes itself](https://googlecloudplatform.github.io/scion/hosted/user/github-triggers/). Experiment, off. **Needs an address GitHub can reach**; we poll and need none (SEC-96) |
 | Reviews delivered to a session | **○** for reviews by agents | Events that [its own App caused are dropped on arrival](https://googlecloudplatform.github.io/scion/hosted/user/github-triggers/#own-app-bot-loop-guard). A person's review arrives |
 | A session's branch, base, target | **◐** | Branch yes; base and target not found |
@@ -131,24 +131,26 @@ What counts most for the user ([answer 1](08-users-answers.md)). **●** enforce
 <a id="map"></a>
 ## Our parts and theirs
 
-Lines are ours, counted without tests: Python, shell and the web UI's code.
+Lines are ours at `fa0e4318`, **every row counted the same way**: all lines, blank ones and comments too, of the code files under `web/`, `src/`, `drivers/`, `plugins/` and `agents/` (`.py`, `.sh`, `.ts`, `.tsx`, `.mjs`, `.css`, `.html`, and programs without an ending). Not counted: tests, every `spec/` folder with its models, Markdown, JSON with the lock file and the manifests, and what lies elsewhere (the installers, the Dockerfile, `.github/`, `examples/`). Together 53,462; each row is rounded.
 
 | Ours | Lines | Scion has |
 |---|---|---|
-| `web`, `drivers/web`, `drivers/cli` | 18,000 | **The same and more**: chat, terminals, phones. List of the changed files with diffs: not found |
-| Sandbox service, `src/orchestration` | 8,100 | **The same** |
+| `web`, `drivers/web`, `drivers/cli` | 12,200 | **The same and more**: chat, terminals, phones. List of the changed files with diffs: not found |
+| Sandbox service, `src/orchestration` | 8,300 | **The same** |
 | Docker broker | 3,300 | Nothing like it: its user is in the `docker` group |
-| `agents/`, agent service | 2,000 | **The same**, ten CLIs, DeepSeek by way of [`pi`](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/harnesses/pi/config.yaml); one of one's own can be added |
+| `agents/`, agent service | 3,100 | **The same**, ten CLIs, DeepSeek by way of [`pi`](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/harnesses/pi/config.yaml); one of one's own can be added |
 | Credential proxy | 1,250 | **Nothing with Docker.** Only on [Substrate, on Google's Kubernetes](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/deploy/substrate/README.md), for API keys |
-| `token-auth`, credentials service, `github` | 2,500 | **In part**: one App, rights by project. No pull requests, issues or **Resolve** in the UI found |
+| `token-auth`, credentials service, `github` | 2,700 | **In part**: one App, rights by project. No pull requests, issues or **Resolve** in the UI found |
 | Orchestrator: plugin, driver, delegation service | 1,600 | **In part**: starting and steering yes; allowed roles, a lead's cap, integration branch, merge tool no |
 | Polling service, a role's `triggers` | 970 | **In part**: by webhook, without its own App's events |
-| `git-workspace` | 530 | **The same**, without the guard on branches and paths |
-| `virtualization` | 160 | **Nothing**: no Docker for the agent. A change for [Sysbox and gVisor](https://github.com/GoogleCloudPlatform/scion/issues/5773) was opened by mistake and closed within a minute; not in the code |
+| `git-workspace` | 880 | **The same**, without the guard on branches and paths |
+| `virtualization` | 160 | **Nothing**: no Docker for the agent. [Under way](#plans) for Sysbox and gVisor, not in the code |
 | `vpn` | 870 | **Nothing** |
 | `gcp-vm` | 1,490 | Google identities for agents yes, a VM of the project's not found |
-| `dev-server`, `vs-code` | 770 | Ports through the Hub with a sign-in: **the same**. VS Code only from a desktop, `scion vscode` |
-| `mermaid`, `permissions`, `project-setup`, `data-mounts`, `ca-certs`, others | 700 | In part: scripts before the start, shared folders, images of one's own |
+| `dev-server`, `vs-code` | 820 | Ports through the Hub with a sign-in: **the same**. VS Code only from a desktop, `scion vscode` |
+| `mermaid`, `permissions`, `project-setup`, `data-mounts`, `ca-certs`, `agent-status`, `upstream-proxy` | 1,000 | In part: scripts before the start, shared folders, images of one's own |
+| `src/interfaces` and the service interface: what joins the parts above | 13,900 | Its own inside; none of ours would fit it |
+| Plugin data service, `src/storage`, `src/common` | 1,000 | Its database |
 
 **What it has and we have not:** several machines, Kubernetes; several users with rights; Telegram, Slack, Discord, Teams; schedules and events from Jira or any webhook; **budgets for tokens by week** (an experiment); documents for review; skills with versions; moving an agent to a new version of its role (`reincarnate`); tracing.
 
@@ -158,9 +160,12 @@ All sizes are **estimates, confidence low**.
 
 | | Goes | We would write | It costs |
 |---|---|---|---|
-| **a. Scion whole, our pieces from outside** | 30,000 to 38,000 of about 57,000 lines: web UI, sessions, containers, much of the interfaces between them | 3,000 to 6,000: the orchestrator's rules over its API, tokens by role with their renewal, polling for events, the merge tool, images | **Docker inside, Claude's login outside, NetBird and AnyConnect**, the small root broker. Updates of a program that changes daily |
+| **a. Scion whole, our pieces from outside** | **29,000 to 36,000 of 53,000 lines**, [added up below](#sum) | 3,000 to 6,000: the orchestrator's rules over its API, tokens by role with their renewal, polling for events, the merge tool, images | **Docker inside, Claude's login outside, NetBird and AnyConnect**, the small root broker. Updates of a program that changes daily |
 | **b. Single parts** | Nothing | – | Its parts are Go and hang on the Hub and its database; none was found that is made to be used alone |
 | **c. Not at all** | Nothing | Nothing | Nothing |
+
+<a id="sum"></a>
+**How the lines of a. add up.** Wholly gone: web UI and command line 12,200, sandbox service and `src/orchestration` 8,300, Docker broker 3,300, `agents/` and agent service 3,100, `git-workspace` 900, `dev-server` and `vs-code` 800: **28,600**. Of the interfaces' 13,900 nothing at the lower end, half (7,000) at the upper: what stays (tokens, polling, orchestrator) is built on them. The share is a guess, the rest is counted.
 
 **How a. would be built** (**inference**). The lead gets the role `baseline`, which cannot start agents, and an MCP server of ours from its template. Our service holds a user's access token for the Hub, checks role and cap, starts the agents and gives each its GitHub token. That is today's orchestrator with another layer below it.
 Extension points it has: templates, harness-configs, scripts before the start, the REST API, webhooks as triggers, MCP servers. **Plugins are for message services alone**, and its [own MCP server](https://googlecloudplatform.github.io/scion/hosted/user/mcp-server/) reads and sends messages but starts nobody. What is missing in the wall cannot be added from outside: it takes a change in Scion.
@@ -173,15 +178,17 @@ So **a. takes away what works and leaves us what is hard.** The user's concern, 
 |---|---|
 | **Support** | "[Not an officially supported Google product](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/README.md#L175)"; "evolving rapidly", "APIs and configuration may change between releases" ([README](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/README.md#L96)) |
 | **People** | 10,067 of its 10,727 commits are by one author (GitHub's and git's count) |
-| **Pace** | About 2,000 commits in December; 233 in the four days since `v0.5.0`. Security fixes go to the newest release of a channel alone ([policy](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/.github/SECURITY.md)) |
+| **Pace** | About 2,000 commits in December. 417 since the commit tagged `v0.5.0`, of 24 December, 233 of them since that version was published on 28 December. Security fixes go to the newest release of a channel alone ([policy](https://github.com/GoogleCloudPlatform/scion/blob/ec47c7cbcaf4a7ceab95ca44012e54e1bc96c948/.github/SECURITY.md)) |
 | **Size** | 1.9 million lines of Go without tests and the generated database code, 0.5 million of TypeScript. Nobody here could mend it |
 | **Experiments** | Triggers, GitHub events, budgets, Docker Sandboxes: all alpha and off as shipped |
 | **Issues** | 51 open in Google's repository; the planning is in the author's fork, with [a public roadmap](https://github.com/orgs/scion-frontiers/projects/5/views/2) of 476 items |
 
+<a id="plans"></a>
 **What its plans say on our three points:**
 
 - **Login outside the agent:** [a credential proxy](https://github.com/ptone/scion/issues/493) is accepted, "nothing like it exists on main", "needs a design spike". On the roadmap as *Todo*.
-- **Docker inside:** no open item found. The Docker Sandboxes runtime [refuses it on purpose](https://googlecloudplatform.github.io/scion/local/docker-sandbox/).
+- **Docker inside: under way, not in the code.** In a contributor's fork an [open proposal](https://github.com/miller79/scion/issues/37) has the main author's word of 2026-11-21 for a first step: a runtime that the operator sets for Docker and Podman, which "unlocks Sysbox (`sysbox-runc`), gVisor (`runsc`), and Kata". Sysbox is what we use. The contributor's prototype goes on in [their fork](https://github.com/miller79/scion/pull/261), in place of [an earlier one](https://github.com/miller79/scion/pull/249). On Kubernetes, which they prefer, they report Docker working beside agents of an unmodified `v0.6.0-preview.1`, under gVisor.
+  A copy of the prototype in Google's repository ([5773](https://github.com/GoogleCloudPlatform/scion/issues/5773)) had only been opened in the wrong place. The Docker Sandboxes runtime [refuses Docker on purpose](https://googlecloudplatform.github.io/scion/local/docker-sandbox/).
 - **Rights at GitHub by role:** no item found, in either repository or on the roadmap. A search that finds nothing is no proof.
 
 <a id="corrections"></a>
@@ -214,7 +221,7 @@ Scion's contributor tried `sbx` v0.55.0 on a Mac and wrote down where it differs
 
 *Trade-off:* we go on keeping up a web UI and a session service that Scion has in a richer form, and that its author improves daily. That is the larger part of our code.
 
-**Look again when all three are there**, in a stable release and with plain Docker or Docker Sandboxes: rights at GitHub for each template or agent, with a reviewer who can approve; [the credential proxy](https://github.com/ptone/scion/issues/493); Docker for the agent. A glance at the release notes every few months is enough.
+**Look again when all three are there**, in a stable release and with plain Docker or Docker Sandboxes: rights at GitHub for each template or agent, with a reviewer who can approve; [the credential proxy](https://github.com/ptone/scion/issues/493); Docker for the agent, [the one nearest to coming](#plans). A glance at the release notes every few months is enough.
 
 **Its place among the steps** of the [index](../index.md#recommendation) and of [microvm](../../microvm/options.md): none of them changes. Docker Sandboxes (ASM-113, ASM-114) stays the first thing to try, for it takes the wall off us and leaves roles and orchestrator whole. That is the opposite of Scion, and nearer to what the user wants. Its PoC should know the six points above.
 

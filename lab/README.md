@@ -8,7 +8,7 @@ Up to 039 each experiment's number is the ID of the assumption it tests, ASM-nn 
 "networks only" verdict rests on), 039 from the session-cards research
 ([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–049, 065–072, 075 and 076 are from the compose-update research
 ([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine, 071 and 072 on stand-ins of GitHub; what they share is in
-[level2/](level2/README.md). 050–055 test OpenShell (see [openshell-vm](openshell-vm/README.md), below). 056–064, 073 and 074 are from the kvm-broker research, below. Of that research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+[level2/](level2/README.md). 050–055 test OpenShell (see [openshell-vm](openshell-vm/README.md), below). 056–064, 073 and 074 are from the kvm-broker research, below. Of the compose-update research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
 containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
 Playwright container with headless Chromium, Firefox and WebKit builds. Each

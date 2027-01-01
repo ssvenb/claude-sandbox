@@ -60,7 +60,7 @@ def test_VM_80_a_process_of_the_agents_left_in_the_vm_keeps_it(gcp):
 
 
 def test_VM_80_an_open_ssh_vm_connection_keeps_the_vm(gcp):
-    """VM-79, VM-80: an `ssh vm` connection open keeps the VM, however long; closed, 5 minutes on it goes."""
+    """VM-79, VM-80: an `ssh gcp` connection open keeps the VM, however long; closed, 5 minutes on it goes."""
     gcp.start()
     up(gcp)
     gcp.probe(0)
@@ -68,17 +68,17 @@ def test_VM_80_an_open_ssh_vm_connection_keeps_the_vm(gcp):
     def connections(n: int) -> bool:
         vm = gcp.status()["vm"]
         return bool(vm) and any("connection" in k.lower() and v == n for k, v in vm.items())
-    proxy = subprocess.Popen([sys.executable, str(REPO / "plugins/gcp-vm/bin/vm"), "proxy"], stdin=subprocess.PIPE,
+    proxy = subprocess.Popen([sys.executable, str(REPO / "plugins/gcp-vm/bin/gcp"), "proxy"], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, env=gcp.vm_env())
     try:
         assert gcp.until(lambda: connections(1), 10)
         gcp.later(400)
         time.sleep(12)
-        assert list(gcp.gce.instances) == [NAME], "deleted with `ssh vm` open"
+        assert list(gcp.gce.instances) == [NAME], "deleted with `ssh gcp` open"
     finally:
         proxy.stdin.close()
         proxy.wait(10)
-    # The broker counts it closed after `ssh vm` has ended: the 5 minutes run from then
+    # The broker counts it closed after `ssh gcp` has ended: the 5 minutes run from then
     assert gcp.until(lambda: connections(0), 10), "the closed connection still counts as open"
     gcp.later(301)
     assert gcp.until(lambda: gcp.gce.instances == {}, BEAT)
@@ -99,7 +99,7 @@ def test_VM_80_a_login_that_fails_counts_no_process(gcp):
 @pytest.mark.parametrize("what", ["STOPPING", "deleted"])
 def test_VM_126_a_vm_google_stopped_or_deleted_is_no_longer_the_runs(gcp, what):
     """VM-126: a login fails and Compute Engine has the VM stopping (deleted, where it still exists)
-    or gone: the broker no longer has it, and the next `vm up` creates a new one."""
+    or gone: the broker no longer has it, and the next `gcp up` creates a new one."""
     gcp.start()
     up(gcp)
     gcp.ssh_down()
@@ -237,7 +237,7 @@ def remove(gcp, *entries):
 
 def test_VM_84_a_resumed_run_keeps_its_running_vm_and_its_host_keys(gcp):
     """VM-84 (and SEC-71): the broker gone without deleting the VM, the run resumed: the VM is the
-    run's again, none is created, and `ssh vm` still takes its host key alone."""
+    run's again, none is created, and `ssh gcp` still takes its host key alone."""
     gcp.start()
     assert gcp.agent_init().code == 0
     up(gcp)
@@ -248,7 +248,7 @@ def test_VM_84_a_resumed_run_keeps_its_running_vm_and_its_host_keys(gcp):
     up(gcp)
     assert len(gcp.gce.inserts()) == 1
     assert gcp.agent_trusts(gcp.gce.hostkeys[0])[0]
-    assert not gcp.agent_trusts(gcp.public_key())[0], "`ssh vm` takes any host key"
+    assert not gcp.agent_trusts(gcp.public_key())[0], "`ssh gcp` takes any host key"
 
 
 def test_VM_84_a_resumed_runs_vm_that_is_not_running_is_deleted(gcp):
@@ -281,7 +281,7 @@ def test_VM_84_a_resumed_runs_vm_whose_host_keys_are_gone_is_deleted(gcp):
     before = keys(gcp)
     up(gcp)
     learnt = [k for k, data in keys(gcp).items() if before.get(k) != data]
-    assert learnt, f"VM-84: `vm up` kept no host keys among the run's entries: {sorted(gcp.entries())}"
+    assert learnt, f"VM-84: `gcp up` kept no host keys among the run's entries: {sorted(gcp.entries())}"
     gcp.kill_broker()
     remove(gcp, *learnt)
     gcp.start()
@@ -314,7 +314,7 @@ def test_VM_71_down_the_idle_watch_and_a_resumed_run_go_to_the_vms_zone(gcp):
 
 def test_VM_72_VM_102_the_web_ui_shows_the_vm_chip_while_the_broker_has_the_vm(gcp, sb, viewed):
     """VM-72: on the run's session while the broker has its VM, gone once it no longer has it (and
-    kept where `vm down` failed to delete it, VM-120); VM-102: it opens the VM in the Cloud console."""
+    kept where `gcp down` failed to delete it, VM-120); VM-102: it opens the VM in the Cloud console."""
     gcp.start()
     sb.config({"plugins": {"gcp-vm": {"enabled": True}}})
     assert viewed(**gcp.settings()).get("live", []) == []

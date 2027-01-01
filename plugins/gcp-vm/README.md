@@ -1,6 +1,6 @@
 # Google Cloud VM
 
-One Compute Engine VM per sandbox, with nested KVM, which the agent starts with a tool of its own (or `vm up`) and reaches with `ssh vm`.
+One Compute Engine VM per sandbox, with nested KVM, which the agent starts with a tool of its own (or `gcp up`) and reaches with `ssh gcp`.
 
 Its account, project, region and network are the project group's (the group's file), its size, image and briefing the project's, where it is switched on:
 
@@ -22,7 +22,7 @@ Its account, project, region and network are the project group's (the group's fi
 | `machineType`, `diskSizeGb`, `image` | the VM; a type with nested virtualization, not E2 or Arm |
 | `briefing` | what the agent is told about the VM besides |
 
-The VM is deleted on `vm down`, after 5 minutes with nothing connected and none of the agent's processes left in it, when the run ends, and by Google itself 5 hours after its start.
+The VM is deleted on `gcp down`, after 5 minutes with nothing connected and none of the agent's processes left in it, when the run ends, and by Google itself 5 hours after its start.
 What its broker did is in the run's log, `broker.log`.
 
 **Security.** The credentials that create VMs stay with a broker beside the sandbox and never enter the agent's container. What `vmAuth` names, the agent has: give it only what the VM needs.

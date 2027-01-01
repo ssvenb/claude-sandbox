@@ -775,7 +775,7 @@ def test_ssh_on_its_port_relays_to_the_vm_and_counts_the_connection(make, servin
     ask = serving(b)
     try:
         with ask({"op": "ssh", "secret": SECRET}) as c:
-            assert json.loads(c.makefile("rb").readline()) == {"error": "no-vm", "message": "this sandbox has no VM: run `vm up` first"}
+            assert json.loads(c.makefile("rb").readline()) == {"error": "no-vm", "message": "this sandbox has no VM: run `gcp up` first"}
         b.up()
         with ask({"op": "ssh", "secret": SECRET}) as c:
             f = c.makefile("rb")
@@ -794,7 +794,7 @@ def test_ssh_on_its_port_relays_to_the_vm_and_counts_the_connection(make, servin
 
 
 def test_relay_passes_a_half_close_on_and_still_carries_the_reply():
-    """The client's input ends (`ssh vm cmd < file`): the VM must still be able to answer."""
+    """The client's input ends (`ssh gcp cmd < file`): the VM must still be able to answer."""
     client, client_end = socket.socketpair()
     vm_end, vm = socket.socketpair()
     t = threading.Thread(target=broker.relay, args=(client_end, vm_end), daemon=True)
@@ -968,7 +968,7 @@ def test_a_resumed_runs_vm_without_its_host_keys_is_deleted(make, gce, tmp_path)
     assert again.vm is None and gce.instances == {}
 
 
-# --- VM-120: a delete that fails on `vm down` ------------------------------------------------
+# --- VM-120: a delete that fails on `gcp down` ------------------------------------------------
 
 def test_down_whose_delete_is_refused_keeps_the_vm_and_names_googles_error(make, gce):
     b = make()

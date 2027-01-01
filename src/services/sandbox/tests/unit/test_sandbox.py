@@ -50,7 +50,7 @@ class Attachment:
 class Service:
     """The daemon as a Carried has it: .calls, each operation of the port ((its name's end, fields)), `built` those of the old images. The image under the
     run's tag has the inputs .label; .old the images the sandbox's run built; .fails {operation: an exception, or a build's status}; .there the
-    container, as workload.inspect has it, None for none."""
+    container, as workload.inspect has it, None for none; .swept what had been asked each time the unused images of plugins were looked for."""
     known = {"projects": ["app"], "groups": ["team"]}
     log = get_logger("sandbox service")
     own = NS(network=lambda run, name: f"net-of-{name}")
@@ -61,7 +61,8 @@ class Service:
 
     def __init__(self):
         self.calls, self.label, self.old, self.fails, self.there, self.attachments = [], "", [], {}, None, []
-        self.stages, self.saved = threading.Event(), []
+        self.stages, self.saved, self.swept = threading.Event(), [], []
+        self.built = NS(sweep=lambda: self.swept.append(self.names()))
         self.stages.set()
 
     def staged_within(self, run, wait):
@@ -172,6 +173,15 @@ def ended(service, run, status=0, **how):
 
 
 # --- the image ------------------------------------------------------------------------------------------------
+
+def test_SBX_63_the_unused_images_of_plugins_are_looked_for_each_time_the_old_images_were_removed(service):
+    """As the session starts, before its container does, and as that has ended; also where the build failed."""
+    ended(service, a_run())
+    assert service.swept == [["inspect", "list", "build", "built"], ["inspect", "list", "build", "built", "run", "attach", "built"]]
+    service.swept, service.calls, service.there, service.fails = [], [], None, {"image.build": 3}
+    ended(service, a_run())
+    assert service.swept == [["inspect", "list", "build", "built"]]
+
 
 def test_the_image_is_built_and_the_container_started_from_it_detached(service):
     asked = ended(service, a_run(spec=["env:FROM_STAGE=1", "feature:tun", "secret:/x:sandbox/s"], build=["--build-arg", "MORE=1"]), tty=True)

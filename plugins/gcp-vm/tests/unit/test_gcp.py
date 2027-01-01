@@ -1,4 +1,4 @@
-"""plugins/gcp-vm/bin/vm and agent-init.sh: what the agent runs, and what its boot sets up."""
+"""plugins/gcp-vm/bin/gcp and agent-init.sh: what the agent runs, and what its boot sets up."""
 import json
 import os
 import socket
@@ -11,7 +11,7 @@ import pytest
 from acceptance.plugin_containers import names_env
 from support.harness import REPO, stage
 
-VM = REPO / "plugins/gcp-vm/bin/vm"
+VM = REPO / "plugins/gcp-vm/bin/gcp"
 PORT, SECRET = 7022, "5" * 64
 NOWHERE = "127.0.0.2"  # where nobody listens
 
@@ -79,12 +79,12 @@ def test_up_prints_the_vm(broker_there):
     assert broker_there.seen == [{"op": "up", "secret": SECRET}]  # SEC-115
 
 
-@pytest.mark.parametrize("error,code,hint", [("quota", 3, "poll `vm quota`"), ("capacity", 4, "no zone of the region has room"),
+@pytest.mark.parametrize("error,code,hint", [("quota", 3, "poll `gcp quota`"), ("capacity", 4, "no zone of the region has room"),
                                              ("gce", 1, "")])
 def test_up_exits_with_what_kept_it_from_a_vm(broker_there, error, code, hint):
     broker_there.answers["up"] = {"error": error, "message": "N2_CPUS is full"}
     done = vm(broker_there, "up")
-    assert done.returncode == code and b"vm: N2_CPUS is full" in done.stderr and hint.encode() in done.stderr
+    assert done.returncode == code and b"gcp: N2_CPUS is full" in done.stderr and hint.encode() in done.stderr
 
 
 @pytest.mark.parametrize("available,code", [(True, 0), (False, 3)])
@@ -101,7 +101,7 @@ def test_key_prints_the_key_alone(broker_there):
 def test_hostkeys_prints_known_hosts_lines_for_vm(broker_there):
     broker_there.answers["hostkeys"] = {"hostkeys": ["ssh-ed25519 AAAAed", "ecdsa-sha2-nistp256 AAAAec"]}
     done = vm(broker_there, "hostkeys")
-    assert done.returncode == 0 and done.stdout == b"vm ssh-ed25519 AAAAed\nvm ecdsa-sha2-nistp256 AAAAec\n"
+    assert done.returncode == 0 and done.stdout == b"gcp ssh-ed25519 AAAAed\ngcp ecdsa-sha2-nistp256 AAAAec\n"
     broker_there.answers["hostkeys"] = {"hostkeys": []}
     assert vm(broker_there, "hostkeys").stdout == b""
 
@@ -127,21 +127,21 @@ def test_proxy_relays_stdin_and_stdout_through_the_broker(broker_there):
 
 
 def test_proxy_without_a_vm_says_so(broker_there):
-    broker_there.answers["ssh"] = {"error": "no-vm", "message": "this sandbox has no VM: run `vm up` first"}
+    broker_there.answers["ssh"] = {"error": "no-vm", "message": "this sandbox has no VM: run `gcp up` first"}
     done = vm(broker_there, "proxy")
-    assert done.returncode == 1 and b"run `vm up` first" in done.stderr
+    assert done.returncode == 1 and b"run `gcp up` first" in done.stderr
 
 
 def test_an_unknown_command_prints_the_usage(broker_there):
     done = vm(broker_there, "rm")
-    assert done.returncode == 1 and b"vm up" in done.stderr and broker_there.seen == []
+    assert done.returncode == 1 and b"gcp up" in done.stderr and broker_there.seen == []
 
 
 def test_VM_122_no_broker_is_a_clear_error_that_names_its_address(short_tmp):
     env = container(short_tmp / "handed", NOWHERE)
     for names in (env["FAKE_CONTAINER_NAMES"], "another=127.0.0.1"):  # its container ended, or is gone, and its name with it
         done = subprocess.run([sys.executable, str(VM), "status"], capture_output=True, timeout=30, env={**env, "FAKE_CONTAINER_NAMES": names})
-        assert done.returncode == 1 and b"vm: the broker does not answer at gcp-vm:7022: " in done.stderr and b"Traceback" not in done.stderr
+        assert done.returncode == 1 and b"gcp: the broker does not answer at gcp-vm:7022: " in done.stderr and b"Traceback" not in done.stderr
     (short_tmp / "handed/plugin-gcp-vm").unlink()
     done = subprocess.run([sys.executable, str(VM), "status"], capture_output=True, timeout=30, env=env)
     assert done.returncode == 1 and b"no secret for the broker at gcp-vm:7022" in done.stderr and b"Traceback" not in done.stderr
@@ -164,10 +164,10 @@ def test_agent_stage_sets_up_ssh_vm_and_gives_the_agent_its_tools(sb, broker_the
     # VM-73: the key the broker hands over in /run/credentials while a VM exists; none copied to ~/.ssh.
     assert not (sb.home / ".ssh" / "gcp-vm").exists()
     conf = (sb.home / ".ssh" / "gcp-vm.conf").read_text()
-    assert f"ProxyCommand {REPO}/plugins/gcp-vm/bin/vm proxy" in conf and "IdentityFile /run/credentials/gcp-vm-agent-key\n" in conf
+    assert f"ProxyCommand {REPO}/plugins/gcp-vm/bin/gcp proxy" in conf and "IdentityFile /run/credentials/gcp-vm-agent-key\n" in conf
     assert "User agent" in conf
     # SEC-71: the VM's host keys, as the broker learnt them, and no other.
-    assert f"KnownHostsCommand {REPO}/plugins/gcp-vm/bin/vm hostkeys" in conf and "HostKeyAlias vm" in conf
+    assert f"KnownHostsCommand {REPO}/plugins/gcp-vm/bin/gcp hostkeys" in conf and "HostKeyAlias gcp" in conf and "Host gcp\n" in conf
     assert "StrictHostKeyChecking yes" in conf and "UserKnownHostsFile none" in conf
     assert "StrictHostKeyChecking no" not in conf and "/dev/null" not in conf
     assert (sb.home / ".ssh" / "config").read_text() == "Include gcp-vm.conf\n\nHost other\n  User me\n"
@@ -229,7 +229,7 @@ def test_the_agent_has_a_start_and_a_status_tool_that_say_what_the_vm_is(mcp, br
     assert [t["name"] for t in tools] == ["start", "status"]
     for tool in tools:
         text = tool["description"]
-        assert "n2-standard-8" in text and "`ssh vm`" in text and "5 minutes" in text and "5 hours" in text
+        assert "n2-standard-8" in text and "`ssh gcp`" in text and "5 minutes" in text and "5 hours" in text
         assert text.endswith("From the project: The Windows image is gs://images/win11.qcow2.")
     assert "returns at once" in tools[0]["description"]
 
@@ -246,7 +246,7 @@ def test_start_returns_at_once_and_status_says_when_the_vm_is_up(mcp, broker_the
     assert agent.call("start") == ("The VM is already starting: call status until it is up.", False)
     release.set()
     text, failed = agent.until("status", lambda t: "is up" in t)
-    assert not failed and text.startswith("The VM is up: `ssh vm` reaches it.") and "sandbox-vm-abc123" in text
+    assert not failed and text.startswith("The VM is up: `ssh gcp` reaches it.") and "sandbox-vm-abc123" in text
     assert agent.call("start")[0].startswith("The VM is already up")
     assert [r["op"] for r in broker_there.seen].count("up") == 1
 
@@ -277,7 +277,7 @@ def test_status_after_a_start_the_quota_refused_says_whether_there_is_room_now(m
     agent.call("start")
     text, failed = agent.until("status", lambda t: "failed" in t)
     assert not failed and text.startswith("The last start failed: N2_CPUS is full ") and says in text
-    assert "vm quota" not in text  # the CLI's advice is not the tools'
+    assert "gcp quota" not in text  # the CLI's advice is not the tools'
 
 
 def test_status_after_no_zone_had_room_says_to_start_again_later(mcp, broker_there):

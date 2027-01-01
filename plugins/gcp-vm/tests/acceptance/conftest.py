@@ -2,22 +2,22 @@
 the plugin's in a container of its own (SBX-38), which a stand-in Docker runs as a process of this machine
 (tests/acceptance/plugin_containers.py; in a real one: tests/real/acceptance/stack/test_stack_gcp_vm.py). It talks to a stand-in Compute Engine
 (../fake_gce.py's, with the VM's guest attributes, deletes Google holds back or refuses, and a Compute Engine that cannot be
-reached), logs in to the VM with a stand-in ssh that checks the VM's host key as OpenSSH would (fake_ssh.py), and relays `ssh vm`
+reached), logs in to the VM with a stand-in ssh that checks the VM's host key as OpenSSH would (fake_ssh.py), and relays `ssh gcp`
 to an echo server standing in for the VM's port 22. Its clock can be moved forward, as a host
 finds it after minutes went by (a sitecustomize on the broker's PYTHONPATH adds an offset to
 time.monotonic and time.time); with FAKE_HOST_NAME the broker's own machine has that name.
 
-What runs in the agent's container (`vm`, the tools' server, agent-init.sh) finds what that container has (SBX-39, VM-101): what the
+What runs in the agent's container (`gcp`, the tools' server, agent-init.sh) finds what that container has (SBX-39, VM-101): what the
 plugin's hook passed, the name `gcp-vm`, which leads to the broker's container, and in the directory SANDBOX_HANDED names, for which it
 looks at /run/claude-sandbox without it, the broker's secret as `plugin-gcp-vm`.
 
     gcp      gcp.start(**env): the run's host stage (gcp-vm on, settings() and env), its Stage; gcp.finish(stage): the run over, as
              its session's end has it: the broker told to end, then the exit hooks;
              gcp.broker(run_id): the broker's container; gcp.kill_broker(run_id): it and its session gone at once, as on a host's reboot
-             gcp.vm(*args): `vm` in the sandbox, done (gcp.vm_bg: running); gcp.gce: the project;
+             gcp.vm(*args): `gcp` in the sandbox, done (gcp.vm_bg: running); gcp.gce: the project;
              gcp.later(seconds): the broker's clock moved on; gcp.logins(): the broker's SSH logins;
              gcp.agent_init(): the container's agent stage; gcp.agent_trusts(key): whether the
-             agent's `ssh vm` takes that host key; gcp.until(cond): cond() once true, within seconds
+             agent's `ssh gcp` takes that host key; gcp.until(cond): cond() once true, within seconds
 """
 import contextlib
 import json
@@ -44,7 +44,7 @@ fake = load("plugins/gcp-vm/tests/fake_gce.py")
 fake_ssh = load("plugins/gcp-vm/tests/acceptance/fake_ssh.py")
 
 HERE = Path(__file__).resolve().parent
-VM = REPO / "plugins/gcp-vm/bin/vm"
+VM = REPO / "plugins/gcp-vm/bin/gcp"
 MCP_SERVER = REPO / "plugins/gcp-vm/bin/mcp-server"
 SA = "vms@p.iam.gserviceaccount.com"
 VM_SA = "reader@p.iam.gserviceaccount.com"
@@ -258,7 +258,7 @@ class Gcp:
         container = self.broker(run_id)
         folder = self.sb.tmp / f"agent-{run_id}"
         folder.mkdir(exist_ok=True)
-        if "secret" in (held := container.secret()):  # renamed into place: a `vm` that runs already reads the old one or the new one, never an empty one
+        if "secret" in (held := container.secret()):  # renamed into place: a `gcp` that runs already reads the old one or the new one, never an empty one
             fresh = self.sb.tmp / f"agent-{run_id}-{os.urandom(4).hex()}"
             fresh.write_text(held["secret"])
             fresh.chmod(0o600)
@@ -276,14 +276,14 @@ class Gcp:
                                 stderr=subprocess.PIPE, env=self.vm_env(run_id))
 
     def port_named(self, run_id="abc123") -> int:
-        """The port of the broker's address, as `vm` names it where nobody answers there (VM-122)."""
+        """The port of the broker's address, as `gcp` names it where nobody answers there (VM-122)."""
         said = self.vm("status", run_id=run_id, broker=False).stderr.decode()
         found = re.search(r"\bgcp-vm:(\d+)\b", said)
-        assert found, f"VM-122: vm does not name the broker's address, gcp-vm:<port>: {said}"
+        assert found, f"VM-122: gcp does not name the broker's address, gcp-vm:<port>: {said}"
         return int(found[1])
 
     def sent(self, *args, run_id="abc123") -> dict:
-        """The first request that `vm` sends the broker, a line of JSON, with the secret in it: taken by somebody in the broker's place."""
+        """The first request that `gcp` sends the broker, a line of JSON, with the secret in it: taken by somebody in the broker's place."""
         with socket.create_server((ELSEWHERE % os.urandom(1)[0], self.port_named(run_id))) as server:
             env = names_env(self.vm_env(run_id), gcp_vm=server.getsockname()[0])
             proc = subprocess.Popen([sys.executable, str(VM), *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
@@ -293,7 +293,7 @@ class Gcp:
                 line = conn.makefile("rb").readline()
             proc.wait(30)
         said = json.loads(line)
-        assert isinstance(said, dict), f"the check itself: vm {args} sends {line!r}"
+        assert isinstance(said, dict), f"the check itself: gcp {args} sends {line!r}"
         return said
 
     def status(self, run_id="abc123"):
@@ -351,11 +351,11 @@ class Gcp:
         return self.sb.sh(f". {REPO}/plugins/gcp-vm/agent-init.sh\necho \"$AGENT_MCP_SERVERS\"", **{**its, "PLUGIN_DIR": REPO / "plugins/gcp-vm", **env})
 
     def agent_trusts(self, key: str) -> tuple[bool, str]:
-        """Whether the agent's `ssh vm` (its ~/.ssh/config, as agent-init.sh left it) takes the host key."""
+        """Whether the agent's `ssh gcp` (its ~/.ssh/config, as agent-init.sh left it) takes the host key."""
         options: dict = {}
         home = str(self.agent_home)
-        fake_ssh.read_config(f"{home}/.ssh/config", "vm", options, home)
-        return fake_ssh.decide("vm", "22", options, home, key, options.get("user", ""), env=self.vm_env())
+        fake_ssh.read_config(f"{home}/.ssh/config", "gcp", options, home)
+        return fake_ssh.decide("gcp", "22", options, home, key, options.get("user", ""), env=self.vm_env())
 
 
 @pytest.fixture

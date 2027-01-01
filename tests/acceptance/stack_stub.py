@@ -175,11 +175,12 @@ class Stack:
             wanted = args.get("reference")
             return {"result": [i for i in self.images if (wanted is None or any(t in (wanted, _tagged(wanted)) or t.startswith(f"{wanted}:") for t in i["tags"]))
                                and (not args.get("built") or "claude-sandbox.inputs" in i["labels"])]}
-        if op == "image.remove":  # as Docker does: one in use stays
+        if op == "image.remove":  # as Docker does: one in use stays (RTM-20)
             used = {c["image"] for c in [*self.services.values(), *self.containers]}
             gone = [i["id"] for i in self.images if i["id"] in args["ids"] and i["id"] not in used]
             self.images = [i for i in self.images if i["id"] not in gone]
-            return {"result": {"removed": gone}}
+            kept = [i["id"] for i in self.images if i["id"] in args["ids"]]
+            return {"result": {"removed": gone, "kept": [{"id": i, "reason": f"conflict: unable to delete {i}: a container is using it"} for i in kept]}}
         if op == "image.build":
             with tarfile.open(fileobj=io.BytesIO(context), mode="r|*") as tar:
                 files = {m.name.removeprefix("./"): (tar.extractfile(m).read() if m.isfile() else None) for m in tar}

@@ -96,7 +96,7 @@ def test_VM_58_SBX_39_it_starts_the_runs_broker_as_a_process_of_its_own_that_ser
 
 
 def test_bin_vm_knows_the_brokers_address():
-    assert f'BROKER = ("gcp-vm", {plugin.PORT})' in (REPO / "plugins/gcp-vm/bin/vm").read_text()
+    assert f'BROKER = ("gcp-vm", {plugin.PORT})' in (REPO / "plugins/gcp-vm/bin/gcp").read_text()
 
 
 def test_the_settings_and_the_vms_own_service_account_go_to_the_broker(started, tmp_path):

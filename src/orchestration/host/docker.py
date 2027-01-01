@@ -784,8 +784,9 @@ class Adapter:
         return [{"id": i["id"], "names": i["tags"], "labels": i["labels"], "created": i["created"]}
                 for i in self._op("image.list", {"reference": given.get("name"), "built": given.get("built", False)})]
 
-    def image_remove(self, given: dict) -> list:
-        return self._op("image.remove", {"ids": given["ids"]})["removed"]
+    def image_remove(self, given: dict) -> dict:
+        said = self._op("image.remove", {"ids": given["ids"]})
+        return {"removed": said["removed"], "kept": said.get("kept", [])}  # a broker of before says none
 
     def runtime_info(self, given: dict) -> dict:
         said = self._op("host.info", {})

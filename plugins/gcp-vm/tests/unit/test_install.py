@@ -1,4 +1,4 @@
-"""plugins/gcp-vm/install.sh: a sandbox with the plugin has ssh, for `ssh vm`, and `vm` on its PATH."""
+"""plugins/gcp-vm/install.sh: a sandbox with the plugin has ssh, for `ssh gcp`, and `gcp` on its PATH."""
 import subprocess
 
 import pytest
@@ -16,6 +16,6 @@ def test_install_builds_in_ssh_unless_the_image_has_it_and_links_vm(tmp_path, ha
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     calls = log.read_text().splitlines()
-    assert calls[0] == "ln -sf /opt/plugins/gcp-vm/bin/vm /usr/local/bin/vm"
+    assert calls[0] == "ln -sf /opt/plugins/gcp-vm/bin/gcp /usr/local/bin/gcp"
     installed = "apt-get install -y --no-install-recommends openssh-client" in calls
     assert installed is not has_ssh

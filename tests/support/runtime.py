@@ -3,6 +3,7 @@ them, their ends the test's to say; volumes and secrets by the port itself, whic
 
     fake = Fake(service)           `service._ask` is the fake's from here on
     fake.workloads, .networks      {name: as workload.inspect answers it, and `asked`, the request}; {name: as network.list does}
+    fake.images                    {id: {"names", "labels"}} of image.list; image.build gives its name to one whose ID is made of the recipe, image.remove leaves one that a workload is of
     fake.asked                     every operation and its fields, in their order
     fake.fails[op] = message       that operation answers `failed` from then on (a function of its fields: where it returns a message)
     fake.add(name, **more)         a workload that somebody else started; fake.ends(name, status) one that ends; fake.log[name] what it printed
@@ -10,6 +11,7 @@ them, their ends the test's to say; volumes and secrets by the port itself, whic
     fake.up.clear()                the runtime does not answer, until fake.up.set()"""
 from __future__ import annotations
 
+import hashlib
 import itertools
 import queue
 import threading
@@ -67,7 +69,7 @@ class Fake:
         self.port, self.lock, self.ids = service._ask, threading.RLock(), itertools.count(1)
         self.workloads, self.networks, self.log, self.fails = {}, {}, {}, {}
         self.asked, self.watches = [], []
-        self.signalled, self.deaf = [], set()
+        self.signalled, self.deaf, self.images = [], set(), {}
         self.up = threading.Event()
         self.up.set()
         service._ask = self.ask
@@ -167,4 +169,23 @@ class Fake:
             return self.networks.pop(name, None) is not None
 
     def image_list(self, name=None, built=None):
-        return []
+        with self.lock:
+            return [{"id": i, "names": list(its["names"]), "labels": dict(its["labels"]), "created": "now"} for i, its in self.images.items()
+                    if (name is None or any(n == name or n.startswith(f"{name}:") for n in its["names"])) and (not built or "claude-sandbox.inputs" in its["labels"])]
+
+    def image_build(self, name, recipe, labels=None, **_):
+        with self.lock:
+            full, its = name if ":" in name else f"{name}:latest", "sha256:" + hashlib.sha256(recipe.encode()).hexdigest()
+            for other in self.images.values():
+                other["names"] = [n for n in other["names"] if n != full]
+            made = self.images.setdefault(its, {"names": [], "labels": dict(labels or {})})
+            made["names"].append(full)
+            return {"exit": 0, "output": ""}
+
+    def image_remove(self, ids):
+        with self.lock:
+            used = {w["image"] for w in self.workloads.values()}
+            gone = [i for i in ids if i in self.images and i not in used]
+            for i in gone:
+                del self.images[i]
+            return {"removed": gone, "kept": [{"id": i, "reason": f"conflict: a container uses {i}"} for i in ids if i in self.images]}

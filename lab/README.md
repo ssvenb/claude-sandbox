@@ -6,9 +6,9 @@ Here each experiment's number is the ID of the assumption it tests, ASM-nn of
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
 "networks only" verdict rests on), 039 from the session-cards research
-([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–051 and 065–072 are from the compose-update research
+([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–049, 065–072, 075 and 076 are from the compose-update research
 ([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine, 071 and 072 on stand-ins of GitHub; what they share is in
-[level2/](level2/README.md). The numbers between are other branches'. Of that research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+[level2/](level2/README.md). 050–055 test OpenShell (see [openshell-vm](openshell-vm/README.md), below). The numbers missing between are other branches'. Of that research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
 containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
 Playwright container with headless Chromium, Firefox and WebKit builds. Each
@@ -65,8 +65,13 @@ README says what that limits, and where a verdict needs a real host, the command
 | [047-docker-restart-sysbox](047-docker-restart-sysbox/README.md) | ASM-59 | Sysbox installs in between, and the stack comes back from a snapshot | confirmed | 2026-12-30 |
 | [048-network-gone](048-network-gone/README.md) | ASM-60 | a run that ends while a container is stopped leaves none that `up` cannot start | confirmed | 2026-12-30 |
 | [049-wait-one-shot](049-wait-one-shot/README.md) | docker/compose#14523 | `up --wait` beside a one-shot container needs Compose 5.8.1, not 5.7.1 | refuted (5.7.1 is enough) | 2026-12-30 |
-| [050-main-tag](050-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
-| [051-web-server-last](051-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |
+| [050-open-internet-proxy](050-open-internet-proxy/README.md) | ASM-79 | OpenShell: open internet by a proxy of ours as one `tcp` host (needs `tls: skip`), GitHub and a model host by its own rules and placeholders | inconclusive (all but `gh api user` and a private clone, which need a user's token) | 2026-12-30 |
+| [051-docker-beside-sandbox](051-docker-beside-sandbox/README.md) | ASM-73 | OpenShell: Docker's client in the sandbox against `dockerd` in a Sysbox container: attach, exec, build, port, bind mount | confirmed | 2026-12-30 |
+| [052-gateway-restarts](052-gateway-restarts/README.md) | ASM-72 | OpenShell: sandboxes back with their files after a planned restart, and after a kill by stop and start | confirmed | 2026-12-30 |
+| [053a-claude-through-our-proxy](053a-claude-through-our-proxy/README.md) | ASM-75 | OpenShell: Claude Code on a subscription through our credential proxy | inconclusive (all but the real login works) | 2026-12-30 |
+| [053b-claude-by-placeholder](053b-claude-by-placeholder/README.md) | ASM-47 | OpenShell: Claude Code with a placeholder as its subscription token | inconclusive (all but the real token works) | 2026-12-30 |
+| [054-vpn-by-policy](054-vpn-by-policy/README.md) | ASM-82 | OpenShell: one VPN for the gateway, who may use it by policy (names need a supervisor image of ours) | confirmed | 2026-12-30 |
+| [055-gateway-without-socket](055-gateway-without-socket/README.md) | ASM-71 | OpenShell: the gateway without Docker's socket, the stock driver in a container of its own | confirmed | 2026-12-30 |
 | [065-bugfix-update](065-bugfix-update/README.md) | ASM-100 | a bugfix arrives by the plain `docker compose up -d` under the moved tag `X.Y`, a run going on | confirmed | 2026-12-30 |
 | [066-minor-update](066-minor-update/README.md) | ASM-94 | a minor arrives by the new archive's `install-host.sh` alone, all containers anew, a run going on | confirmed | 2026-12-30 |
 | [067-no-older-image](067-no-older-image/README.md) | ASM-95 | no older image comes back by `install.sh`, an older folder's too, or by a new run | confirmed (an older folder's `install.sh` gives wrong advice where the template's version differs) | 2026-12-30 |
@@ -75,3 +80,7 @@ README says what that limits, and where a verdict needs a real host, the command
 | [070-bugfix-on-older-host](070-bugfix-on-older-host/README.md) | ASM-102 | the real images of a later push run on the older host's part | confirmed (one pair of commits) | 2026-12-30 |
 | [071-version-program](071-version-program/README.md) | ASM-101 | CI's program gives the right versions, also after a cut at each step | confirmed (GitHub a stand-in) | 2026-12-30 |
 | [072-weekly-older-inputs](072-weekly-older-inputs/README.md) | ASM-98 | with one condition more the weekly build leaves no image of older inputs | confirmed (docker and gh stand-ins) | 2026-12-30 |
+| [075-main-tag](075-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
+| [076-web-server-last](076-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |
+
+[openshell-vm](openshell-vm/README.md) is no experiment but the virtual machine that 050 to 055 ran in: OpenShell does not run inside a Sysbox container. From 050 on the number is no longer the assumption's.

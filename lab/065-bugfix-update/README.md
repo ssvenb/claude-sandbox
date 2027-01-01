@@ -14,7 +14,7 @@ Source: [ASM-100](../../research/assumptions.md), page
 
 ## Hypothesis
 
-`pull_policy: always` has the plain command look at the moved tag, and Compose compares images by ID, so what lab/050 showed of `main` with `--pull always` holds. Docker's restart and a boot go by the containers there are.
+`pull_policy: always` has the plain command look at the moved tag, and Compose compares images by ID, so what lab/075 showed of `main` with `--pull always` holds. Docker's restart and a boot go by the containers there are.
 
 ## Criteria
 

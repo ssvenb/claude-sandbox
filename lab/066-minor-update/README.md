@@ -65,7 +65,7 @@ Confirmed, point 2 of the task with it.
 
 - A stand-in host ([../level2](../level2/README.md)), not a real machine; the lab's registry, not ghcr.io, and the lab's hand in place of CI's.
 - The product's decided form is the lab's patch, not the product's code. The agent's image that a run builds is a small one that counts and answers.
-- The `docker-init` fault of [050](../050-main-tag/README.md) did not come here. It came once in [070](../070-bugfix-on-older-host/README.md#docker-init), which says what helps. A minor makes all containers anew, so it is where the fault has the most chances.
+- The `docker-init` fault of [075](../075-main-tag/README.md) did not come here. It came once in [070](../070-bugfix-on-older-host/README.md#docker-init), which says what helps. A minor makes all containers anew, so it is where the fault has the most chances.
 - A minor that takes a container away was not run. The lab's `install-host.sh` says `--remove-orphans`, without which Compose leaves such a container running (inference). The plain command does not say it, and need not: a bugfix has no new file.
 
 ## What it needs in the product

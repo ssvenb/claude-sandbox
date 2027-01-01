@@ -11,8 +11,8 @@ lab.log_to(Path(__file__).with_name("results") / "run.log")
 VPN, WEB = "10.99.99.9", "web-server"
 COMES, GOES = f"ip addr add {VPN}/32 dev lo", f"ip addr del {VPN}/32 dev lo"
 ok = {}
-move_all("t051")
-h = TagHost("051", "t051", web={"address": VPN, "port": 8787})
+move_all("t076")
+h = TagHost("076", "t076", web={"address": VPN, "port": 8787})
 say(h.sh("grep -n -A2 '^  web-server:' /etc/claude-sandbox/stack.yml"))
 
 
@@ -60,7 +60,7 @@ with_it("first start", "1. a first start")
 for n in (1, 2, 3):  # an order that only happens to hold would show
     h.sh(GOES)
     for image in ("services", WEB):
-        move("t051", image, f"release {n}")
+        move("t076", image, f"release {n}")
     without("update", f"2.{n} an update of `services` and `web-server`")
     if n == 1:
         before = h.ids()
@@ -70,7 +70,7 @@ for n in (1, 2, 3):  # an order that only happens to hold would show
     with_it("update", f"2.{n} an update")
 
 h.sh(GOES)
-move("t051", "drivers", "release 4")
+move("t076", "drivers", "release 4")
 was = h.ids()[WEB]
 t, status, said = h.command()
 say(f"\n=== 3. the address goes while the web server runs, and an update that does not change its image: exit {status}, all healthy {h.healthy()} s later")
@@ -93,8 +93,8 @@ h.sh(GOES)
 with_it("boot", "4. after the boot")
 
 say("\n=== 5. the port taken by another program: the same place, another error")
-move("t051", "services", "release 5")
-move("t051", WEB, "release 5")
+move("t076", "services", "release 5")
+move("t076", WEB, "release 5")
 h.sh("docker rm -f claude-sandbox-web-server-1; nohup setsid python3 -m http.server 8787 --bind " + VPN + " >/dev/null 2>&1 & sleep 1")
 t, status, said = h.command()
 say(f"    exit {status}\n{last_lines(said, 1)}\n    the other 11 healthy {rest_healthy()} s later; the web server: {h.states().get(WEB)}")

@@ -1,4 +1,4 @@
-# What 040 to 051 and 065 to 070 share: a stand-in host with the stack on it, the level-2 way
+# What 040 to 049, 065 to 070, 075 and 076 share: a stand-in host with the stack on it, the level-2 way
 
 No experiment of its own. It lies here once, since ten copies of it would be the larger part of those experiments. The standard library of Python 3.13 and Docker are all it
 needs; it imports nothing of the product, and runs what of it is to be tested (the two installers, the broker, the images) as it is.
@@ -12,7 +12,7 @@ needs; it imports nothing of the product, and runs what of it is to be tested (t
 | [patch_product.py](patch_product.py) | what of the product is another at level 2, in the host's copy alone: 2 places of `install-host.sh` and the broker's code |
 | [units.py](units.py) | the listing of every unit and unit file of ours |
 | [lab.py](lab.py) | the harness: hosts, the command, a run whose agent answers and counts |
-| [tags.py](tags.py) | for 050 and 051, the path that was decided after 040 to 049: the file on disk, the images by the moving tag `main`, nothing published, no loop for a late address |
+| [tags.py](tags.py) | for 075 and 076, the path that was decided after 040 to 049: the file on disk, the images by the moving tag `main`, nothing published, no loop for a late address |
 | [decided.py](decided.py) | for 065 to 071, the product in the form decided last, made in a copy of a commit's tree: versions, mounts from disk, `install-host.sh` that brings the stack up, no unit. It says in its head what it changes |
 | [versions.py](versions.py) | for 065 to 070, releases `X.Y.Z` of that, hosts that install them by the product's own two installers, `run.sh` on a terminal as the open run, and what was down for how long |
 

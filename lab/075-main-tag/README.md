@@ -3,7 +3,7 @@ tests: [ASM-81]
 verdict: confirmed
 ---
 
-# 050: the images by one moving tag, `main`, and `up -d --pull always`
+# 075: the images by one moving tag, `main`, and `up -d --pull always`
 
 ## Assumption
 
@@ -32,6 +32,7 @@ Half a day for all parts.
 ## How to run
 
 `./run.sh` (about 20 minutes, at most four stand-in hosts at a time), or `./run.sh PART...`. A part is a function of [run.py](run.py) with a log of its own in [results](results).
+The experiment ran under the number 050, which its raw logs still have in the stand-in registry's names (`t050update`, `t050away`); [run.py](run.py) now makes `t075…`.
 Versions and the host: [../level2](../level2/README.md); the tag and the file on disk: [tags.py](../level2/tags.py).
 
 ## Results
@@ -118,7 +119,7 @@ Lines counted at `3fe72bbc`; what comes is an estimate. **The decided path again
 | Goes: the broker's loop, `follow_stack` and its thread (12); the sysctl's file, counted as coming (3) | −15 |
 | Goes: the three commands that fetch an archive in the web UI's General (`NEWEST`), for the one command | −2 |
 | Comes: each image's name with registry and tag for an archive, its bare name for a clone; a clone told by another sign | +8 |
-| Comes: the web server last ([051](../051-web-server-last/README.md)) | +4 |
+| Comes: the web server last ([076](../076-web-server-last/README.md)) | +4 |
 | **The decided path, nothing done about (f)** | **about −200** |
 | With the check in the image: the version in the file (2), the comparison in `Service.main` (6), a test that the two numbers agree (10) | +18 |
 | **The decided path with that check** | **about −180** |

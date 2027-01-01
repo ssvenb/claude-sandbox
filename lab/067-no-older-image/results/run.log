@@ -65,7 +65,7 @@ PASS  a new run: its containers' images: {'claude-sandbox-run-0428e9f7': '0.2.0'
   => ONLY THE BROKER'S TWO
 PASS  no unit of ours but the broker's two
 
-=== a driver left out, which the web server's container waits for otherwise (lab/051)
+=== a driver left out, which the web server's container waits for otherwise (lab/076)
 PASS  install.sh --skip orchestrator: exit 0; 11 containers
 PASS  the command then: exit 0, nothing touched, none brought back
 PASS  and without the flag it is there again

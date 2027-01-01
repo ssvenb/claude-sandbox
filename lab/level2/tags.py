@@ -1,4 +1,4 @@
-"""What 050 and 051 share besides lab.py: the decided path (mounts from disk, the compose file on disk, the images by ONE moving tag, `main`).
+"""What 075 and 076 share besides lab.py: the decided path (mounts from disk, the compose file on disk, the images by ONE moving tag, `main`).
 
     move(owner, image, label, files)  CI's part: `main` of registry.lab/<owner>/<image> moved to another image: the real one with a label's file more and `files` {path in it: text} in place of its own
     file_of(owner, last, edits)       the compose file as install-host.sh would write it, images by their tag; last: how the web server's container waits for all others (None: not at all)

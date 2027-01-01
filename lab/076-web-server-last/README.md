@@ -3,7 +3,7 @@ tests: [ASM-80]
 verdict: confirmed
 ---
 
-# 051: the web server's container starts last, and the command is run again once its address is there
+# 076: the web server's container starts last, and the command is run again once its address is there
 
 ## Assumption
 
@@ -63,4 +63,4 @@ Lines counted at `3fe72bbc`; what comes is an estimate.
 | Goes | the broker's loop: `follow_stack` and its thread | 12 |
 | Comes | the published container's `depends_on`: every other container that this installation has, written where its port is today (`with_options`). Not in `drivers/web/driver.json`: a driver would name another's containers | about 4 |
 
-The dependency is to be the plain one (`service_started`). With `service_healthy` a stack that is partly down can block its own start: [050](../050-main-tag/README.md), part `waits`.
+The dependency is to be the plain one (`service_started`). With `service_healthy` a stack that is partly down can block its own start: [075](../075-main-tag/README.md), part `waits`.

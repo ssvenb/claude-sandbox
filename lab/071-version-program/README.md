@@ -46,7 +46,7 @@ Stand-ins: `gh`, and the images, which are manifests with the digest of their in
 - **`--no-renames`** for `git diff`. By default git names a moved file by its new place alone, and a contract moved out of the list would go out as a bugfix.
 - **The archive is compared by what it holds at both commits**, not by the changed paths: a manifest that is deleted is in no list of today's files.
 
-**Seen, and left as it is:** a minor cut short between its GitHub release and its tag `X.Y` leaves an archive whose tag is not there (one of the four, or all) until the next run of CI. `install-host.sh` then warns with Docker's `not found`, and what ran goes on (inference, from [050](../050-main-tag/README.md) (d)). Running the failed job again repairs it.
+**Seen, and left as it is:** a minor cut short between its GitHub release and its tag `X.Y` leaves an archive whose tag is not there (one of the four, or all) until the next run of CI. `install-host.sh` then warns with Docker's `not found`, and what ran goes on (inference, from [075](../075-main-tag/README.md) (d)). Running the failed job again repairs it.
 
 ## Verdict
 

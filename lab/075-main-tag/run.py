@@ -12,7 +12,7 @@ from lab import CHECKOUT, COMMAND, ROOT, Host, Session, enter, say, verdict
 from tags import OF, TagHost, last_lines, move, move_all
 
 PART = sys.argv[1]
-OWNER = f"t050{PART}"
+OWNER = f"t075{PART}"
 ok = {}
 
 
@@ -21,7 +21,7 @@ def held(part, good, text):
 
 
 def begun(**more):
-    h = TagHost(f"050-{PART}", OWNER, **more)
+    h = TagHost(f"075-{PART}", OWNER, **more)
     t, status, said = h.command()
     done = h.healthy(60)
     say(f"=== a machine without an image, `{COMMAND} --pull always`: exit {status}, {t:.0f} s, all {len(h.ids())} healthy {done} s later")
@@ -124,7 +124,7 @@ def away():
 def install():
     """(e): the real install.sh, on today's installation from an archive"""
     move_all(OWNER, "new")
-    h = Host(f"050-{PART}")
+    h = Host(f"075-{PART}")
     lab.today(h)
     now = lambda: TagHost.images(h)  # noqa: E731
     names = " ".join(f"claude-sandbox-{i}" for i in tags.SHORT)
@@ -346,7 +346,7 @@ def control():
 
 def ghcr():
     """The real registry, its real tag `main`, no login"""
-    h = TagHost(f"050-{PART}", "ssvenb", registry="ghcr.io")
+    h = TagHost(f"075-{PART}", "ssvenb", registry="ghcr.io")
     t, status, said = h.command()
     done = h.healthy(60)
     say(f"=== ghcr.io/ssvenb/…:main, no login on the machine: exit {status} after {t:.0f} s, all {len(h.ids())} healthy {done} s later\n" + h.sh("docker images --digests --format '{{.Repository}}:{{.Tag}} {{.Digest}}'"))

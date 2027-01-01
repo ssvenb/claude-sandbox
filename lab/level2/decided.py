@@ -166,7 +166,7 @@ change("src/broker/stack.py",
 '''),
        ('values = {**dict(zip(OURS, (str(int(uid)), str(int(gid)), ",".join(beside)))),', 'values = {**dict(zip(OURS, (str(int(uid)), str(int(gid)), ",".join(beside)))), "PULL": "always" if version else "never",'),
        ('            is_ = {"image": image, **({"environment"', '            is_ = {"image": image, **({"pull_policy": "missing"} if "@" in image else {}), **({"environment"'),
-       # the web server last: once each other that this installation has is started. Here and not in the file, since Compose refuses a list with one that --skip leaves out (lab/051)
+       # the web server last: once each other that this installation has is started. Here and not in the file, since Compose refuses a list with one that --skip leaves out (lab/076)
        ('            more[front] = {"networks": {at["network"] if "sign_in" in its else shown["network"]: {}}}\n',
         '            more[front] = {"networks": {at["network"] if "sign_in" in its else shown["network"]: {}},\n'
         '                           "depends_on": {n: {"condition": "service_started"} for n in services if n not in (front, at["container"], *more)} | {asks: {"condition": "service_started"}}}\n'),

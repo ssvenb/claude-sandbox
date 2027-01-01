@@ -47,7 +47,7 @@ say(f"\n=== after a minor: install-host.sh of 0.2.0: exit {status}, healthy {h.h
 release(OWNER, "0.2.1", every("0.2.1"))
 looked("after a minor", ("0.2.0", "0.1.1"), "0.2.0")
 
-say("\n=== a driver left out, which the web server's container waits for otherwise (lab/051)")
+say("\n=== a driver left out, which the web server's container waits for otherwise (lab/076)")
 s, status, said = h.user("0.2.0", "--skip", "orchestrator")
 held("--skip", status == 0 and h.healthy() is not None and "orchestrator" not in h.ids() and len(h.ids()) == 11, f"install.sh --skip orchestrator: exit {status}; {len(h.ids())} containers" + ("" if status == 0 else "\n" + last_lines(said)))
 before = h.ids()

@@ -14,7 +14,7 @@ Source: [ASM-95](../../research/assumptions.md), page
 
 ## Hypothesis
 
-What brought them back in lab/050 (e) was the archive's list of digests. With none handed over, `install.sh` of whatever folder only says options, and the images are the file's.
+What brought them back in lab/075 (e) was the archive's list of digests. With none handed over, `install.sh` of whatever folder only says options, and the images are the file's.
 
 ## Criteria
 
@@ -43,7 +43,7 @@ Each time a newer bugfix with four other images is in the registry and not fetch
 
 - The option takes effect each time: the web UI answers at the new port.
 - **A new run** after each: its own container and its executor are of the image that `jobs` runs, not an older and not a newer one.
-- **`--skip orchestrator`:** 11 containers, and the plain command does not bring it back. The web server's list of whom it waits for has to be among the options for that, not in the file ([051](../051-web-server-last/README.md)).
+- **`--skip orchestrator`:** 11 containers, and the plain command does not bring it back. The web server's list of whom it waits for has to be among the options for that, not in the file ([076](../076-web-server-last/README.md)).
 - **Units** after each: the broker's two alone.
 
 **Where a minor counts the template's version up** (`x-claude-sandbox-version`, STK-09), `install.sh` of an older folder refuses and touches nothing. **What it then advises is wrong:** to run the *older* folder's `install-host.sh`, which would bring the older minor back ([066](../066-minor-update/README.md)).
@@ -64,5 +64,5 @@ Confirmed, point 3 of the task with it.
 
 ## What it needs in the product
 
-- As [050](../050-main-tag/README.md) (e) had it, and enough: no digests handed over (−12 +1 in `src/orchestration/host/stack.py`), a clone told by the missing file with the version (−1 +1), `--pull missing` in `stack.py`, the runs' image from the `jobs` container (−2 +2 in the broker).
+- As [075](../075-main-tag/README.md) (e) had it, and enough: no digests handed over (−12 +1 in `src/orchestration/host/stack.py`), a clone told by the missing file with the version (−1 +1), `--pull missing` in `stack.py`, the runs' image from the `jobs` container (−2 +2 in the broker).
 - **For the user's decision, the wrong advice.** Simplest (inference): leave the version check to clones, as [page 10](../../research/compose-update/findings/10-interfaces.md) says it is needed there alone; an archive's older `install.sh` then works as in the table. Or a sentence that says "the newest archive" (0 lines more). A comparison of the versions would be logic that nothing else needs.

@@ -7,6 +7,8 @@ Docker daemon runs; the agent has the client. We ran nothing.
 
 ## Verdict
 
+**Since 2027-01-01**, if OpenShell is adopted: no sidecar, [Docker through the broker](17-docker-broker.md).
+
 **The idea holds, and is worth doing without OpenShell.** The agent's container then needs no Sysbox, no root and no `docker` group. In our own architecture it is
 simple. Through OpenShell it should work too, but published ports need a list, and the daemon needs a guarded way out that OpenShell does not give it.
 **One condition: the agent's container must run with `no-new-privileges`**, or the change makes things worse ([why](#a-trap)).

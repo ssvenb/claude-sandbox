@@ -4,6 +4,8 @@
 
 Of 2026-12-30. Worked out by the user with the lead. **Not a decision to adopt OpenShell:** that is still open ([options](../options.md)). Names in brackets are rows of [sources.md](../sources.md).
 
+**Since 2027-01-01** the user has decided more about it, and some of the below is replaced, the Docker sidecar above all: [15](15-levels.md).
+
 - **Decided by the user:** the web server, each driver and each service have a container of their own. The CLI is the exception; it stays a program on the host.
 - **Proposed by the lead, not decided, not tested:** everything else below, that is
   - the colours: what is OpenShell's, what is built on it and kept up by us, what is ours;
@@ -148,6 +150,8 @@ What the layout means for plugins and agents: [14](14-plugin-agent-interfaces.md
 **ASM-99** tests it. It needs a test App's key.
 
 ## A gap: the Docker sidecar's own way out
+
+**A way to close it** was found on 2027-01-01: [no network at all](17-docker-broker.md#no-network), ASM-106.
 
 OpenShell's policies hold for the sandbox, **not for the sidecar**, which has a network of its own. Without a restriction of ours a test container reaches what the agent's policy forbids, and the agent controls the test containers. What limits the damage
 (**inference**, high): the sidecar has no token, and our VPN proxy refuses it without the login. What does not: the local network, the host's published ports and any host that a policy was to keep from the agent. A rule of ours on

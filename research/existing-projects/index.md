@@ -2,7 +2,7 @@
 
 # Could an existing project replace what we wrote ourselves?
 
-Analysis of 2026-12-29, with follow-ups of 2026-12-30. [Plan](plan.md) · [OpenShell](findings/01-openshell.md) · [Our parts against it](findings/02-mapping.md) ·
+Analysis of 2026-12-29, with follow-ups of 2026-12-30 and 2027-01-01. [Plan](plan.md) · [OpenShell](findings/01-openshell.md) · [Our parts against it](findings/02-mapping.md) ·
 [The others](findings/03-others.md) · [What adopting would mean](findings/04-adopting.md) · [The simpler target](findings/05-simpler-target.md) ·
 [Options](options.md) · [Sources](sources.md)
 
@@ -13,6 +13,9 @@ After the user's answers: [the answers and what they change](findings/10-users-a
 [towards a PoC of OpenShell, and its results](findings/12-poc-openshell.md) · [the container layout, if it is adopted](findings/13-container-layout.md) ·
 [plugins and agents then, a proposal](findings/14-plugin-agent-interfaces.md)
 
+The user's design of 2027-01-01, if it is adopted: [a container for each part, on three levels](findings/15-levels.md) · [KVM, networks and connections of a sandbox](findings/16-sandbox-limits.md) ·
+[Docker through the broker](findings/17-docker-broker.md) · [a VPN for each credential](findings/18-vpn-per-credential.md)
+
 ## Answer
 
 **Not yet, but possible.** The [PoC of OpenShell](findings/12-poc-openshell.md#results) refuted nothing. Docker, restarts and the VPN by policy work; open internet and Claude's subscription work as far as they could be tried.
@@ -20,6 +23,9 @@ After the user's answers: [the answers and what they change](findings/10-users-a
 - **Recommendation:** build first what both ways need, close [four small gaps](options.md#still-to-be-shown-smallest-step-first), then bring OpenShell in beside today's way for one project group, and only then decide.
 - **It would not save much code:** by our estimate (inference, medium) under a tenth of ours, with work for each of its weekly releases. What it saves is keeping up the wall around the agent ourselves ([costs](options.md#what-a-costs)).
 - **It cannot run in our own sandboxes** (Sysbox); work on it needs a virtual machine.
+
+**The user's design of 2027-01-01** ([15](findings/15-levels.md)) **holds by the sources; nothing of it is tested.** KVM can be had in a sandbox by a detour. The agent's Docker can be put under the agent's policy by taking its network away. OpenShell joins no two sandboxes, but unix sockets in a shared volume should. Each restart of the gateway
+ends the local VM.
 
 **Without OpenShell: keep our architecture, move Docker, the VPN and the GitHub token out of the agent's container, and let trusted code share containers.**
 
@@ -47,9 +53,11 @@ Six were answered on 2026-12-30 ([answers](findings/10-users-answers.md#the-answ
 | 4 | Can you give a GitHub token of a user that can read one private repository, and a token of `claude setup-token`, for two more runs of the PoC? | ASM-79 and ASM-47, two of the four gaps |
 | 5 | What should become less: the keeping up of the wall around the agent and its credentials (A takes that off us), or code of our own (A saves little; sharing trusted containers saves some, not measured)? | Which option serves your aim better |
 
+The design of 2027-01-01 adds five of its own: [page 15](findings/15-levels.md#questions).
+
 ## What we could not find out
 
-- Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 and ASM-82 to ASM-84 and ASM-99.
+- Whether any of it works as documented: only OpenShell was tried. What a PoC would test, and [in which order](options.md#assumptions-for-a-poc), is ASM-45 to ASM-53 and ASM-66 to ASM-79 ASM-82 to ASM-84, ASM-99 and ASM-104 to ASM-110.
 - When OpenShell will allow any public host (#3856) or fix a crashed gateway (#4910); neither has a date.
 - Whether an ordinary container can join the network of a Sysbox one (ASM-66). If not, test containers are at `docker:<port>`, not at `localhost`.
 - Whether Docker Sandboxes' licence allows use inside another product; its text was not examined.

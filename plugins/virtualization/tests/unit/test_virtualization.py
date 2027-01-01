@@ -1,18 +1,21 @@
-"""plugins/virtualization: Docker under Sysbox and the host's KVM, what the build and the boot get."""
+"""plugins/virtualization: Docker under Sysbox and the VMs on the host's KVM: what the build and the boot get, and how the host stage starts the KVM broker, over a stand-in for the services. The broker itself: test_broker.py."""
+import json
 import os
+import re
+import subprocess
+import threading
+import types
 
 import pytest
 from support.harness import REPO, load, stage
+from support.poll import until
+
+from services.sandbox.host import reach
 
 
 def test_virtualization_off_builds_in_neither(sb):
     run = sb.plugin("virtualization").ok()
     assert run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "0"} and run.spec == []
-
-
-def test_virtualization_tells_the_agent_about_kvm_only_with_it_on(sb):
-    assert "KVM is available" not in stage(sb, "virtualization").prompt
-    assert "KVM is available" in stage(sb, "virtualization", VIRTUALIZATION_KVM="1").prompt
 
 
 def test_virtualization_is_the_projects_setting(sb):
@@ -36,28 +39,25 @@ def test_virtualization_docker_needs_sysbox(sb, fails):
     sb.plugin("virtualization", VIRTUALIZATION_DOCKER="1").dies("needs the Sysbox runtime")
 
 
-@pytest.mark.skipif(not os.path.exists("/dev/kvm"), reason="no /dev/kvm on this host")
-def test_virtualization_kvm_passes_the_device(sb):
-    run = sb.plugin("virtualization", VIRTUALIZATION_KVM="1").ok()
-    assert "feature:kvm" in run.spec and run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "1"}
-    assert run.env["KVM_DEVICE_GID"] == str(os.stat("/dev/kvm").st_gid)
-
-
-@pytest.mark.skipif(os.path.exists("/dev/kvm"), reason="this host has /dev/kvm")
-def test_virtualization_kvm_needs_the_device(sb):
-    sb.plugin("virtualization", VIRTUALIZATION_KVM="1").dies("/dev/kvm not found")
-
-
 # --- plugin.py's start, with a device of its own (/dev/kvm or not, on any host) -------------------
 
 virtualization = load("plugins/virtualization/plugin.py")
+BROKER = "claude-sandbox-plugin-5e55-virtualization-broker"
+VM = "claude-sandbox-kvm-0a1b2c"
+
+
+class Gone(Exception):
+    kind, message = "not_found", "no such container"
 
 
 class Run:
-    """A stand-in for the run's context: what start() hands the sandbox and the build, in order."""
+    """A stand-in for the run's context: what start() hands the sandbox and the build, in order (`.spec`, `.builds`), what it asks of the services (`.asked`); `.containers` {name: its state}, `.logs`; `.probe` what the container that tries the device says."""
 
     def __init__(self, info=None, **env):
-        self.env, self.spec, self.builds, self._info = env, [], {}, info
+        self.env, self.spec, self.builds, self.info = {"RUN_ID": "0a1b2c", **env}, [], {}, info
+        self.images, self.build, self.asked, self.containers, self.logs, self.probe = [], {"exit": 0, "output": ""}, [], {}, {}, ({"kvm": None, "forwards": "0"}, 0)
+        self.exits, self.removed, self.data = [], [], types.SimpleNamespace(remove=lambda *which: self.removed.append(which))
+        self.fails = {}
 
     def pass_build_arg(self, name, value):
         self.builds[name] = value
@@ -68,29 +68,253 @@ class Run:
     def pass_feature(self, name):
         self.spec.append(f"feature:{name}")
 
-    def runtime(self, op):
-        assert op == "runtime.info"
-        if isinstance(self._info, Exception):
-            raise self._info
-        return self._info
+    def plugin_volume(self, name):
+        return f"plugin/virtualization/0a1b2c/{name}"
+
+    def register_container(self, spec):
+        self.asked.append(("register", spec))
+        if "register" in self.fails:
+            raise self.fails["register"]
+        said, status = self.probe
+        self.containers[spec["name"]], self.logs[spec["name"]] = {"state": "ended", "exit": status}, said if isinstance(said, str) else json.dumps(said) + "\n"
+        return spec["name"]
+
+    def start_process(self, name, command, files=(), serves=None):
+        self.asked.append(("process", name, command, serves))
+        self.containers[BROKER] = {"state": "running", "exit": None}
+        return BROKER
+
+    def on_exit(self, fn):
+        self.exits.append(fn)
+
+    def runtime(self, op, args=None):
+        self.asked.append((op, args))
+        if op == "runtime.info":
+            if isinstance(self.info, Exception):
+                raise self.info
+            return self.info
+        if op == "image.list":
+            return [{"names": [n]} for n in self.images]
+        if op == "image.build":
+            return self.build
+        if args["name"] not in self.containers:
+            raise Gone()
+        if op == "workload.inspect":
+            return self.containers[args["name"]]
+        if op == "workload.log":
+            return "\n".join(self.logs.get(args["name"], "").splitlines()[-args.get("tail", 1000):])
+        assert op == "workload.remove"
+        return self.containers.pop(args["name"])
+
+    def of(self, op):
+        return [what[1] for what in self.asked if what[0] == op]
 
     def die(self, message):
         raise RuntimeError(message)
 
 
-@pytest.mark.parametrize("group", [108, 0])
-def test_kvm_hands_over_the_runtimes_hosts_device_and_its_group(group):
-    """VIRT-06, RTM-05."""
-    run = Run({"kvm": group, "nested_containers": False}, VIRTUALIZATION_KVM="1")
-    virtualization.start(run)
-    assert run.spec == ["env:VIRTUALIZATION_KVM=1", "feature:kvm", f"env:KVM_DEVICE_GID={group}"]
-    assert run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "1"}
+@pytest.fixture
+def kvm(monkeypatch):
+    """`kvm(**env)`: a run with kvm on, whose broker answers at once."""
+    monkeypatch.setattr(virtualization, "answers", lambda name: name == BROKER)
+    monkeypatch.setattr(virtualization, "WATCH", 0.02)
+    monkeypatch.setattr(virtualization, "LOOK", 0.01)
+    runs = []
+
+    def run(**env):
+        runs.append(Run({"kvm": 108, "nested_containers": False}, VIRTUALIZATION_KVM="1", **{f"VIRTUALIZATION_{k}": v for k, v in env.items()}))
+        return runs[-1]
+    yield run
+    for one in runs:
+        for fn in one.exits:
+            fn()
 
 
 @pytest.mark.parametrize("info", [{"kvm": False}, {}, RuntimeError("no Docker")])
-def test_kvm_refuses_a_host_without_the_device_or_that_is_not_known(info):
+def test_VIRT_06_kvm_refuses_a_host_without_the_device_or_that_is_not_known(info):
+    run = Run(info, VIRTUALIZATION_KVM="1")
     with pytest.raises(RuntimeError, match="/dev/kvm not found — virtualisation off in firmware"):
-        virtualization.start(Run(info, VIRTUALIZATION_KVM="1"))
+        virtualization.start(run)
+    assert [what[0] for what in run.asked] == ["runtime.info"]
+
+
+@pytest.mark.parametrize("group", [108, 0])
+def test_VIRT_05_VIRT_12_VIRT_17_the_image_is_built_the_device_tried_and_the_broker_started(kvm, group):
+    run = kvm()
+    run.info["kvm"] = group
+    virtualization.start(run)
+    [build] = run.of("image.build")
+    assert re.fullmatch(r"claude-sandbox-kvm:[0-9a-f]{16}", build["name"]) and reach.refused("image.build", build) is None
+    [probe] = run.of("register")
+    assert probe["name"] == VM and probe["image"] == build["name"] and probe["args"][-1] == "probe" and probe["user"] == f"{os.getuid()}:{group}" and probe["unprivileged"] is True
+    assert probe["features"] == ["kvm"] and probe["outbound"] is True and "cleanup" not in probe and VM not in run.containers  # gone again
+    [(_, name, command, port)] = [what for what in run.asked if what[0] == "process"]
+    args = dict(zip(command[1::2], command[2::2]))
+    assert (name, command[0], port) == ("broker", "host/broker.py", 7023) and command.index("--own")
+    assert " ".join(command[1:]) == (f"--port 7023 --run-id 0a1b2c --image {build['name']} --group {group} --own --host-vms 2 --cpus 2 --memory-gb 4 --disk-gb 20 --image-gb 10 --idle-minutes 5") and args["--group"] == str(group)
+    assert run.spec == ["env:VIRTUALIZATION_KVM=1", *(f"env:VIRTUALIZATION_{k}" for k in ("CPUS=2", "MEMORY_GB=4", "DISK_GB=20", "IMAGE_GB=10", "IDLE_MINUTES=5", "HOST_VMS=2"))]  # no feature
+    assert run.builds == {"WITH_DOCKER": "0", "WITH_KVM": "1"}
+    order = [what[0] for what in run.asked]
+    assert order.index("image.build") < order.index("register") < order.index("process")
+
+
+def test_VIRT_17_an_image_that_is_there_is_not_built_again_and_other_settings_have_another(kvm):
+    run = kvm()
+    virtualization.start(run)
+    name = run.of("image.build")[0]["name"]
+    again = kvm(CPUS="4", HOST_VMS="1")  # which are none of the image's
+    again.images = [name]
+    virtualization.start(again)
+    assert not again.of("image.build")
+    others = []
+    for env in ({"IMAGE": "https://example.com/i", "IMAGE_SHA256": "A" * 64}, {"IMAGE": "https://example.com/i", "IMAGE_SHA256": "b" * 64}, {"IMAGE": "https://example.com/i", "IMAGE_SHA256": "b" * 64, "DISK_GB": "30"}):
+        virtualization.start(run := kvm(**env))
+        others.append(run.of("image.build")[0]["name"])
+        assert "--own" not in next(what[2] for what in run.asked if what[0] == "process")
+    assert len({name, *others}) == 4
+
+
+def test_VIRT_16_the_settings_are_handed_to_the_broker(kvm):
+    virtualization.start(run := kvm(HOST_VMS="5", CPUS="6", MEMORY_GB="7", IDLE_MINUTES="0", DISK_GB="8", IMAGE_GB="9"))
+    command = next(what[2] for what in run.asked if what[0] == "process")
+    assert " ".join(command).endswith("--host-vms 5 --cpus 6 --memory-gb 7 --disk-gb 8 --image-gb 9 --idle-minutes 0")
+
+
+def test_the_recipe_has_the_program_and_the_checked_image_and_nothing_left_to_fill_in():
+    own = virtualization.recipe({"own": True, "url": "https://example.com/own", "sha256": "a" * 64, "disk_gb": 20})
+    other = virtualization.recipe({"own": False, "url": "https://example.com/other", "sha256": "b" * 64, "disk_gb": 7})
+    program = (REPO / "plugins/virtualization/host/vm.py").read_text()
+    for text in (own, other):
+        assert program in text and not re.search(r"@[A-Z0-9]+@", text) and reach.refused("image.build", {"name": "claude-sandbox-kvm", "recipe": text}) is None
+    assert f"--checksum=sha256:{'a' * 64} https://example.com/own " in own and "vmlinuz" in own and "vm.py check /image" not in own
+    assert f"--checksum=sha256:{'b' * 64} https://example.com/other " in other and "vm.py check /image.qcow2 7 " in other and "vmlinuz" not in other.replace(program, "")
+
+
+@pytest.mark.parametrize("env, why", [
+    ({"IMAGE": "https://example.com/i"}, "imageSha256.*there is none"), ({"IMAGE": "https://example.com/i", "IMAGE_SHA256": "abc"}, "imageSha256.*it is none"), ({"DISK_GB": "2"}, "diskGb.*needs 3 GiB"),
+    *(({"IMAGE": url, "IMAGE_SHA256": "a" * 64}, "no http or https URL") for url in ("ftp://x/i", "/etc/passwd", "https://x/i /b\nRUN evil", "https://x/$HOME", 'https://x/"i', "https://x/i\n"))])
+def test_VIRT_18_settings_of_an_image_that_cannot_be_built_stop_the_run_before_anything_is(kvm, env, why):
+    run = kvm(**env)
+    with pytest.raises(RuntimeError, match=why):
+        virtualization.start(run)
+    assert [what[0] for what in run.asked] == ["runtime.info"]
+
+
+def test_VIRT_18_a_build_that_fails_stops_the_run_with_its_last_lines(kvm):
+    run = kvm()
+    run.build = {"exit": 1, "output": "\n".join(f"line {n}" for n in range(40)) + "\nERROR: 404 Not Found\n"}
+    with pytest.raises(RuntimeError, match="(?s)could not be built.*line 39.*404 Not Found") as e:
+        virtualization.start(run)
+    assert "line 20\n" not in str(e.value) and not run.of("register")
+
+
+@pytest.mark.parametrize("probe, why", [
+    (({"kvm": "Permission denied", "forwards": "0"}, 0), "/dev/kvm.*group 108: Permission denied"), (({"kvm": None, "forwards": "1"}, 0), r"sudo \./install-host\.sh"), (("", 139), "/dev/kvm.*exit status 139"),
+    (("python3: no such file\n", 127), "no such file")])
+def test_VIRT_13_VIRT_14_a_container_that_cannot_be_a_vms_stops_the_run(kvm, probe, why):
+    run = kvm()
+    run.probe = probe
+    with pytest.raises(RuntimeError, match=why):
+        virtualization.start(run)
+    assert VM not in run.containers and not [what for what in run.asked if what[0] == "process"]
+
+
+def test_VIRT_13_a_container_that_docker_cannot_start_too(kvm):
+    run = kvm()
+    run.fails["register"] = RuntimeError("error gathering device information")
+    with pytest.raises(RuntimeError, match="/dev/kvm.*group 108: error gathering"):
+        virtualization.start(run)
+
+
+def test_VIRT_15_a_broker_that_ends_or_does_not_answer_stops_the_run_with_its_last_20_lines(kvm, monkeypatch):
+    monkeypatch.setattr(virtualization, "answers", lambda name: False)
+    monkeypatch.setattr(virtualization, "READY", 0.1)
+    for ends, why in ((True, "exited during its start (status 7)"), (False, "did not answer on its port 7023")):
+        run = kvm()
+        run.logs[BROKER] = "\n".join(f"line <{n}>" for n in range(1, 31))
+        start = run.start_process
+        run.start_process = lambda *a, **k: start(*a, **k) and run.containers.update({BROKER: {"state": "ended", "exit": 7}} if ends else {}) or BROKER
+        with pytest.raises(RuntimeError) as e:
+            virtualization.start(run)
+        assert why in str(e.value) and re.findall(r"line <(\d+)>", str(e.value)) == [str(n) for n in range(11, 31)]
+
+
+def test_VIRT_15_it_answers_once_it_ends_a_connection_without_the_secret(monkeypatch):
+    import socket
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setattr(virtualization, "PORT", server.getsockname()[1])
+        threading.Thread(target=lambda: server.accept()[0].close(), daemon=True).start()
+        assert virtualization.answers("127.0.0.1") is True
+    assert virtualization.answers("127.0.0.1") is False
+
+
+def test_VIRT_38_a_broker_that_ends_is_warned_of_and_its_vm_counts_until_that_is_gone(kvm, capsys):
+    virtualization.start(run := kvm())
+    run.containers[VM] = {"state": "running", "exit": None}
+    run.logs[BROKER] = "its last word"
+    run.containers[BROKER] = {"state": "ended", "exit": 137}
+    warned = []
+    assert until(lambda: warned.append(capsys.readouterr().err) or "its last word" in "".join(warned))
+    assert "137" in "".join(warned) and not run.removed
+    del run.containers[VM]
+    assert until(lambda: run.removed) and run.removed == [("plugin", "vms/0a1b2c")]
+
+
+def test_the_sessions_end_is_no_brokers_that_is_warned_of(kvm, capsys):
+    virtualization.start(run := kvm())
+    for fn in run.exits:
+        fn()
+    run.containers[BROKER] = {"state": "ended", "exit": 0}
+    assert until(lambda: not [t for t in threading.enumerate() if t.name == "kvm broker" and t.is_alive()])
+    assert "broker" not in capsys.readouterr().err and not run.removed
+
+
+def test_both_sides_have_the_ports_and_the_names():
+    """What is written down twice, as the two run apart."""
+    host = REPO / "plugins/virtualization"
+    assert f'BROKER = ("virtualization", {virtualization.PORT})' in (host / "bin/kvm").read_text()
+    broker, vm = load("plugins/virtualization/host/broker.py"), load("plugins/virtualization/host/vm.py")
+    assert (broker.CONTROL, broker.SSH) == (vm.PORT, vm.SSH) and broker.ALIVE * 3 < vm.SILENCE == 20 and virtualization.OUTLIVES > vm.SILENCE
+    assert (host / "host/broker.py").stat().st_mode & 0o111 and (host / "bin/kvm").stat().st_mode & 0o111
+
+
+VALUES = {"VIRTUALIZATION_KVM": "1", "VIRTUALIZATION_CPUS": "3", "VIRTUALIZATION_MEMORY_GB": "6", "VIRTUALIZATION_DISK_GB": "40", "VIRTUALIZATION_IMAGE_GB": "11", "VIRTUALIZATION_IDLE_MINUTES": "7", "VIRTUALIZATION_HOST_VMS": "9"}
+
+
+def test_VIRT_09_the_agent_is_briefed_by_the_runs_settings(sb):
+    said = " ".join(stage(sb, "virtualization", PLUGIN_DIR=REPO / "plugins/virtualization", **VALUES).prompt.split())
+    for what in ("`kvm up`", "`ssh kvm`", "3 CPUs", "6 GiB of memory", "a disk of 40 GiB", "11 GiB at most", "after 7 minutes", "`nohup`", "limited to 9", "no /dev/kvm in this sandbox"):
+        assert what in said, what
+    assert "@" not in said and "~" not in said
+    said = stage(sb, "virtualization", PLUGIN_DIR=REPO / "plugins/virtualization", **{**VALUES, "VIRTUALIZATION_IDLE_MINUTES": "0"}).prompt
+    assert "minutes" not in said and "nohup" not in said and "@" not in said and "~" not in said
+    assert "kvm" not in stage(sb, "virtualization", VIRTUALIZATION_DOCKER="1").prompt
+
+
+def test_VIRT_31_ssh_knows_the_vm_and_a_second_boot_names_it_once(sb):
+    (sb.home / ".ssh").mkdir()
+    (sb.home / ".ssh/config").write_text("Host other\n  User me\n")
+    for _ in range(2):
+        stage(sb, "virtualization", PLUGIN_DIR=REPO / "plugins/virtualization", **VALUES)
+    assert (sb.home / ".ssh/config").read_text() == "Include kvm.conf\n\nHost other\n  User me\n"
+    conf = (sb.home / ".ssh/kvm.conf").read_text()
+    for what in ("Host kvm\n", f"ProxyCommand {REPO}/plugins/virtualization/bin/kvm proxy\n", f"KnownHostsCommand {REPO}/plugins/virtualization/bin/kvm hostkeys\n", f"IdentityFile {sb.home}/.ssh/kvm_ed25519\n", "StrictHostKeyChecking yes\n"):
+        assert what in conf
+    assert {(sb.home / ".ssh" / name).stat().st_mode & 0o777 for name in ("config", "kvm.conf")} == {0o600}
+
+
+@pytest.mark.parametrize("docker, kvm_, has", [("0", "1", {"qemu-utils", "openssh-client"}), ("0", "0", set())])
+def test_VIRT_07_the_agents_image_has_qemu_img_and_an_ssh_client_and_no_qemu(tmp_path, docker, kvm_, has):
+    log = tmp_path / "log"
+    log.touch()
+    for name in ("apt-get", "ln", "rm"):
+        (tmp_path / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{log}"\n')
+        (tmp_path / name).chmod(0o755)
+    done = subprocess.run(["/bin/sh", str(REPO / "plugins/virtualization/install.sh")], env={"PATH": str(tmp_path), "WITH_DOCKER": docker, "WITH_KVM": kvm_}, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    calls = log.read_text().splitlines()
+    assert {w for line in calls if " install " in line for w in line.split()[2:] if not w.startswith("-") and w != "install"} == has
+    assert ("ln -sf /opt/plugins/virtualization/bin/kvm /usr/local/bin/kvm" in calls) is bool(has)
 
 
 def test_a_switch_set_but_not_1_is_off():

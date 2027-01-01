@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""kvm: this sandbox's virtual machine on this machine's KVM, through the broker beside the sandbox.
+
+  kvm up [--image URL|FILE [--sha256 HEX]]   start the VM (or wait for the one that comes up) until `ssh kvm` works;
+                                             with --image from that qcow2 image, without from the project's
+  kvm down                                   end the VM; its disk is gone with it
+  kvm status                                 what the VM is, why the last one ended, how many there are on the host
+
+`ssh kvm`, `scp` and `rsync -e ssh` reach the VM as the user `agent`, with sudo (ssh runs `kvm proxy` and `kvm hostkeys`).
+Exit codes: 0 done, 1 an error, 2 no such command, 3 the limit of VMs on the host is reached (`kvm up` again later).
+"""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import urllib.request
+
+BROKER = ("virtualization", 7023)  # its address on this container's network (SBX-39); the plugin's hook says the port too
+WHERE = "%s:%d" % BROKER
+SECRET = os.path.join(os.environ.get("SANDBOX_HANDED") or "/run/claude-sandbox", "plugin-virtualization")  # what it takes a request by (SEC-115)
+KEY = os.path.expanduser("~/.ssh/kvm_ed25519")  # the agent's, made here, of which the broker is told the public half alone (SEC-157); agent-init.sh names it to ssh
+CONNECT = 10  # seconds
+STALLS = 60  # seconds the image's URL may bring nothing
+LIMIT = 3
+
+
+def fail(why: str):
+    sys.exit(f"kvm: {why}")
+
+
+class Broker:
+    def __init__(self):
+        try:
+            with open(SECRET) as f:
+                self.secret = f.read().strip()
+        except OSError as e:
+            fail(f"there is no secret for the broker at {WHERE}: {SECRET}: {e.strerror}; a new or a resumed session of the run starts another broker")
+        try:
+            self.socket = socket.create_connection(BROKER, CONNECT)
+        except OSError as e:
+            self.away(e)
+        self.socket.settimeout(None)
+
+    def away(self, why):
+        fail(f"the broker does not answer at {WHERE}: {why}; a new or a resumed session of the run starts another broker")
+
+    def ask(self, op: str, **more) -> None:
+        try:
+            self.socket.sendall(json.dumps({"op": op, "secret": self.secret, **more}).encode() + b"\n")
+        except OSError as e:
+            self.away(e)
+
+    def line(self) -> dict:
+        """Its next, and nothing more read: what follows an `ssh`'s answer is the VM's."""
+        line = b""
+        try:
+            while not line.endswith(b"\n") and (byte := self.socket.recv(1)):
+                line += byte
+        except OSError as e:
+            self.away(e)
+        if not line.endswith(b"\n"):
+            self.away("it closed the connection without an answer")
+        return json.loads(line)
+
+
+def answered(op: str) -> dict:
+    broker = Broker()
+    broker.ask(op)
+    answer = broker.line()
+    if "error" in answer:
+        fail(answer["message"])
+    return answer
+
+
+def key() -> str:
+    """The public half of the agent's key, made the first time."""
+    if not os.path.exists(KEY):
+        os.makedirs(os.path.dirname(KEY), mode=0o700, exist_ok=True)
+        new = f"{KEY}.{os.getpid()}"
+        try:
+            made = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "agent", "-f", new], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        except OSError as e:
+            fail(f"ssh-keygen does not run, which makes the key for `ssh kvm`: {e.strerror}")
+        if made.returncode:
+            fail(f"no key for `ssh kvm` could be made: {made.stderr.strip()}")
+        try:
+            os.link(new, KEY)  # whole, and never in the place of one that another `kvm up` has made meanwhile
+        except FileExistsError:
+            pass
+        os.unlink(new)
+        os.unlink(f"{new}.pub")
+    done = subprocess.run(["ssh-keygen", "-y", "-f", KEY], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if done.returncode:
+        fail(f"the key {KEY} cannot be read: {done.stderr.strip()}")
+    return " ".join(done.stdout.split()[:2])
+
+
+def opened(image: str):
+    """(the file to read, its size or None), from here: a URL is asked for with this container's proxies, certificates and logins, and by nobody else."""
+    if not re.match(r"https?://", image, re.I):
+        f = open(image, "rb")  # noqa: SIM115 - read until this program ends
+        return f, os.fstat(f.fileno()).st_size
+    answer = urllib.request.urlopen(urllib.request.Request(image, headers={"User-Agent": "kvm"}), timeout=STALLS)
+    size = answer.headers.get("Content-Length")
+    return answer, int(size) if size is not None and size.isdigit() else None
+
+
+def send(broker: Broker, image: str) -> None:
+    """The image in pieces, each after its length, and a length of 0 once it is whole: without that the broker starts no VM of it."""
+    try:
+        source, size = opened(image)
+        pieces = source.read1 if hasattr(source, "read1") else source.read
+        offer, n = json.dumps({"size": size}).encode() + b"\n", 0
+        piece = pieces(1 << 20)
+    except (OSError, ValueError) as e:  # urllib's are OSErrors
+        return ended(f"cannot read the image {image}: {reason(e)}")
+    while True:
+        try:
+            broker.socket.sendall(offer + len(piece).to_bytes(4, "big") + piece if piece or size in (None, n) else b"")
+        except OSError:
+            return None  # the broker wants no more of it, and says why
+        if not piece:
+            return None if size in (None, n) else ended(f"the image {image} broke off after {n} of {size} bytes")
+        offer, n = b"", n + len(piece)
+        try:
+            piece = pieces(1 << 20)
+        except (OSError, ValueError) as e:
+            return ended(f"the image {image} broke off after {n} bytes: {reason(e)}")
+
+
+def reason(e: Exception) -> str:
+    if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+        return f"it brought no byte for {STALLS} s"
+    return getattr(e, "strerror", None) or str(e) or type(e).__name__
+
+
+def ended(why: str) -> None:
+    """From the thread that reads the image: the connection goes with this process, and the broker drops what it has of it."""
+    print(f"kvm: {why}", file=sys.stderr, flush=True)
+    os._exit(1)
+
+
+def up(image: str | None, sha256: str | None) -> int:
+    broker = Broker()
+    broker.ask("up", key=key(), **({"image": True, "sha256": sha256} if image else {}))
+    while True:
+        said = broker.line()
+        if "says" in said:
+            print(f"kvm: {said['says']}", file=sys.stderr, flush=True)
+        elif "sha256" in said:
+            print(f"kvm: the image arrived; its SHA-256 is {said['sha256']}", file=sys.stderr, flush=True)
+        elif "send" in said:
+            threading.Thread(target=send, args=(broker, image), daemon=True).start()
+        elif "error" in said:
+            print(f"kvm: {said['message']}", file=sys.stderr)
+            return LIMIT if said["error"] == "limit" else 1
+        else:
+            print(json.dumps(said["vm"], indent=2))
+            print("kvm: the VM is up: `ssh kvm`", file=sys.stderr)
+            return 0
+
+
+def proxy() -> int:
+    broker = Broker()
+    broker.ask("ssh")
+    answer = broker.line()
+    if not answer.get("ok"):
+        fail(answer.get("message", "the broker refused"))
+
+    def there():
+        try:
+            while data := os.read(0, 1 << 16):
+                broker.socket.sendall(data)
+            broker.socket.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+    threading.Thread(target=there, daemon=True).start()
+    try:
+        while data := broker.socket.recv(1 << 16):
+            while data:
+                data = data[os.write(1, data):]
+    except OSError:
+        pass
+    sys.stdout.flush()
+    os._exit(0)  # the other thread may wait for ssh's next word
+
+
+def usage(why: str) -> int:
+    print(f"kvm: {why}\n\n{__doc__}", file=sys.stderr)
+    return 2
+
+
+def main(argv: list) -> int:
+    op, more = (argv[0], argv[1:]) if argv else ("", [])
+    if op == "up":
+        given = {}
+        while more:
+            name, *rest = more
+            if name not in ("--image", "--sha256") or name in given or not rest or not rest[0]:
+                return usage(f"up takes --image URL|FILE and, with it, --sha256 HEX, not {' '.join(more)}")
+            given[name], more = rest[0], rest[1:]
+        sha256 = given.get("--sha256")
+        if sha256 is not None and "--image" not in given:
+            return usage("--sha256 is of an --image, and none is given")
+        if sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            return usage("--sha256 takes 64 hexadecimal digits")
+        return up(given.get("--image"), sha256 and sha256.lower())
+    if op not in ("down", "status", "hostkeys", "proxy") or more:
+        return usage(f"there is no command {' '.join(argv)!r}" if argv else "no command is given")
+    if op == "proxy":
+        return proxy()
+    if op == "hostkeys":
+        sys.stdout.write("".join(f"kvm {host}\n" for host in answered(op)["hostkeys"]))
+    elif op == "down":
+        answered(op)
+        print("kvm: there is no VM", file=sys.stderr)
+    else:
+        print(json.dumps(answered(op), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

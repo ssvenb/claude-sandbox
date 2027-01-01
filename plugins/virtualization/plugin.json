@@ -2,11 +2,14 @@
   "name": "virtualization",
   "title": "Docker and VMs",
   "ordinaryWord": true,
-  "description": "What the project needs to run containers and virtual machines: a Docker daemon of the sandbox's own (under the host's Sysbox runtime), and the host's /dev/kvm with QEMU. A project's need: whatever role a session takes, it has them. Security: the docker group is root in the container, so a project with Docker leaves no limit inside the container standing; Sysbox keeps that root an unprivileged user on the host.",
+  "description": "What the project needs to run containers and virtual machines: a Docker daemon of the sandbox's own (under the host's Sysbox runtime), and one VM at a time on the host's KVM, which a broker beside the sandbox starts (`kvm up`, `ssh kvm`). A project's need: whatever role a session takes, it has them. Security: the docker group is root in the container, so a project with Docker leaves no limit inside the container standing; Sysbox keeps that root an unprivileged user on the host. The sandbox itself gets no /dev/kvm: the VM runs in a container of its own, outside Sysbox, without a token.",
   "priority": 25,
   "enabledBy": "settings",
   "scope": "project",
   "sibling": true,
+  "hostPackages": [
+    "openssh-client"
+  ],
   "requiredEnv": [],
   "settings": [
     {
@@ -22,8 +25,90 @@
       "env": "VIRTUALIZATION_KVM",
       "type": "boolean",
       "label": "KVM",
-      "description": "Passes the host's /dev/kvm through and ships QEMU, so the agent can run hardware-accelerated VMs. Refuses to start without /dev/kvm.",
+      "description": "One VM at a time for the sandbox, on the host's KVM, with Debian 13 or another image: the agent starts it with `kvm up [--image URL|FILE]` and reaches it with `ssh kvm`. It runs in a container of its own beside the sandbox, which alone has /dev/kvm; the VM has no KVM itself. Refuses to start without /dev/kvm. The first start builds the VM's image, which takes some minutes.",
       "default": false
+    },
+    {
+      "key": "image",
+      "env": "VIRTUALIZATION_IMAGE",
+      "type": "string",
+      "label": "VM image",
+      "description": "The http or https URL of the qcow2 image that `kvm up` boots, with its SHA-256 below. It has to boot through a BIOS boot loader and have an SSH server and cloud-init. Empty: a Debian 13 cloud image that the plugin pins.",
+      "placeholder": "https://example.com/disk.qcow2",
+      "monospace": true
+    },
+    {
+      "key": "imageSha256",
+      "env": "VIRTUALIZATION_IMAGE_SHA256",
+      "type": "string",
+      "label": "VM image's SHA-256",
+      "description": "Needed with an image of your own: a file with another one is refused.",
+      "pattern": "[0-9a-fA-F]{64}",
+      "monospace": true
+    },
+    {
+      "key": "diskGb",
+      "env": "VIRTUALIZATION_DISK_GB",
+      "type": "integer",
+      "label": "VM disk (GiB)",
+      "description": "The disk of each VM; an image with a larger virtual size is refused. The plugin's own image needs 3.",
+      "default": 20,
+      "min": 1,
+      "max": 2000
+    },
+    {
+      "key": "imageGb",
+      "env": "VIRTUALIZATION_IMAGE_GB",
+      "type": "integer",
+      "label": "Largest image (GiB)",
+      "description": "The largest image that `kvm up --image` takes.",
+      "default": 10,
+      "min": 1,
+      "max": 2000
+    },
+    {
+      "key": "hostVms",
+      "scope": "system",
+      "env": "VIRTUALIZATION_HOST_VMS",
+      "type": "integer",
+      "label": "VMs on this machine",
+      "description": "How many VMs the sandboxes on this machine may have at once.",
+      "default": 2,
+      "min": 1,
+      "max": 1000
+    },
+    {
+      "key": "cpus",
+      "scope": "system",
+      "env": "VIRTUALIZATION_CPUS",
+      "type": "integer",
+      "label": "CPUs of a VM",
+      "description": "Of each VM.",
+      "default": 2,
+      "min": 1,
+      "max": 256
+    },
+    {
+      "key": "memoryGb",
+      "scope": "system",
+      "env": "VIRTUALIZATION_MEMORY_GB",
+      "type": "integer",
+      "label": "Memory of a VM (GiB)",
+      "description": "QEMU may take 2 GiB more.",
+      "default": 4,
+      "min": 1,
+      "max": 4096
+    },
+    {
+      "key": "idleMinutes",
+      "scope": "system",
+      "env": "VIRTUALIZATION_IDLE_MINUTES",
+      "type": "integer",
+      "label": "End an idle VM after (minutes)",
+      "description": "With no `ssh kvm` connection open and no process of the agent's in it. 0: never.",
+      "default": 5,
+      "min": 0,
+      "max": 100000
     }
   ]
 }

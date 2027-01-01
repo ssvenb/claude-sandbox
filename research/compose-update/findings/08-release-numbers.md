@@ -18,7 +18,7 @@ The user has [decided](../decisions.md) on versions `<major>.<minor>.<bugfix>`, 
 |---|---|---|---|
 | **`1.4`, moved to each bugfix** | by a command, no new file | **no**: it is `1.5` | **decided**; the plain reading of the user's words |
 | `1.4.2`, fixed | only with a new file, or by hand | no | goes against "needs no docker compose update" |
-| `1`, or `main` | by a command | **yes**: new images on an older file, [lab/050](../../../lab/050-main-tag/README.md) (f) | what the user has given up |
+| `1`, or `main` | by a command | **yes**: new images on an older file, [lab/075](../../../lab/075-main-tag/README.md) (f) | what the user has given up |
 | `1.4` and a digest | **not at all**: the digest wins ([F11](../experiments/fixed-tags.md#f11)) | no | [the conflict](09-version-on-host.md#digest) |
 
 `1.4.2` is there to look something up, to pin a host, and to go back. **"Never moved" holds for it, not for `1.4`.**
@@ -71,7 +71,7 @@ A tag made with `GITHUB_TOKEN` starts no further run ([gh-token]).
 
 1. A push changes the services' code and the host's part; the image's job fails, and `main` stays on the older image (CI-35).
 2. The weekly build runs before a push has repaired it. No package is newer, so it succeeds and leaves `main` there.
-3. All four are green, and the release would have **the older image beside the newer compose file**: lab/050 (f), which looks like a success.
+3. All four are green, and the release would have **the older image beside the newer compose file**: lab/075 (f), which looks like a success.
 
 Today `images.py unpushed` stops that (CI-56). **Recommended:** the weekly job leaves `main` alone only if the inputs are the same too, `if weekly and nothing_newer(registry) and not changed(name)`, with the `changed` that is there. The image that it has built anyway is then pushed, so the gap is repaired. `unpushed` goes but for `changed`. Keeping `unpushed` instead is 14 lines more.
 **Shown** by [lab/072](../../../lab/072-weekly-older-inputs/README.md), with stand-ins for `docker` and `gh`: today's code leaves the older image under `main` with every job green; with the condition the weekly run pushes the image. Besides, the job `archive` starts today also where an image's job has failed; the release's has to ask for success. That line of the workflow was not tried.

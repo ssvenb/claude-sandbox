@@ -49,18 +49,18 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 | **Decided** | **one, `compose.yml`, merged, the options in it** |
 
 **Not run in a PoC.** What the PoC noted of it ([level2](../../../lab/level2/README.md#balance-of-the-decided-form)): root's program could write it by `docker compose config`; about the same number of lines; the file is then no longer the template's text, and `install-host.sh` **still has to keep the template beside it**, since a changed option is merged anew. Where that lies is for whoever builds it.
-**To try while building** (inference): that `--skip` leaves nothing in the web server's `depends_on` of a container that is not there ([lab/051](../../../lab/051-web-server-last/README.md)); that `pull_policy` and the tag `X.Y` come through the merging unchanged; that a changed option makes only its own containers anew.
+**To try while building** (inference): that `--skip` leaves nothing in the web server's `depends_on` of a container that is not there ([lab/076](../../../lab/076-web-server-last/README.md)); that `pull_policy` and the tag `X.Y` come through the merging unchanged; that a changed option makes only its own containers anew.
 
 <a id="automatic"></a>
 ## "Fetched automatically": what that can mean
 
 | | Fetches the newest bugfix? | |
 |---|---|---|
-| `up -d --pull always` | yes | lab/050 (a). To be remembered |
+| `up -d --pull always` | yes | lab/075 (a). To be remembered |
 | **`up -d`, with `pull_policy: always` in the file** | **yes** ([F9](../experiments/fixed-tags.md#f9)) | **decided**. No line more: the template has `pull_policy: never` today |
 | `up -d` without either | **no**: the machine has a `1.4` ([F8](../experiments/fixed-tags.md#f8)) | |
 | `install-host.sh` | yes, by its last command | |
-| `docker compose restart`, `docker restart`, `systemctl restart docker`, a boot | **no** ([F8](../experiments/fixed-tags.md#f8), lab/050 (c)) | they start the containers there are. **"Just by restarting the docker stack" does not do it** |
+| `docker compose restart`, `docker restart`, `systemctl restart docker`, a boot | **no** ([F8](../experiments/fixed-tags.md#f8), lab/075 (c)) | they start the containers there are. **"Just by restarting the docker stack" does not do it** |
 | By itself, in the background | **not possible within what is decided** | a timer or a unit is ruled out; a container that does it needs Docker's socket, which no container may have (STK-14; SEC-111 for the broker's). **Not proposed** |
 
 **The price of `pull_policy: always`:** the command needs the registry each time. Without it a plain `up -d` ends with 1, also where nothing is new; what runs is not touched ([F10](../experiments/fixed-tags.md#f10)). For a repair without the registry, `--pull missing` goes before the file's word ([F10](../experiments/fixed-tags.md#f10)).
@@ -75,9 +75,9 @@ cd claude-sandbox-1.5.0 && ./install.sh                        # with the flags 
 | | |
 |---|---|
 | **`install.sh`** | hands over no images. The broker brings up the file on disk. **An older archive's `install.sh` brings no older image back**, and fetches nothing ([lab/067](../../../lab/067-no-older-image/README.md)). Its check of the template's version (STK-09) stays for a clone only (decided): in an older archive it would advise to run the older `install-host.sh`, which brings the older minor back |
-| **The runs' image** | the broker takes the `jobs` container's, 2 lines (lab/050 (e)). A new run then has the bugfix that the stack has, not one that is only in the registry |
+| **The runs' image** | the broker takes the `jobs` container's, 2 lines (lab/075 (e)). A new run then has the bugfix that the stack has, not one that is only in the registry |
 | **A clone** | has no version, so its file has the bare names of the images built there. Its update stays `git pull` and `./install.sh`, with `install-host.sh` where the file changed (STK-09). The sign is that the archive's file with the version, `release` in the PoC, is not there ([lab/069](../../../lab/069-install-from-clone/README.md)) |
-| **The registry away, or a tag not there** | exit 1, naming the image, no container touched ([F6](../experiments/fixed-tags.md#f6), lab/050 (d)) |
+| **The registry away, or a tag not there** | exit 1, naming the image, no container touched ([F6](../experiments/fixed-tags.md#f6), lab/075 (d)) |
 | **Old images** | they stay until somebody runs `docker image prune` (taken as a default). **The plain command removes a bugfix's**, which have lost the name `1.4` to the newer image. **It leaves a minor's**, which keep theirs: for these it takes `sudo docker image prune -a --filter label=claude-sandbox.host-image` ([F4](../experiments/fixed-tags.md#f4)) |
 
 <a id="back"></a>
@@ -154,12 +154,12 @@ The third PoC, below, has since run what this table calls open, but for ASM-96.
 
 | | Carries over | Does not |
 |---|---|---|
-| [050](../../../lab/050-main-tag/README.md) (a), (b) | **for a bugfix all of it**: `1.4` is a moving tag as `main` was. Only the changed image's containers are made anew, an open run goes on, nothing new changes nothing | for a minor: all containers at once (ASM-94). And `pull_policy` in the file, where (a) had the flag (ASM-100) |
-| 050 (c), (d) | a boot and Docker's restart ask no registry; without it nothing is touched | |
-| 050 (e) | three lines in `install.sh`, two in the broker, also without the stack's unit | `--pull missing` there was tried with `main`; the sign by which a clone is known is new |
-| 050 (f) | what happens if the rule for minors misses something | **the case itself is gone for a minor** |
-| 050, ghcr.io | fetching without a login | a tag moved there, and CI making them (ASM-96) |
-| [051](../../../lab/051-web-server-last/README.md) | all. A bugfix makes the web server anew only where its image changed, **a minor always**: one that is installed without the address leaves the web UI down until the command is run again | |
+| [075](../../../lab/075-main-tag/README.md) (a), (b) | **for a bugfix all of it**: `1.4` is a moving tag as `main` was. Only the changed image's containers are made anew, an open run goes on, nothing new changes nothing | for a minor: all containers at once (ASM-94). And `pull_policy` in the file, where (a) had the flag (ASM-100) |
+| 075 (c), (d) | a boot and Docker's restart ask no registry; without it nothing is touched | |
+| 075 (e) | three lines in `install.sh`, two in the broker, also without the stack's unit | `--pull missing` there was tried with `main`; the sign by which a clone is known is new |
+| 075 (f) | what happens if the rule for minors misses something | **the case itself is gone for a minor** |
+| 075, ghcr.io | fetching without a login | a tag moved there, and CI making them (ASM-96) |
+| [076](../../../lab/076-web-server-last/README.md) | all. A bugfix makes the web server anew only where its image changed, **a minor always**: one that is installed without the address leaves the web UI down until the command is run again | |
 | [040 to 049](../decisions.md#carries-over) | mounts, boot, units, Docker's restart | |
 | [`docker-init`](../decisions.md#docker-init) | the cause unexplained as before; what helps is known | |
 

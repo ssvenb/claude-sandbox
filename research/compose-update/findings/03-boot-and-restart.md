@@ -31,7 +31,7 @@ the sandbox service among them, also after the address has come. The first start
 | The broker's loop | the web server comes by itself | **8 containers down**, unless more is written | 13 and more | |
 | Neither | the web server stays down until the command is run again | 8 containers down until it is run again with the address there | 0 | gives up STK-31 |
 
-**The user has decided for neither of the first two** ([decisions](../decisions.md)). The web server's container starts last instead ([lab/051](../../../lab/051-web-server-last/README.md)); why a loop in its image cannot help: [07](07-late-address.md).
+**The user has decided for neither of the first two** ([decisions](../decisions.md)). The web server's container starts last instead ([lab/076](../../../lab/076-web-server-last/README.md)); why a loop in its image cannot help: [07](07-late-address.md).
 
 ## `make-way` and `back`
 

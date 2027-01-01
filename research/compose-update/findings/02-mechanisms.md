@@ -59,7 +59,7 @@ The one command must say when it is not enough. **A variable that the release re
 `${HOST_PART_2:?run install-host.sh of the new archive}`. The update stops with that sentence and nothing is touched ([E8](../experiments/compose.md#e8)). A container cannot do this:
 when a preparing container fails, the others are already replaced and **the stack is down** ([E7](../experiments/compose.md#e7)). The real stack's guard did the same as E8 ([lab/045](../../../lab/045-publish-and-fetch/README.md)).
 
-**On the decided path a minor needs no guard**: its images have a tag that only a new file names ([09](09-version-on-host.md)). For a bugfix it is CI's rule for what is a minor that keeps unfit images away ([10](10-interfaces.md#risk)). With the moving tag `main` there was no place for one, and [lab/050](../../../lab/050-main-tag/README.md) (f) showed what follows: new images on an older file end with exit 0 and `Started` while services restart in a loop.
+**On the decided path a minor needs no guard**: its images have a tag that only a new file names ([09](09-version-on-host.md)). For a bugfix it is CI's rule for what is a minor that keeps unfit images away ([10](10-interfaces.md#risk)). With the moving tag `main` there was no place for one, and [lab/075](../../../lab/075-main-tag/README.md) (f) showed what follows: new images on an older file end with exit 0 and `Started` while services restart in a loop.
 
 ## A preparing container
 
@@ -91,6 +91,6 @@ directory needs the host part again; with the guard that is said clearly. **The 
 | ASM-54 | our real stack runs from such a file, without `stack.py up`: `doable` ([lab/040](../../../lab/040-stack-from-compose/README.md)) |
 | ASM-57 | our CI publishes it, and root fetches it without a login: `inconclusive` ([lab/045](../../../lab/045-publish-and-fetch/README.md)) |
 | ASM-60 | a run that ends while a service is down leaves no container that `up` cannot start: `doable` ([lab/048](../../../lab/048-network-gone/README.md)) |
-| ASM-81 | the one command with a moving tag changes only what differs: `doable` ([lab/050](../../../lab/050-main-tag/README.md)), for `main`, which the user has withdrawn since |
+| ASM-81 | the one command with a moving tag changes only what differs: `doable` ([lab/075](../../../lab/075-main-tag/README.md)), for `main`, which the user has withdrawn since |
 
 **Confidence:** high for what Compose does (tried), high for our containers on it, on a stand-in host (ASM-54); open for ghcr.io (ASM-57) and for a clone.

@@ -7,7 +7,7 @@ Decided on 2026-12-30, after the PoCs, and relayed to the researcher by the orch
 | # | Decided | Instead of |
 |---|---|---|
 | 1 | **Mounts from disk, nothing published.** `install-host.sh` still writes the compose file | publishing the file (level 2) |
-| 1a | **A fixed version tag for each release, never moved; the images update with the compose file.** Made more exact by 1b to 1i, in which a bugfix comes without a new compose file | the one moving tag `main`, given up after [lab/050](../../lab/050-main-tag/README.md) (f) |
+| 1a | **A fixed version tag for each release, never moved; the images update with the compose file.** Made more exact by 1b to 1i, in which a bugfix comes without a new compose file | the one moving tag `main`, given up after [lab/075](../../lab/075-main-tag/README.md) (f) |
 | 1b | **The compose file that `install-host.sh` writes from a release's archive names the version** | a variable or `.env` |
 | 1c | **`install-host.sh` runs `docker compose up -d` itself at its end** | a command of its own after it (our recommendation until then) |
 | 1d | **Versions are `<major>.<minor>.<bugfix>`**, [in the user's words](#the-versions) | the workflow's run number (our recommendation until then) |
@@ -49,17 +49,17 @@ and that how the host learns the new version still has to be designed and tried.
 <a id="carries-over"></a>
 ## What the PoCs show of the decided path, and what not
 
-**A third PoC, 065 to 072, ran the decided path itself**, versions among it, before decisions 7 to 11: [its verdicts](options.md#assumptions). Two PoCs ran before decisions 1a to 1e: 040 to 049 with a published file and digests, 050 and 051 with the file on disk and the moving tag `main`. No version was run in either. What 050 and 051 show for them is in [09](findings/09-version-on-host.md#carries-over). What carries over from the first is **inference**:
+**A third PoC, 065 to 072, ran the decided path itself**, versions among it, before decisions 7 to 11: [its verdicts](options.md#assumptions). Two PoCs ran before decisions 1a to 1e: 040 to 049 with a published file and digests, 075 and 076 with the file on disk and the moving tag `main`. No version was run in either. What 075 and 076 show for them is in [09](findings/09-version-on-host.md#carries-over). What carries over from the first is **inference**:
 
 | Experiment | Carries over | Does not |
 |---|---|---|
-| [040](../../lab/040-stack-from-compose/README.md), the real stack | mounts, users, rights, networks, the run | the image names. The broker has to take the runs' image from the `jobs` container here too ([050](../../lab/050-main-tag/README.md), (e)) |
+| [040](../../lab/040-stack-from-compose/README.md), the real stack | mounts, users, rights, networks, the run | the image names. The broker has to take the runs' image from the `jobs` container here too ([075](../../lab/075-main-tag/README.md), (e)) |
 | [041](../../lab/041-mounts-led-elsewhere/README.md), the home copies | all; the move stays the condition | |
 | [042](../../lab/042-boot-without-unit/README.md), a boot | all: Docker starts the containers there are, and fetches nothing | |
 | [043](../../lab/043-no-other-unit/README.md), units and migration | the listing, and all that is stopped, disabled, unmounted and deleted | root's files: the rendered one in place of the small one; and the order, now [lab/068's](migration.md#order) |
 | [044](../../lab/044-update-keeps-session/README.md), an update beside a session | that the run goes on | that only what has another image is made anew: so for a bugfix, **not for a minor**, whose tag is another for every image ([F2](experiments/fixed-tags.md#f2), [lab/066](../../lab/066-minor-update/README.md)) |
 | [045](../../lab/045-publish-and-fetch/README.md), publishing | that the rendering stays on the host | the rest, the guard too |
-| [046](../../lab/046-late-address/README.md), a late address | what fails, at a boot and at an update | both remedies, by decision 5. In their place: [051](../../lab/051-web-server-last/README.md) |
+| [046](../../lab/046-late-address/README.md), a late address | what fails, at a boot and at an update | both remedies, by decision 5. In their place: [076](../../lab/076-web-server-last/README.md) |
 | [047](../../lab/047-docker-restart-sysbox/README.md), Docker's restart | coming back without a snapshot, and the check for other running containers | |
 | [048](../../lab/048-network-gone/README.md), a network that is gone | all | |
 | [049](../../lab/049-wait-one-shot/README.md), Compose's version | no one-shot container, so nothing to settle | 5.7.1 as the least rested on the published file. The least for this path is not determined; only 5.8.1 was run |
@@ -67,7 +67,7 @@ and that how the host learns the new version still has to be designed and tried.
 <a id="docker-init"></a>
 ## A fault that nobody has explained
 
-**Fact** ([lab/050](../../lab/050-main-tag/README.md)): two times, perhaps three, one container did not start, since runc could not mount `docker-init`; the command ended with 1. The third time the message was not kept. In 88 exchanges made to bring it about it did not come. It came once more in [lab/070](../../lab/070-bugfix-on-older-host/README.md#docker-init), at a first start.
+**Fact** ([lab/075](../../lab/075-main-tag/README.md)): two times, perhaps three, one container did not start, since runc could not mount `docker-init`; the command ended with 1. The third time the message was not kept. In 88 exchanges made to bring it about it did not come. It came once more in [lab/070](../../lab/070-bugfix-on-older-host/README.md#docker-init), at a first start.
 
 - **The cause is unknown, and stays open.** It needs no moved tag. Whether the nested sandbox makes it is not known.
 - **Running the command again does not help**, nor does waiting or `docker start` (lab/070). **What helped, the one time it was tried:** `docker rm -f` of the container that does not start, then the command.
@@ -76,7 +76,7 @@ and that how the host learns the new version still has to be designed and tried.
 
 ## What the decided path asks for besides
 
-- **`install.sh` hands on no images any more.** With today's code it brought the archive's older images back (lab/050, (e)). Three one-line changes there and two lines in the broker repair it, also with the stack's unit deleted; for versions shown by [lab/067](../../lab/067-no-older-image/README.md).
+- **`install.sh` hands on no images any more.** With today's code it brought the archive's older images back (lab/075, (e)). Three one-line changes there and two lines in the broker repair it, also with the stack's unit deleted; for versions shown by [lab/067](../../lab/067-no-older-image/README.md).
 - **A minor's old images keep their names**, and stay until somebody removes them. [One command does](findings/09-version-on-host.md#what-else-touches-the-images).
 - **`install-host.sh` rewrites the options that `install.sh` had set before it brings the stack up** ([why](findings/09-version-on-host.md#one-file)).
 - **The balance:** about −130 to −145 lines against today ([counted](findings/09-version-on-host.md#balance)), not −215 as we had estimated.

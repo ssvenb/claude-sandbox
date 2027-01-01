@@ -56,9 +56,9 @@
 <a id="risk"></a>
 ## The risk of a path rule
 
-**What must not happen:** an image that needs something new from the host goes out as a bugfix and meets the older file. The command then ends with 0 and `Started` while services restart ([lab/050](../../../lab/050-main-tag/README.md) (f)).
+**What must not happen:** an image that needs something new from the host goes out as a bugfix and meets the older file. The command then ends with 0 and `Started` while services restart ([lab/075](../../../lab/075-main-tag/README.md) (f)).
 
-**Why the list covers that** (inference): whatever the host gives a container, it gives by the compose file, the manifests, the broker or what `install-host.sh` runs. For the image to work anywhere at all, the same release has to change one of them. CI compares with the last release, so the order of commits does not matter. The three cases of lab/050 (f), a mount, a variable, a service, are each a change of `compose.yml`.
+**Why the list covers that** (inference): whatever the host gives a container, it gives by the compose file, the manifests, the broker or what `install-host.sh` runs. For the image to work anywhere at all, the same release has to change one of them. CI compares with the last release, so the order of commits does not matter. The three cases of lab/075 (f), a mount, a variable, a service, are each a change of `compose.yml`.
 
 **What it does not cover:**
 
@@ -67,7 +67,7 @@
 | **A field inside an `object` argument** is renamed or newly asked for | an older `run.sh`, or a run that was open, still sends the old one: an error, or the field is passed over in silence; the stack is up | as likely as the next. No contract changes and SVC-89's test passes. **By hand:** the author raises `VERSION` |
 | An op's **answer** or a chat event changes its form | an older `run.sh`, or a run that was open, fails with an error of its own; the stack is up | the most likely. **By hand**, the same |
 | A service changes how it keeps its data | nothing at the update; going back may fail | no matter of host or file |
-| A new place that `install-host.sh` copies from **or runs**, outside the list | the host keeps the old: lab/050 (f), or, as with the build cache, an old value that nothing tells of | rare: the first line of such a change is in `install-host.sh`, which is listed. **What that place itself runs is not**: this is how the build cache was missed here at first |
+| A new place that `install-host.sh` copies from **or runs**, outside the list | the host keeps the old: lab/075 (f), or, as with the build cache, an old value that nothing tells of | rare: the first line of such a change is in `install-host.sh`, which is listed. **What that place itself runs is not**: this is how the build cache was missed here at first |
 | A changed option that only `install.sh` hands over | root's `stack.py` checks each by name (SEC-122), so it is changed too | covered |
 
 <a id="guards"></a>
@@ -80,7 +80,7 @@
 | **Nothing but the rule, and `VERSION` by hand (decided)** | 0 | the list cannot be forgotten, since CI reads the difference itself. Left are the holes above |
 | A test that the version was raised, as for the template today | – | **not needed**: nobody raises it. And today's test does not do what it seems to: it asks that the template's version be past a fixed number. `fc560300` changed the broker, the version stayed 11, and nothing noticed |
 | A test that all that `install-host.sh` copies or runs is in the list | about 8, more to follow what those files run | closes the hole of a new place, if it follows them; one that looks at what is copied alone would have missed the build cache. Not taken |
-| A check in the image (lab/050) | about 18 | one right sentence in the journal, while the command still ends with 0. Also makes a small failure a whole one. Not taken |
+| A check in the image (lab/075) | about 18 | one right sentence in the journal, while the command still ends with 0. Also makes a small failure a whole one. Not taken |
 
 `x-claude-sandbox-version`, which people raise by hand (STK-09), is then needed for a clone alone. **Decided so:** `install.sh` checks it in a clone only.
 
@@ -90,7 +90,7 @@
 `1.4` moves for each image by itself, some seconds apart, and an update can fall in between. It can also stay half moved if CI is cut short, until its next run.
 
 - **By the rule a bugfix changes no contract, no port, no job kind and no mount**, so an image of `1.4.2` and one of `1.4.3` fit together, but for the forms that no contract says. There it is the author who has to raise the minor. No further logic.
-- **Within one host all is fetched before anything is exchanged**: where one of the four cannot be had, nothing is touched (lab/050 (d)).
+- **Within one host all is fetched before anything is exchanged**: where one of the four cannot be had, nothing is touched (lab/075 (d)).
 - **Open runs** are of the older `runs` image until they end, under any scheme. The same rule keeps them working, but for the holes above.
 - **The pages and the web driver** (`web-server`, `drivers`) speak without a contract. In the seconds of an update a page may meet the other one; an open browser tab does so today.
 

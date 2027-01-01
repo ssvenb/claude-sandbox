@@ -2,7 +2,7 @@
 
 # A published address that comes late: can a loop in the web server's image help?
 
-Asked by the user on 2026-12-30, who wants neither the sysctl line nor the broker's loop ([decisions](../decisions.md)). Assessed from the code at `3fe72bbc`, the recorded results of [lab/046](../../../lab/046-late-address/README.md), and the source of Docker Engine 29.10.2 and Compose 5.8.1. **Since then decided, and shown by [lab/051](../../../lab/051-web-server-last/README.md)**: the web server's container starts last.
+Asked by the user on 2026-12-30, who wants neither the sysctl line nor the broker's loop ([decisions](../decisions.md)). Assessed from the code at `3fe72bbc`, the recorded results of [lab/046](../../../lab/046-late-address/README.md), and the source of Docker Engine 29.10.2 and Compose 5.8.1. **Since then decided, and shown by [lab/076](../../../lab/076-web-server-last/README.md)**: the web server's container starts last.
 
 ## In short
 
@@ -60,9 +60,9 @@ At a boot Docker starts each container for itself, so there only the web server 
 - **What is given up:** after a boot at which the VPN comes up later than Docker, **the web UI stays away until somebody runs a command**. STK-31 promises that it comes by itself; that part goes, or the sysctl or a loop comes back. Running sessions, services and `run.sh` are not touched.
 - **Where it hurts:** a machine that boots unattended and is reached only over that web UI. Somebody needs another way in, SSH for instance.
 
-**What the PoC showed** ([lab/051](../../../lab/051-web-server-last/README.md)): without the address the web server's container alone was down, the 11 others healthy, and the command ended with 1 and named the address. Once it was there, the same command brought the web UI in 1 to 2 s and touched nothing else. A port taken by another program ends in the same place.
+**What the PoC showed** ([lab/076](../../../lab/076-web-server-last/README.md)): without the address the web server's container alone was down, the 11 others healthy, and the command ended with 1 and named the address. Once it was there, the same command brought the web UI in 1 to 2 s and touched nothing else. A port taken by another program ends in the same place.
 
-- **It must depend on the others being started, not healthy** (`service_started`). With `service_healthy` a stack that is partly down blocks its own repair ([lab/050](../../../lab/050-main-tag/README.md), part `waits`).
+- **It must depend on the others being started, not healthy** (`service_started`). With `service_healthy` a stack that is partly down blocks its own repair ([lab/075](../../../lab/075-main-tag/README.md), part `waits`).
 - **After a boot nothing brings the web UI by itself**: 25 s after the address had come it was still down.
 - **A driver left out by `--skip`** must not be in the list, or be left out by a profile with `required: false`; else Compose stops.
 - About 4 lines, not 3.
@@ -72,6 +72,6 @@ At a boot Docker starts each container for itself, so there only the web server 
 
 | ID | In short |
 |---|---|
-| ASM-80 | started last, the published container alone stays down without its address, and the command brings it once the address is there: `doable` ([lab/051](../../../lab/051-web-server-last/README.md)) |
+| ASM-80 | started last, the published container alone stays down without its address, and the command brings it once the address is there: `doable` ([lab/076](../../../lab/076-web-server-last/README.md)) |
 
 **Confidence:** high that a loop in the image and a restart policy cannot help (source and lab/046); high that starting last works, on a stand-in host with the address on its loopback device.

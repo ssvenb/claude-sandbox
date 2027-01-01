@@ -39,7 +39,7 @@ What else holds:
 ## Open
 
 - **For the user:** nothing. [The questions and answers](options.md#questions).
-- **A web UI at an address that comes late**: its container starts last, decided and shown ([lab/051](../../lab/051-web-server-last/README.md)). After a boot at which the address comes late, the web UI stays down until the command is run again.
+- **A web UI at an address that comes late**: its container starts last, decided and shown ([lab/076](../../lab/076-web-server-last/README.md)). After a boot at which the address comes late, the web UI stays down until the command is run again.
 - **[A fault that nobody has explained](decisions.md#docker-init)**: three or four times one container did not start. The cause is open; removing that container and running the command again helped. A sentence says so, no code (decided).
 - **ASM-96, CI making a release at GitHub**, is untested: it needs a repository whose packages and releases may be written to.
 - **`make-way` and `back`**, Docker's restart for Sysbox, were changed in the lab's copy of the product but not run in that form ([03](findings/03-boot-and-restart.md)).

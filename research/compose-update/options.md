@@ -119,7 +119,7 @@ flowchart LR
 - **The rule for minors goes by paths.** It calls some changes a minor that are none (a comment in a contract), and does not see a change in the form of an answer, a chat event or a field inside an argument.
 - **A minor restarts the whole stack.** Open runs go on, but the web UI is away for about 11 s and the sandbox service for about 5 s ([lab/066](../../lab/066-minor-update/README.md)).
 - The registry's writer gets the sandbox and its secrets at the next bugfix.
-- At a minor, and at a bugfix of the web server, without the web UI's address there (a VPN that is down) the web UI is down until the command is run again ([lab/051](../../lab/051-web-server-last/README.md)).
+- At a minor, and at a bugfix of the web server, without the web UI's address there (a VPN that is down) the web UI is down until the command is run again ([lab/076](../../lab/076-web-server-last/README.md)).
 - A taken port is reported by Docker's own message, and a stranger's container with our label is left where it is. Accepted.
 - Whoever stops a container by hand finds it stopped after a boot.
 - Where install-host.sh is cut short between removing the containers and bringing them back, a boot no longer repairs it; the command does ([lab/047](../../lab/047-docker-restart-sysbox/README.md)).
@@ -151,14 +151,14 @@ For the owner to do, once: switch on "Enable release immutability" in the reposi
 <a id="which-tag"></a>
 ### Which moving tag
 
-**No longer asked.** `main` or one for each template version was open until 2026-12-30, when the user chose versions, after seeing what lab/050 (f) showed of `main` with an older file.
+**No longer asked.** `main` or one for each template version was open until 2026-12-30, when the user chose versions, after seeing what lab/075 (f) showed of `main` with an older file.
 
 <a id="assumptions"></a>
 ## Assumptions and the PoCs' verdicts
 
 What carries over to the decided path: [from the first PoC](decisions.md#carries-over), [from the second](findings/09-version-on-host.md#carries-over). The third ran the decided path itself; of its eight assumptions ASM-96 alone is `untested`.
 
-Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull requests #583 (040 to 049), #589 (050, 051) and #600 (065 to 072).
+Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab/level2/README.md)), merged with pull requests #583 (040 to 049), #589 (075, 076) and #600 (065 to 072).
 
 | ID | In short | Status | On |
 |---|---|---|---|
@@ -170,8 +170,8 @@ Run on 2026-12-30 with the real images on stand-in hosts ([lab/level2](../../lab
 | ASM-56 | the late address | `doable` ([lab/046](../../lab/046-late-address/README.md)), after a boot; not an update without the address | [03](findings/03-boot-and-restart.md) |
 | ASM-59 | Docker's restart, Sysbox's installation | `doable` ([lab/047](../../lab/047-docker-restart-sysbox/README.md)) | [03](findings/03-boot-and-restart.md) |
 | ASM-60 | a network that is gone | `doable` ([lab/048](../../lab/048-network-gone/README.md)) | [02](findings/02-mechanisms.md) |
-| ASM-81 | the one command with the moving tag `main` | `doable` ([lab/050](../../lab/050-main-tag/README.md)): (a) to (d); (e) with small changes; (f) a file that is too old is not said clearly. **The tag is withdrawn since** | [02](findings/02-mechanisms.md) |
-| ASM-80 | the published container started last | `doable` ([lab/051](../../lab/051-web-server-last/README.md)) | [07](findings/07-late-address.md) |
+| ASM-81 | the one command with the moving tag `main` | `doable` ([lab/075](../../lab/075-main-tag/README.md)): (a) to (d); (e) with small changes; (f) a file that is too old is not said clearly. **The tag is withdrawn since** | [02](findings/02-mechanisms.md) |
+| ASM-80 | the published container started last | `doable` ([lab/076](../../lab/076-web-server-last/README.md)) | [07](findings/07-late-address.md) |
 | ASM-94 | a minor: `install-host.sh` brings the whole stack to it, an open run beside it | `doable` ([lab/066](../../lab/066-minor-update/README.md)): the web UI away about 11 s, the sandbox service about 5 s | [09](findings/09-version-on-host.md) |
 | ASM-95 | `install.sh` and a new run bring no older image back | `doable` ([lab/067](../../lab/067-no-older-image/README.md)) | [09](findings/09-version-on-host.md) |
 | **ASM-96** | CI makes a release at GitHub | `untested` | [08](findings/08-release-numbers.md) |

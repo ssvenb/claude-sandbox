@@ -383,13 +383,65 @@ def test_a_tag_named_as_the_target_branch_stands_for_nothing(tmp_path):
 
 
 def test_a_failed_fetch_of_the_target_branch_rejects_no_push(tmp_path):
-    """GW-14: the guard goes on with the branch as last fetched, or without it."""
+    """GW-14: the guard goes on with the branch as last fetched."""
     work, env = merged_into_target(tmp_path, "newest")
     git("update-ref", "-d", f"refs/heads/{TARGET}", cwd=tmp_path / "origin.git", env=BASE)
-    without = push(work, {**env, "TARGET_BRANCH": "nowhere"})
-    assert without.returncode and "Outside them: src/x.py" in without.stderr, without.stderr
     done = push(work, env)
     assert done.returncode == 0, done.stderr
+
+
+def test_a_target_branch_neither_origin_nor_the_clone_has_rejects_no_push_by_itself(tmp_path):
+    """GW-14: the guard goes on without it: src/x.py, which no branch of origin's the clone has holds, counts."""
+    work, env = merged_into_target(tmp_path, "nothing")
+    env = {**env, "TARGET_BRANCH": "nowhere"}
+    refused = push(work, env)
+    assert refused.returncode and "Outside them: src/x.py" in refused.stderr, refused.stderr
+    done = push(work, {**env, "PUSH_PATHS": json.dumps(["docs/**", "src/**"])})
+    assert done.returncode == 0, done.stderr
+
+
+# --- a branch origin does not have (GW-14, issue #599): what origin's branches have does not count ---
+
+def deleted_on_origin(tmp_path):
+    """The branch, cut from main, changed src/x.py and was pushed; origin deleted it unmerged, the clone
+    still having it as last fetched. Only docs/** may be pushed."""
+    work, env = paths_clone(tmp_path, ["docs/**"])
+    commit(work, BASE, ("src/x.py", "others'"))
+    git("push", "-q", "--no-verify", "origin", BRANCH, cwd=work, env=BASE)
+    git("update-ref", "-d", f"refs/heads/{BRANCH}", cwd=tmp_path / "origin.git", env=BASE)
+    return work, env
+
+
+@pytest.mark.parametrize("target", [{}, {"TARGET_BRANCH": "main"}], ids=["no target", "target"])
+def test_commits_on_a_branch_origin_deleted_do_not_count(tmp_path, target):
+    """GW-14: nor where nothing new is pushed; the run's own commits after them do, each of them."""
+    work, env = deleted_on_origin(tmp_path)
+    env = {**env, **target}
+    dry = git("push", "--dry-run", "origin", BRANCH, cwd=work, env=env, check=False)
+    assert dry.returncode == 0, dry.stderr
+    commit(work, BASE, ("README", "edited"))
+    commit(work, BASE, ("docs/a.md", "edited"))
+    done = push(work, env)
+    assert done.returncode and done.stderr.splitlines()[0].endswith("Outside them: README"), done.stderr
+
+
+def test_commits_merged_into_another_of_origins_branches_do_not_count(tmp_path):
+    """GW-14: the clone knows them by that branch alone, no TARGET_BRANCH set."""
+    work, env = merged_into_target(tmp_path, "newest")
+    del env["TARGET_BRANCH"]
+    done = push(work, env)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_nearest_commit_origin_has_is_sought_along_first_parents(tmp_path):
+    """GW-14: a merge of a branch origin has brings in its commits as the run's: they are on no first parent."""
+    work, env = merged_into_target(tmp_path, "newest")
+    del env["TARGET_BRANCH"]
+    git("switch", "-q", "-C", BRANCH, "origin/main", cwd=work, env=BASE)
+    commit(work, BASE, ("docs/a.md", "own"))
+    git("merge", "-q", "--no-edit", f"origin/{TARGET}", cwd=work, env=BASE)
+    done = push(work, env)
+    assert done.returncode and "Outside them: src/x.py" in done.stderr, done.stderr
 
 
 @pytest.mark.parametrize("bring_in", ["rebase", "merge"])

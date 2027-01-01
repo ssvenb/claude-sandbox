@@ -12,7 +12,7 @@ ORC-138, ORC-165, ORC-241, ORC-258, ORC-259), what the agents' messages hold and
 engineer writes requirements (ORC-166..174, ORC-312, ORC-313) do not depend on these steps, and are not drawn; nor are how the researcher
 researches and what the reviewer checks on its pull request (ORC-197..206, ORC-208..211), nor how the
 PoC engineer experiments in `lab/`, what the reviewer checks on its pull request and where the lead
-hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259), nor the trace from research
+hands its verdicts (ORC-240..249, ORC-251, ORC-252, ORC-256..259, ORC-314), nor the trace from research
 assumptions to experiments to requirements (ORC-260..266): the researcher, or the requirements
 engineer, takes a PoC engineer's results on the integration branch, once its pull request is merged there (ORC-256, ORC-265), and
 CI checks the trace. A researcher and a PoC engineer take

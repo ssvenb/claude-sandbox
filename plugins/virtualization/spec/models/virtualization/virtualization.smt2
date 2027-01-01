@@ -58,8 +58,8 @@
 (declare-const with-image Bool)      ; `kvm up --image`
 (declare-const room Bool)            ; the broker finds a place for the VM as `kvm up` asks (VIRT-25)
 (declare-const comes Bool)           ; the image is fetched and arrives whole in its time (VIRT-27)
-(declare-const sum-size-ok Bool)     ; its size and SHA-256 are as they have to be (SEC-152)
-(declare-const header-ok Bool)       ; it is a qcow2 image that SEC-153 lets pass
+(declare-const sum-size-ok Bool)     ; its size and SHA-256 are as they have to be (SEC-153)
+(declare-const header-ok Bool)       ; it is a qcow2 image that SEC-154 lets pass
 (declare-const own-image Bool)       ; the project's image is the plugin's own Debian 13
 (declare-const login Bool)           ; the VM takes the broker's login in its time (VIRT-22)
 (declare-const other-login Bool)     ; the start under way, for which a second `kvm up` waits, ends well (VIRT-24)
@@ -119,18 +119,18 @@
 ; --- REQUIREMENTS.md: Plugins › virtualization › The KVM broker -------------------------------------------------
 
 (clause VIRT-12@fc1050eca0fc (and kvm checked (=> docker sysbox) (not other-stop)) (kvm-broker started))
-(clause VIRT-13@71981dd4e2d6 (and kvm kvm-dev image-built (not dev-opens)) (startup stops))
-(clause VIRT-14@02c9883ce1fe (and kvm kvm-dev image-built dev-opens forwards) (startup stops))
+(clause VIRT-13@ccbbb88e8f18 (and kvm kvm-dev image-built (not dev-opens)) (startup stops))
+(clause VIRT-14@eae1f7103937 (and kvm kvm-dev image-built dev-opens forwards) (startup stops))
 (clause VIRT-15@b1b9feb829c2 (and kvm checked (not broker-starts)) (startup stops))
 (not-modelled VIRT-16@75f1cd2f17a4 "which settings file each setting is read from, and their defaults: the situation's variables, not an outcome")
 (clause VIRT-17@e6d4970cbeda (and kvm up) (vm-image there))
-(clause VIRT-18@9521920becf6 (and kvm (not image-built)) (startup stops))
+(clause VIRT-18@f12f26904e5b (and kvm (not image-built)) (startup stops))
 
 ; --- REQUIREMENTS.md: Plugins › virtualization › The `kvm` command ----------------------------------------------
 
 (not-modelled VIRT-19@f211ca9f792c "a command on the agent's PATH: a standalone fact, cannot conflict")
 (clause VIRT-20@3ddf3e773af1 (and placed (not with-image) login) (kvm-exit e0) (vm-after has))
-(clause VIRT-21@1ca9ae8bf0ef (and passes login) (kvm-exit e0) (vm-after has))
+(clause VIRT-21@17241b56989c (and passes login) (kvm-exit e0) (vm-after has))
 (clause VIRT-22@11efd17d94d7 (and boots (not login)) (kvm-exit e1) (vm-after none))
 (not-modelled VIRT-23@f7974ec84f62 "what kvm up prints while it goes on: no outcome of its end")
 (clause VIRT-24@fd319adcd12a (and up-asks (= vm v-up) (not with-image)) (kvm-exit e0) (vm-after has))
@@ -139,7 +139,7 @@
 (clause VIRT-24@fd319adcd12a (and up-asks (= vm v-coming) (not with-image) other-login) (kvm-exit e0) (vm-after has))
 (clause VIRT-24@fd319adcd12a (and up-asks (= vm v-coming) (not with-image) (not other-login)) (vm-after none))
 (clause VIRT-25@9bdc0b8d8ae9 (and to-start (not room)) (kvm-exit e3) (vm-after none) (qemu-starts no))
-(clause VIRT-26@7e47bdc92bd8 (and arrived (not (and sum-size-ok header-ok))) (kvm-exit e1) (vm-after none) (image-left none))
+(clause VIRT-26@b11dcd7367cb (and arrived (not (and sum-size-ok header-ok))) (kvm-exit e1) (vm-after none) (image-left none))
 (clause VIRT-27@486ed35a8379 (and placed with-image (not comes)) (kvm-exit e1) (vm-after none) (qemu-starts no) (image-left none))
 (clause VIRT-28@84b15eb07cf0 (and (= op o-down) answers) (kvm-exit e0) (vm-after none))
 (clause VIRT-28@84b15eb07cf0 (and (= op o-down) answers (= vm v-coming)) (waiting-up e1))
@@ -162,8 +162,8 @@
 
 (clause VIRT-37@c2d1de915710 (= op o-session-end) (vm-after none))
 (clause VIRT-38@a8f09c3777ea (= op o-broker-ends) (vm-after none) (place free))
-(clause VIRT-39@7604d1251fa5 (= op o-vm-ends) (vm-after none) (last-end kept))
-(clause VIRT-39@7604d1251fa5 (and (= op o-vm-ends) (= vm v-coming)) (waiting-up e1))
+(clause VIRT-39@72794bf00cad (= op o-vm-ends) (vm-after none) (last-end kept))
+(clause VIRT-39@72794bf00cad (and (= op o-vm-ends) (= vm v-coming)) (waiting-up e1))
 (clause VIRT-42@36a0b0f3b264 idle-end (vm-after none))
 (clause VIRT-43@c667829f91b0 (and probing probe-login procs) (probe-count some) (vm-after has))
 (clause VIRT-43@c667829f91b0 (and probing (not (and probe-login procs))) (probe-count none))
@@ -173,13 +173,13 @@
 ; --- SECURITY.md: Plugins › virtualization ----------------------------------------------------------------------
 
 (clause VIRT-04@38257186c5d3 (and docker up) (inside-limits none-relied-on))
-(not-modelled SEC-149@48892f1ac0bf "what every VM's container is started with: a standalone fact, cannot conflict")
-(not-modelled SEC-150@a9c032366bfe "at which address the VM's container listens: a standalone fact, cannot conflict")
-(not-modelled SEC-151@8de7a1dbc853 "who may have the program in the VM's container act: a standalone fact, cannot conflict")
-(clause SEC-152@8ea1e11f3915 (and arrived (not sum-size-ok)) (qemu-starts no))
-(clause SEC-153@63dba54cdd31 (and arrived sum-size-ok (not header-ok)) (qemu-starts no))
-(clause SEC-154@bd0e4e1f94a2 boots (qemu-bound memory-and-2-gib-one-arena))
-(clause SEC-155@dd4f87e7a994 (and placed with-image) (image-seen-by the-vms-container-alone))
-(clause SEC-156@a6ca462bf538 boots (guest-kvm none))
-(not-modelled SEC-157@f4de916d19bb "where the two login keys are made and stay: a standalone fact, cannot conflict")
-(not-modelled SEC-158@5d1885b45338 "whose host key ssh kvm accepts: a standalone fact, cannot conflict")
+(not-modelled SEC-150@48892f1ac0bf "what every VM's container is started with: a standalone fact, cannot conflict")
+(not-modelled SEC-151@a9c032366bfe "at which address the VM's container listens: a standalone fact, cannot conflict")
+(not-modelled SEC-152@8de7a1dbc853 "who may have the program in the VM's container act: a standalone fact, cannot conflict")
+(clause SEC-153@8ea1e11f3915 (and arrived (not sum-size-ok)) (qemu-starts no))
+(clause SEC-154@63dba54cdd31 (and arrived sum-size-ok (not header-ok)) (qemu-starts no))
+(clause SEC-155@bd0e4e1f94a2 boots (qemu-bound memory-and-2-gib-one-arena))
+(clause SEC-156@dd4f87e7a994 (and placed with-image) (image-seen-by the-vms-container-alone))
+(clause SEC-157@a6ca462bf538 boots (guest-kvm none))
+(not-modelled SEC-158@f4de916d19bb "where the two login keys are made and stay: a standalone fact, cannot conflict")
+(not-modelled SEC-159@5d1885b45338 "whose host key ssh kvm accepts: a standalone fact, cannot conflict")

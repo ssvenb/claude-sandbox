@@ -262,7 +262,7 @@ identity, may mount what its hook was handed. `sibling_pass` refuses what the he
 |---|---|
 | a demo | the mirror; what the sibling plugins pass (certificates, the project's data read-only, the routes, a secret); where its plugin asks for it, the home copy |
 | an editor's | the mirror; its volume of its own; its settings, a secret: its hook passes them with `sibling_pass("pass_files", …)`, its page server takes that mount out of `plugin_spec` of its own name, and leaves out the project's data, which is in every such answer; its server's program, a second secret the hook passes, since the plugin's directory is in the runs' image and nowhere on the host |
-| a virtual machine's | a volume of the plugin's own, by which its disk is on the disk and not in memory; it has the feature `kvm`, and [the Docker broker lets it forward nothing](../../../broker/spec/ARCHITECTURE.md#the-docker-broker) (SEC-148) |
+| a virtual machine's | a volume of the plugin's own, by which its disk is on the disk and not in memory; it has the feature `kvm`, and [the Docker broker lets it forward nothing](../../../broker/spec/ARCHITECTURE.md#the-docker-broker) (SEC-149) |
 | the other plugins, the agents | none: they start no container that names mounts. A process of a plugin's own (`start_process`) has one mount, the sandbox service's secret; the project's data and an agent's home copy are passed to the run's container (`pass_data_dir`, `pass_volume`) |
 
 **No path of the host.** A mount's source is a volume or a secret and nothing else (RTM-19), so a request that names a path is refused by its field, before anything is looked up (RTM-03), and no helper takes one (SBX-08). A path would get past SBX-42: it could name the service key,

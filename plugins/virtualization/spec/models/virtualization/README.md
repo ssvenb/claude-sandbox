@@ -4,7 +4,7 @@
 the run's one VM comes and goes. Whatever else may stop a run at its start is one "other stop". Each transition is labelled with its trigger and the requirements whose clauses give it.
 
 What holds wherever the run goes is not drawn: the Docker daemon the container gets (VIRT-02, VIRT-04), no `/dev/kvm` and what the agent is told in its place (VIRT-05, VIRT-07, VIRT-09), and what
-each VM is started with (its boot VIRT-34 and VIRT-35, no KVM in it SEC-156, QEMU's bound SEC-154).
+each VM is started with (its boot VIRT-34 and VIRT-35, no KVM in it SEC-157, QEMU's bound SEC-155).
 
 ## A run's start
 
@@ -44,9 +44,9 @@ stateDiagram-v2
     NoVM --> NoVM : kvm up, no place found on the host, exit 3 (VIRT-25)
     NoVM --> NoVM : kvm down, exit 0 (VIRT-28)
     NoVM --> Coming : kvm up (VIRT-20)
-    NoVM --> Image : kvm up --image, passed on unread (VIRT-21, SEC-155)
+    NoVM --> Image : kvm up --image, passed on unread (VIRT-21, SEC-156)
     Image --> NoVM : not fetched, stalled, cut short, exit 1 (VIRT-27)
-    Image --> NoVM : refused by size, sum or header, no QEMU, exit 1 (VIRT-26, SEC-152, SEC-153)
+    Image --> NoVM : refused by size, sum or header, no QEMU, exit 1 (VIRT-26, SEC-153, SEC-154)
     Image --> Coming : passes
     Coming --> Coming : a second kvm up waits (VIRT-24)
     Coming --> NoVM : no login in 120 s or 300 s, exit 1 (VIRT-22)

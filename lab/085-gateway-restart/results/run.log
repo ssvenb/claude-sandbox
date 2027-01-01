@@ -1,0 +1,29 @@
+085 restart — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:33:45Z
+config.yaml: 18 lines without comments
+before: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== docker restart (stop signal, then SIGKILL after 3 s), 2 s after the connections were opened
+docker restart took 3796 ms
+download: 51200 of 102400 in 4.957281 s, exit 18 | tunnel: 51200 of 102400 in 4.956006 s, exit 18 | WebSocket: 4.9 ENDED by the other side code 1006 sent 9 echoed 9
+new requests, 20 a second: 62 failed, between 1.94 and 6.05 s: 4.11 s away
+after, the MCP session of before: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== SIGKILL, then docker start
+docker start took 591 ms
+download: 20480 of 81920 in 1.931792 s, exit 18 | tunnel: 20480 of 81920 in 1.919359 s, exit 18 | WebSocket: 1.9 ENDED by the other side code 1006 sent 3 echoed 3
+new requests, 20 a second: 16 failed, between 1.94 and 2.72 s: 0.78 s away
+after: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== a second gateway takes over: started beside the first under the same name, then the first is told to stop and ends with its last connection (30 s at most)
+download: 122880 of 122880 in 11.923460 s, exit 0 | tunnel: 121856 of 122880 in 11.914894 s, exit 18 | WebSocket: 11.9 ENDED by the other side code 1006 sent 23 echoed 23
+new requests, 20 a second: none failed
+the first gateway ended 9 s after its signal
+after, by the second alone: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== one kind of connection alone (8 s long) when the gateway is told to stop after 2 s: does it wait? Without and with connectionMinTerminationDeadline
+websocket, minimum none: 1.9 ENDED by the other side code 1006 sent 3 echoed 3 | the gateway ended 356 ms after its signal
+tunnel, minimum none: 20480 of 81920 bytes, exit 18 | the gateway ended 350 ms after its signal
+download, minimum none: 81920 of 81920 bytes, exit 0 | the gateway ended 6221 ms after its signal
+download, minimum 12s: 81920 of 81920 bytes, exit 0 | the gateway ended 12250 ms after its signal
+websocket, minimum 12s: 8.1 closed by us code 1006 sent 15 echoed 15 | the gateway ended 12263 ms after its signal
+tunnel, minimum 12s: 81920 of 81920 bytes, exit 0 | the gateway ended 12275 ms after its signal

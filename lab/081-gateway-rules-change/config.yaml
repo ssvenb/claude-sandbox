@@ -1,0 +1,8 @@
+# Each session has a port of its own here, to see what taking a port away does; the rules are on the routes.
+config: {connectionTerminationDeadline: 2s}
+gateways:
+  sa: {port: 3001, frontendPolicies: {connect: {mode: route}}}
+  sb: {port: 3002, frontendPolicies: {connect: {mode: route}}}      # b's port
+routes:
+- {name: a, gateways: sa, backends: [{host: "broker:8000"}]}
+- {name: b, gateways: sb, backends: [{host: "broker:8000"}]}        # b's rule

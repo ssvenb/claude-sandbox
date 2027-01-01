@@ -1,0 +1,23 @@
+082 plain TCP — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:12Z
+config.yaml: 25 lines without comments
+postgres (PostgreSQL) 18.7
+
+== session a
+ssh host.vpn-a: inside-vpn-a
+psql host.vpn-a, by socat in the session: db_of_vpn_a
+ssh host.vpn-b: inside-vpn-b
+psql host.vpn-b, by socat in the session: db_of_vpn_b
+psql gateway:15432 (vpn-a), no helper: db_of_vpn_a
+CONNECT: host.vpn-a:80 403, 10.50.0.10:22 404, host.vpn-a:22 with Host: host.vpn-b HTTP/1.1 403 Forbidden
+
+== session b
+ssh host.vpn-a: nc: Proxy error: "HTTP/1.0 403 Forbidden"
+psql host.vpn-a, by socat in the session: psql: error: connection to server at "127.0.0.1", port 15433 failed: server closed the connection unexpectedly
+ssh host.vpn-b: nc: Proxy error: "HTTP/1.0 403 Forbidden"
+psql host.vpn-b, by socat in the session: psql: error: connection to server at "127.0.0.1", port 15434 failed: server closed the connection unexpectedly
+psql gateway:15432 (vpn-a), no helper: psql: error: connection to server at "gateway" (10.82.2.2), port 15432 failed: server closed the connection unexpectedly
+CONNECT: host.vpn-a:80 403, 10.50.0.10:22 404, host.vpn-a:22 with Host: host.vpn-b HTTP/1.1 403 Forbidden
+
+== what each VPN container was asked for
+vpn-a:       1 CONNECT 10.50.0.10:22;      2 CONNECT 10.50.0.10:5432;
+vpn-b:       1 CONNECT 10.50.0.10:22;      1 CONNECT 10.50.0.10:5432;

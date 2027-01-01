@@ -1,0 +1,20 @@
+# The lead may call every tool, and start sessions as coder or reviewer alone; the coder may read sessions, the third session nothing.
+gateways:
+  default: {port: 3000}
+routes:
+- matches: [{path: {pathPrefix: /mcp}}]
+  policies:
+    requestHeaderModifier: {remove: [x-caller]}
+    mcpAuthorization:
+      rules:
+      - allow: 'source.address == "@NET@.1.10" && mcp.tool.name in ["start_session", "read_session", "merge_pull_request"]'
+      - allow: 'source.address == "@NET@.2.10" && mcp.tool.name == "read_session"'
+    mcpGuardrails:                       # the rules above do not see a tool's arguments; this does
+      processors:
+      - kind: expression
+        methods: {tools/call: request}
+        condition: 'mcp.params.name == "start_session" && !(mcp.params.arguments.role in ["coder", "reviewer"])'
+        reject: this role may not be started
+  backends: [{mcp: {targets: [{name: orchestrator, mcp: {host: "http://orchestrator:8000/mcp"}}]}}]
+- matches: [{path: {pathPrefix: /v1}}]    # the model's stand-in
+  backends: [{host: "model:8001"}]

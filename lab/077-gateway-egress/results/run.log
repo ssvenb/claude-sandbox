@@ -1,0 +1,52 @@
+077 egress — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:13Z
+config.yaml: 55 lines without comments
+
+== whose certificate a session sees
+github.com: issuer=CN=lab gateway CA
+api.github.com: issuer=CN=lab gateway CA
+registry.npmjs.org: issuer=C=US, O=Google Trust Services, CN=WE6
+api.anthropic.com: issuer=C=US, O=Google Trust Services, CN=WE1
+example.com: issuer=C=US, O=SSL Corporation, CN=Cloudflare TLS Issuing ECC CA 3
+
+== no token in the container
+a: GH_TOKEN=placeholder
+
+== git and gh, a (may write) and b (may read)
+a git ls-remote: exit 0 | a75cc8d0ef4faa56a555b4487d8e55978e9589e8	refs/heads/main|
+a gh pr list: exit 0 | [{"number":617}]|
+a gh api, one pull request: exit 0 | 1|
+b git ls-remote: exit 0 | a75cc8d0ef4faa56a555b4487d8e55978e9589e8	refs/heads/main|
+b gh pr list: exit 0 | [{"number":617}]|
+b gh api, one pull request: exit 0 | 1|
+b git push, dry run: exit 128 | remote: authorization failed|fatal: unable to access 'https://github.com/ssvenb/claude-sandbox.git/': The requested URL returned error: 403|
+b gh pr create: exit 1 | pull request create failed: HTTP 403: 403 Forbidden (https://api.github.com/graphql)|
+b REST: POST pulls: exit 1 | authorization failedgh: HTTP 403|
+b GraphQL mutation, escaped as \u006d: exit 0 | authorization failed 403|
+b git-receive-pack by POST: exit 0 | 404|
+b another x-caller by its own header: exit 0 | route not found 404|
+a another repository: exit 128 | remote: route not found|fatal: repository 'https://github.com/agentgateway/agentgateway.git/' not found|
+a git push, dry run: exit 0 | To https://github.com/ssvenb/claude-sandbox.git| * [new branch]      HEAD -> claude-code/20270101-eeb80e|
+
+== a replaced token file, without a restart
+before: 200
+a's token replaced by a made-up one: 401 after 1117 ms
+b meanwhile: 200
+the good one again: 200 after 1351 ms
+
+== npm, and Claude Code to the real API
+a npm install (express): exit 0 | npm notice|
+a Claude Code with a made-up token (the API's own refusal is the answer wanted): exit 0 | "is_error":true "api_error_status":401 "result":"Failed to authenticate. API Error: 401 OAuth access token is invalid."|
+
+== the gateway's log: requests by route, method, status
+     25 default/tcproute0  
+      4 default/a-api http.method=GET http.status=200
+      3 default/b-api http.method=POST http.status=403
+      3 default/b-api http.method=POST http.status=200
+      3 default/a-git http.method=POST http.status=200
+      3 default/a-git http.method=GET http.status=200
+      2 default/b-api http.method=GET http.status=200
+      2 default/a-api http.method=GET http.status=401
+      1 default/b-git http.method=POST http.status=200
+      1 default/b-git http.method=GET http.status=403
+      1 default/b-git http.method=GET http.status=200
+      1 default/a-api http.method=POST http.status=200

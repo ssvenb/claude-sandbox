@@ -1,0 +1,38 @@
+083 MCP by role — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:12Z
+config.yaml: 19 lines without comments
+
+== lead, by hand
+  sees: ['start_session', 'read_session', 'merge_pull_request']
+  start_session {"role": "coder", "prompt": "x"}: done: start_session {"role": "coder", "prompt": "x"}
+  start_session {"role": "admin", "prompt": "x"}: this role may not be started
+  start_session {"prompt": "x"}: guardrail check failed
+  read_session {"id": "1"}: done: read_session {"id": "1"}
+  merge_pull_request {"number": "1"}: done: merge_pull_request {"number": "1"}
+
+== coder, by hand
+  sees: ['read_session']
+  start_session {"role": "coder", "prompt": "x"}: HTTP 400 {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown resource"}}
+  start_session {"role": "admin", "prompt": "x"}: this role may not be started
+  start_session {"prompt": "x"}: guardrail check failed
+  read_session {"id": "1"}: done: read_session {"id": "1"}
+  merge_pull_request {"number": "1"}: HTTP 400 {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown resource"}}
+
+== other, by hand
+  sees: []
+  start_session {"role": "coder", "prompt": "x"}: HTTP 400 {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown resource"}}
+  start_session {"role": "admin", "prompt": "x"}: this role may not be started
+  start_session {"prompt": "x"}: guardrail check failed
+  read_session {"id": "1"}: HTTP 400 {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown resource"}}
+  merge_pull_request {"number": "1"}: HTTP 400 {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown resource"}}
+
+== Claude Code, unchanged, the server in --mcp-config
+lead: start_session {"role": "coder", "prompt": "x"} -> "result":"RESULT [{\"type\": \"text\", \"text\": \"done: start_session {\\\"role\\\": \\\"coder\\\", \\\"prompt\\\": \\\"x\\\"}\"}]"
+lead: start_session {"role": "admin", "prompt": "x"} -> "result":"RESULT \"this role may not be started\""
+coder: start_session {"role": "coder", "prompt": "x"} -> "result":"NO SUCH TOOL; offered: ['mcp__orchestrator__read_session']"
+coder: read_session {"id": "7"} -> "result":"RESULT [{\"type\": \"text\", \"text\": \"done: read_session {\\\"id\\\": \\\"7\\\"}\"}]"
+
+== what reached the server (tool calls)
+      1 - tools/call merge_pull_request {"number": "1"}
+      2 - tools/call read_session {"id": "1"}
+      1 - tools/call read_session {"id": "7"}
+      2 - tools/call start_session {"role": "coder", "prompt": "x"}

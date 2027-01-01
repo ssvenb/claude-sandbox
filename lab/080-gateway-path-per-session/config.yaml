@@ -1,0 +1,12 @@
+# One service, each session its own path. A session is one line in `sessions`.
+config:
+  customFunctions: |
+    sessions() { {"@NET@.1.10": "a", "@NET@.2.10": "b"} }
+frontendPolicies:
+  http: {normalize: [decodeUnreserved, rejectEscapedSlash, mergeSlash, dotSegment]}
+gateways:
+  default: {port: 3000}
+routes:
+- policies:
+    authorization: {rules: [{allow: 'request.path.startsWith("/sessions/" + sessions()[source.address] + "/")'}]}
+  backends: [{host: "broker:8000"}]

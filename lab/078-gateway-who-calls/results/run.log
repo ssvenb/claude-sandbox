@@ -1,0 +1,37 @@
+078 who calls — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:13Z
+config.yaml: 31 lines without comments
+
+== 1. by address, each session on a network of its own
+a: status 200, on CONNECT 000
+b: status 403, on CONNECT 000
+b with X-Forwarded-For and Forwarded of a: status 403, on CONNECT 000
+as root with NET_ADMIN on b's network, with a's address as its own: 000 curl exit 28
+
+== 1b. by address, two containers on ONE network (the rule names 10.78.1.10; here .3.10 stands for it)
+victim: status 200, on CONNECT 000
+thief, its own address: status 403, on CONNECT 000
+thief, root with NET_ADMIN, with the victim's address while the victim runs: 200 000 000 000 000 
+the same once the victim is stopped: 200 200 200 
+a container without capabilities tries the same: RTNETLINK answers: Operation not permitted
+
+== 2. a login on CONNECT
+a's: status 200, on CONNECT 200
+b's: status 000, on CONNECT 403
+a's name, b's secret: status 000, on CONNECT 407
+none: status 000, on CONNECT 407
+a's login, used by b: whoever has it is a: status 200, on CONNECT 200
+
+== 3. a client certificate
+a's: status 200, on CONNECT 000
+b's: status 403, on CONNECT 000
+none: status 000, on CONNECT 000
+
+== 4. a bearer token
+a's: status 200, on CONNECT 000
+b's: status 403, on CONNECT 000
+none: status 401, on CONNECT 000
+
+== 5. the login of CONNECT, inside a tunnel the gateway opens
+a's: status 200, on CONNECT 200
+b's: status 403, on CONNECT 200
+none: status 403, on CONNECT 200

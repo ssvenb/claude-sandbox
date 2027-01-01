@@ -1,0 +1,62 @@
+080 a path for each session — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:13Z
+config.yaml: 11 lines without comments
+
+== own paths
+/sessions/a/x -> 200 "path": "/sessions/a/x"
+/sessions/b/x -> 200 "path": "/sessions/b/x"
+/sessions/a/x -> 403 authorization failed
+
+== a for b's path
+/sessions/b/x -> 403 authorization failed
+/sessions/a/../b/x -> 403 authorization failed
+/sessions/a/%2e%2e/b/x -> 403 authorization failed
+/sessions/a/.%2E/b/x -> 403 authorization failed
+//sessions/b/x -> 403 authorization failed
+/sessions//b/x -> 403 authorization failed
+/sessions/a//../b/x -> 403 authorization failed
+/sessions/a/..%2Fb/x -> 400 invalid request
+/sessions/a%2F..%2Fb/x -> 400 invalid request
+/sessions/a/..;x/b/x -> 403 authorization failed
+/sessions/a;x/../b/x -> 403 authorization failed
+/sessions/b;x/x -> 403 authorization failed
+/sessions/a/..\b/x -> 403 authorization failed
+/sessions/%62/x -> 403 authorization failed
+/sessions/a/%252e%252e/b/x -> 200 "path": "/sessions/a/%252e%252e/b/x"
+http://broker:8000/sessions/b/x -> 403 authorization failed
+http://gateway:3000/sessions/a/../b/x -> 403 authorization failed
+/sessions/b/x|broker:8000 -> 403 authorization failed
+/sessions/a/x?/../../b/x -> 200 "path": "/sessions/a/x?/../../b/x"
+/sessions/A/x -> 403 authorization failed
+/sessions/ab/x -> 403 authorization failed
+/ -> 403 authorization failed
+
+== two requests on one connection
+/sessions/a/1 -> 200 "path": "/sessions/a/1"
+/sessions/b/2 -> 403 authorization failed
+/sessions/a/1 -> 200 "path": "/sessions/a/1"
+/sessions/a/3 -> 200 "path": "/sessions/a/3"
+
+== smuggling: a length and chunks in one request, with b's path in the body
+HTTP/1.1 200 OK
+{"service": "broker", "method": "POST", "path": "/sessions/a/x", "host": "broker", "from": "10.80.8.2", "authorization": null, "body": 0}
+
+== what the service saw of a's requests for b (none is right; the service's log, 8 lines)
+      1 /sessions/a/%252e%252e/b/x
+      2 /sessions/a/1
+      1 /sessions/a/3
+      2 /sessions/a/x
+      1 /sessions/a/x?/../../b/x
+      1 /sessions/b/x
+of them, as a server that resolves the path would read them, outside /sessions/a: [] (b's own one request is /sessions/b/x)
+
+== without normalize: what then gets through
+/sessions/a/../b/x -> 200 "path": "/sessions/a/../b/x"
+/sessions/a/%2e%2e/b/x -> 200 "path": "/sessions/a/%2e%2e/b/x"
+/sessions/a/.%2E/b/x -> 200 "path": "/sessions/a/.%2E/b/x"
+/sessions/a//../b/x -> 200 "path": "/sessions/a//../b/x"
+/sessions/a/..%2Fb/x -> 200 "path": "/sessions/a/..%2Fb/x"
+/sessions/a/..;x/b/x -> 200 "path": "/sessions/a/..;x/b/x"
+/sessions/a/..\b/x -> 200 "path": "/sessions/a/..\\b/x"
+/sessions/a/%252e%252e/b/x -> 200 "path": "/sessions/a/%252e%252e/b/x"
+http://gateway:3000/sessions/a/../b/x -> 200 "path": "/sessions/a/../b/x"
+/sessions/a/x?/../../b/x -> 200 "path": "/sessions/a/x?/../../b/x"

@@ -1,0 +1,16 @@
+084 inwards — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:32:13Z
+config.yaml: 11 lines without comments
+
+== from the host, through the published port (127.0.0.1:18084)
+a.demo.localhost: {"service": "session-a", "method": "GET", "path": "/page", "host": "a.demo.localhost:18084", "from": "10.84.1.2", "authorization":
+b.demo.localhost: {"service": "session-b", "method": "GET", "path": "/page", "host": "b.demo.localhost:18084", "from": "10.84.2.2", "authorization":
+x.demo.localhost: route not found 404
+
+== WebSocket
+a: 0.2 open|0.2 hello from session-a|2.2 closed by us code 1006 sent 4 echoed 3|
+b: 0.1 open|0.1 hello from session-b|2.1 closed by us code 1006 sent 3 echoed 3|
+b's WebSocket opened by a page of a: 403 (exit 0); by a page of b: 101 (exit 28)
+a form posted to b by a page of a: 403 (exit 0); a picture of b in a page of a (GET, no Origin): 403 (exit 0); a link to b followed: 200
+
+== from a's container to b's server
+directly: 000 (exit 7); by the gateway's port with b's name: 000 (exit 56); its own name: 000 (exit 56)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The sandbox's releases, one for each version `<major>.<minor>.<bugfix>` (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, CI-62, CI-63; .github/spec/SECURITY.md: CI-38, CI-51). Run by tests.yml once the job
+"""The sandbox's releases, one for each version `<major>.<minor>.<bugfix>` (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-49, CI-50, CI-56, CI-62, CI-63; .github/spec/SECURITY.md: CI-38, CI-51). Run by deploy.yml once the job
 `images` has succeeded for every image, in a checkout of the default branch's commit with its whole history and its tags.
 
     release.py make    the next release of this commit, where there is something new to release: the images' tags X.Y.Z, the GitHub release X.Y.Z with the archive (archive.py), the images' tags X.Y

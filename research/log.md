@@ -242,6 +242,18 @@ Added ASM-80 and ASM-81 (ASM-66 to 79 are pull request #573's).
 
 Two findings, both right, both on what was recorded as the user's word. Publishing was not chosen since it adds more logic than it removes, not since its price was refused. And only moving tags are decided: a tag for each template version is our proposal, now marked so and open beside `main`, compared in options.md. ASM-81 holds for either.
 
+## [2026-12-30] ingest | kvm-broker
+
+Issue #588: read the code and `spec/` at 3fe72bbc and the sources of Docker, containerd, runc, Sysbox, QEMU, KVM, Nova and cloud-init. Wrote kvm-broker/. Found
+that `register_container` can already ask for `/dev/kvm`, so the VM goes into a container of its own and the Docker broker stays as it is. The user's added question, how the
+agent names an image, has its own page (findings/04-image-choice.md). Nothing about KVM was run: this sandbox is the one #588 describes. Added ASM-85..ASM-93; ASM-45..ASM-84
+are used on other branches of origin.
+
+## [2026-12-30] lint | kvm-broker: review round 1
+
+Two claims corrected against their sources. KubeVirt's pod runs as root with `NET_ADMIN`, so it is no precedent for opening `/dev/kvm` by group; QEMU's documentation, which names that way, is cited
+instead. gcp-vm's broker does handle bytes of the VM (it relays SSH and reads its probe's output); what sets it apart from P is that it runs no guest and opens no image. The recommendation stands.
+
 ## [2026-12-30] verdict | compose-update ASM-80, ASM-81
 
 Pull request #589 (lab/075, lab/076). Both `doable`. Page 07 is now `doable`; 02 stays `open` by ASM-57. ASM-81 holds for the tag `main`: (a) to (d); (e) refuted for today's code, confirmed with small changes, also without the stack's unit; (f) new images on an older compose file fail while the command ends with 0.
@@ -278,6 +290,35 @@ Recorded as decided: it is built; one merged compose file (not run in a PoC); a 
 ## [2026-12-30] lint | compose-update: the migration before this one is gone
 
 After the review of pull request #601, which found nothing blocking. `migrate-to-stack.py` and MIG-01 to MIG-20 went with pull request #594: corrected in migration.md, and on page 08, which still had `install-host.sh` refuse by MIG-02. The migration's last step now says that the real script needs its own check of the units, the wait for systemd included.
+
+## [2026-12-30] verdict | kvm-broker ASM-85..ASM-93
+
+PR #602 (lab/056 to lab/064, lab/kvm-host). `doable`: ASM-86, -87, -88, -90. `not doable`: ASM-91. `inconclusive`: ASM-85, -89, -92, -93. New page kvm-broker/lab-verdicts.md; 03-limit is flagged `not doable`, the
+other pages with assumptions stay `open`. Changes to the plan: `MALLOC_ARENA_MAX=1` (new ASM-103, since it held in one run only), no qcow2 with snapshots, a streamed image's disk is enlarged. Recorded the user's
+decisions on the image, Sysbox, nested KVM and the limit. Corrected 05-changes: SEC-107 does not cover the VM's container, so a new requirement is needed; E1 shows that such a container has `ip_forward` 1 and
+cannot change it, so "no change to the Docker broker" holds for the device alone. ASM-94..ASM-102 are used on other branches of origin.
+
+## [2026-12-31] query | kvm-broker: the commands' names, and the rerun with hardware KVM
+
+The user decided: this broker's command is `kvm` with `ssh kvm`, and gcp-vm's becomes `gcp` with `ssh gcp` (05-changes, options). The PoC engineer reruns ASM-85, -86, -87, -89, -91 and -93 with hardware KVM, now that
+the sandboxes have it. No status changed: they are those of #602, and the new verdicts follow. ASM-103, not yet merged, now asks for hardware KVM instead of a real host.
+
+## [2026-12-31] lint | kvm-broker: review round 1 of #603
+
+Two findings, both taken. The entry above and lab-verdicts.md gave the user a decision against a run on a bare host that they had not made; such a run is neither planned nor ruled out. `-cpu host,vmx=off` was cited to the kernel's
+page on nesting; its form is in QEMU's documentation (qemu-cpu), and that it takes `/dev/kvm` from the guest is marked as an inference, not tried.
+
+## [2026-12-31] verdict | kvm-broker: the rerun with KVM on a real CPU
+
+PR #604 (lab/056 to 059, 061, 063 again; 073 and 074 new), in a VM with nested KVM on an Intel CPU, not on a bare host. `doable` now: ASM-85, -89, -93, and ASM-103. Unchanged: ASM-86 and -87 `doable`, ASM-91 `not doable`,
+ASM-92 `inconclusive`. 01 and 04 are flagged `doable`; 02 stays `open` (ASM-92) and 03 `not doable` (ASM-91). The hangs and crashes did not come back in 97 VM starts. The time limits were met only with the kernel started directly, so
+04-image-choice has a new section on booting. `vmx=off` is measured on Intel, no longer an inference. Corrected: the boot-loader failures were the lab's QEMU command, not the emulated CPU.
+
+## [2026-12-31] lint | kvm-broker: review round 1 of #604
+
+Two findings on research/, both taken; they correct the entry above. ASM-89 is `inconclusive`, not `doable`: the login after 25 s used a kernel put into the VM container's image beforehand, not the streamed file's; by its own
+boot loader the image took 131 to 209 s against 120 in four settings, one layer deeper, and a bare host is unmeasured. 04-image-choice is `open` again. The QEMU that ended after 83 s of load in 073's control was put down to the memory limit; its cause was not
+recorded. ASM-91 stays `not doable` on the two failed starts. Also taken in from the engineer's reruns: a VM that the limit ended after 177 s of load, and 103 VM starts in all, not 97.
 
 ## [2027-01-01] renumber | compose-update: lab/050 → lab/075, lab/051 → lab/076
 

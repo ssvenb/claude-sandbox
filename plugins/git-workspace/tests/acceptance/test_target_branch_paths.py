@@ -1,6 +1,7 @@
 """Acceptance tests of REQUIREMENTS.md's GW-14, the run's target branch (`TARGET_BRANCH`; issue #531): what
 that branch already has does not count as changed by a push, the branch guard fetching it from origin
-itself; a fetch that fails rejects no push. The branch guard as git runs it (core.hooksPath at the
+itself; a fetch that fails rejects no push. And where origin no longer has the run's branch (issue #599):
+what any of origin's branches has, as the clone last fetched them, does not count either. The branch guard as git runs it (core.hooksPath at the
 plugin's hooks), a push's exit status and message, origin a bare repository of the test's own that
 another clone pushes to as well."""
 import json
@@ -16,12 +17,13 @@ TARGET = f"integration/{BRANCH}"
 CODERS = {"PUSH_DENIED_PATHS": json.dumps(["**/acceptance/**", ".github/**"]), "BASE_BRANCH": "main"}  # denied push paths such as a coder's
 
 
-def merged(tmp_path, seen):
+def merged(tmp_path, seen, kept=False, merge=True):
     """Issue #531's clone: the run's branch, cut from main, holds a quality engineer's commit on
     .github/workflows/ci.yml and a coder's on src/app.py. Another clone has merged it into the target
     branch and deleted it on origin. Of the target branch this clone has what `seen` says: "nothing", an
-    "older" commit (main's, which it was cut from) or the "newest". One more commit of the coder's,
-    on src/app.py, waits to be pushed."""
+    "older" commit (main's, which it was cut from) or the "newest". It still has origin's deleted branch
+    as last fetched only where `kept`. Without `merge`, the branch was deleted unmerged. One more commit
+    of the coder's, on src/app.py, waits to be pushed."""
     origin, work, other = tmp_path / "origin.git", tmp_path / "work", tmp_path / "other"
     g("init", "-q", "--bare", "-b", "main", origin, cwd=tmp_path)
     g("clone", "-q", origin, work, cwd=tmp_path)
@@ -38,11 +40,14 @@ def merged(tmp_path, seen):
     g("push", "-q", "origin", BRANCH, cwd=work)
     g("fetch", "-q", "origin", cwd=other)
     g("switch", "-q", "--detach", f"origin/{TARGET}", cwd=other)
-    g("merge", "-q", "--no-ff", "-m", "the pull request", f"origin/{BRANCH}", cwd=other)
-    g("push", "-q", "origin", f"HEAD:refs/heads/{TARGET}", cwd=other)
+    if merge:
+        g("merge", "-q", "--no-ff", "-m", "the pull request", f"origin/{BRANCH}", cwd=other)
+        g("push", "-q", "origin", f"HEAD:refs/heads/{TARGET}", cwd=other)
     g("push", "-q", "origin", "--delete", BRANCH, cwd=other)
     if seen == "newest":
         g("fetch", "-q", "origin", cwd=work)
+    if not kept:
+        g("update-ref", "-d", f"refs/remotes/origin/{BRANCH}", cwd=work)
     commit(work, "coder: fix", **{APP: ["coder's fix\n"]})
     has = g("rev-parse", "-q", "--verify", f"origin/{TARGET}", cwd=work, check=False).returncode == 0
     assert has is (seen != "nothing")
@@ -74,11 +79,50 @@ def test_GW_14_what_the_branch_changes_beyond_the_target_branch_still_counts(tmp
     assert CI not in done.stderr, done.stderr
 
 
-def test_GW_14_without_a_target_branch_its_commits_count(tmp_path):
-    """GW-14: the same push with no TARGET_BRANCH set: against the merge base with main alone, the change
-    to .github/workflows/ci.yml counts, so it is refused, though the clone has that branch."""
-    done = push(merged(tmp_path, "newest"), target=None)
-    assert done.returncode and CI in done.stderr, done.stderr
+# What the clone knows of the commits origin has: the branch they were merged into, or the deleted branch itself
+KNOWN = pytest.mark.parametrize("seen, kept", [("newest", False), ("nothing", True)], ids=["the branch merged into", "the deleted branch"])
+TESTERS = {"PUSH_PATHS": json.dumps(["src/**"]), "PUSH_DENIED_PATHS": ""}  # push paths alone, as in issue #599
+
+
+@KNOWN
+def test_GW_14_without_a_target_branch_commits_origin_has_do_not_count(tmp_path, seen, kept):
+    """GW-14: the same push with no TARGET_BRANCH set: the change to .github/workflows/ci.yml is in a commit
+    one of origin's branches has, as the clone last fetched them, so the push passes."""
+    done = push(merged(tmp_path, seen, kept), target=None)
+    assert done.returncode == 0, done.stderr
+
+
+@KNOWN
+def test_GW_14_GW_12_others_commits_on_a_branch_origin_deleted_do_not_count(tmp_path, seen, kept):
+    """GW-14, GW-12 (issue #599): others' commits change .github/workflows/ci.yml, outside the push paths
+    src/**; origin deleted the branch after its merge into another; the one new commit, on src/app.py, passes."""
+    done = push(merged(tmp_path, seen, kept), target=None, **TESTERS)
+    assert done.returncode == 0, done.stderr
+
+
+@KNOWN
+def test_GW_14_GW_15_the_runs_own_change_on_a_branch_origin_deleted_still_counts(tmp_path, seen, kept):
+    """GW-14, GW-12, GW-15 (issue #599): as above, and a new commit on README, outside the push paths, with
+    another after it: refused, naming README alone."""
+    work = merged(tmp_path, seen, kept)
+    commit(work, "own", **{"README": ["own\n"]})
+    commit(work, "own app", **{APP: ["own app\n"]})
+    done = push(work, target=None, **TESTERS)
+    assert done.returncode and done.stderr.splitlines()[0].endswith("Outside them: README"), done.stderr
+
+
+@pytest.mark.parametrize("target", [None, TARGET], ids=["no target branch", "a target branch"])
+def test_GW_14_a_branch_origin_deleted_unmerged_counts_as_last_fetched(tmp_path, target):
+    """GW-14: origin deleted the branch without merging it: the change to .github/workflows/ci.yml, which the
+    clone last fetched on that branch, does not count, with or without TARGET_BRANCH; the run's own new
+    change to .github/own.yml does."""
+    work = merged(tmp_path, "older", kept=True, merge=False)
+    commit(work, "own", **{".github/own.yml": ["own\n"]})
+    refused = push(work, target=target)
+    assert refused.returncode and ".github/own.yml" in refused.stderr and CI not in refused.stderr, refused.stderr
+    g("reset", "-q", "--hard", "HEAD~1", cwd=work)
+    done = push(work, target=target)
+    assert done.returncode == 0, done.stderr
 
 
 def test_GW_14_where_the_fetch_fails_the_target_branch_counts_as_last_fetched(tmp_path):
@@ -90,14 +134,17 @@ def test_GW_14_where_the_fetch_fails_the_target_branch_counts_as_last_fetched(tm
     assert done.returncode == 0, done.stderr
 
 
-def test_GW_14_where_the_fetch_fails_and_the_clone_has_no_target_branch_it_goes_on_without(tmp_path):
+@pytest.mark.parametrize("kept", [False, True], ids=["no branch has them", "the deleted branch has them"])
+def test_GW_14_where_the_fetch_fails_and_the_clone_has_no_target_branch_it_goes_on_without(tmp_path, kept):
     """GW-14: TARGET_BRANCH names a branch that neither origin nor the clone has: the push is not rejected
-    for the failed fetch. It is judged against main alone: allowed where every changed path may be
-    pushed, and refused for .github/workflows/ci.yml where that is denied."""
-    work = merged(tmp_path, "nothing")
-    refused = push(work, target="integration/nowhere")
-    assert refused.returncode and CI in refused.stderr, refused.stderr
-    done = push(work, target="integration/nowhere", PUSH_DENIED_PATHS=json.dumps(["lab/**"]))
+    for the failed fetch. With .github/** denied it passes where the clone still has origin's deleted
+    branch, with the change to .github/workflows/ci.yml; where no branch of origin's the clone has holds
+    that change, it is refused for it, and passes where every changed path may be pushed."""
+    work = merged(tmp_path, "nothing", kept)
+    if not kept:
+        refused = push(work, target="integration/nowhere")
+        assert refused.returncode and CI in refused.stderr, refused.stderr
+    done = push(work, target="integration/nowhere", **({} if kept else {"PUSH_DENIED_PATHS": json.dumps(["lab/**"])}))
     assert done.returncode == 0, done.stderr
 
 

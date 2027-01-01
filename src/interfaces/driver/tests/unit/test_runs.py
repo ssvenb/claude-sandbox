@@ -72,6 +72,7 @@ def orchestrate(sb, monkeypatch):
         .codes["build"], the container with .codes["run"]."""
         log = get_logger("sandbox service")
         own = types.SimpleNamespace(network=lambda run_, name: name)
+        built = types.SimpleNamespace(sweep=lambda: None)
         contained = types.SimpleNamespace(agents=lambda sid, run_, env: {
             "network": {"name": "own"}, "env": {}, "mount": {"source": {"secret": "sandbox/s-agent"}, "target": "/run/claude-sandbox", "readonly": True}})
         run_id_of = staticmethod(lambda run_: run.stages[-1].env["RUN_ID"])

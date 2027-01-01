@@ -1,4 +1,4 @@
-"""plugins/gcp-vm running: bin/vm in the sandbox, host/broker.py beside it, a fake Compute Engine
+"""plugins/gcp-vm running: bin/gcp in the sandbox, host/broker.py beside it, a fake Compute Engine
 behind it and an echo server for the VM's SSH. What each part decides is in ../unit/."""
 import json
 import os
@@ -18,7 +18,7 @@ from acceptance.plugin_containers import names_env
 
 fake = load("plugins/gcp-vm/tests/fake_gce.py")
 BROKER = REPO / "plugins/gcp-vm/host/broker.py"
-VM = REPO / "plugins/gcp-vm/bin/vm"
+VM = REPO / "plugins/gcp-vm/bin/gcp"
 RUN = "abc123-00000000"  # the run's id on the services
 
 
@@ -141,7 +141,7 @@ def test_the_vm_is_on_the_web_uis_session_while_it_exists(running):
 
 
 def test_up_where_an_organization_policy_requires_os_login(running):
-    """Issue #175: `vm up` was refused, "Constraint constraints/compute.requireOsLogin violated"."""
+    """Issue #175: `gcp up` was refused, "Constraint constraints/compute.requireOsLogin violated"."""
     running.gce.require_os_login = True
     up = running("up")
     assert up.returncode == 0, up.stderr
@@ -152,7 +152,7 @@ def test_no_room_in_the_quota_is_said_and_polled_until_there_is(running):
     running.gce.regional["N2_CPUS"] = [24, 24]  # another sandbox's VMs fill it
     up = running("up")
     assert up.returncode == 3 and b"N2_CPUS in europe-west4: 24 of 24 used, 4 needed" in up.stderr
-    assert b"poll `vm quota`" in up.stderr and running.gce.instances == {}
+    assert b"poll `gcp quota`" in up.stderr and running.gce.instances == {}
     polled = running("quota")
     assert polled.returncode == 3 and json.loads(polled.stdout)["blocking"][0]["metric"] == "N2_CPUS"
     running.gce.regional["N2_CPUS"] = [20, 24]  # one of them was deleted

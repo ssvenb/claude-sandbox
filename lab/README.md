@@ -1,18 +1,21 @@
 # Lab
 
 The PoC engineer's experiments, one directory each (`<NNN>-<slug>/`: README.md, run.sh, results/).
-Here each experiment's number is the ID of the assumption it tests, ASM-nn of
+Up to 039 each experiment's number is the ID of the assumption it tests, ASM-nn of
 [research/assumptions.md](../research/assumptions.md): 001–024 from the docker-stack research
 ([research/docker-stack/](../research/docker-stack/index.md)), 025–038 from the compose-stack research
 ([research/compose-stack/](../research/compose-stack/index.md); **[NET]** marks the assumptions its
 "networks only" verdict rests on), 039 from the session-cards research
 ([research/session-cards/](../research/session-cards/index.md)). From 040 on a number is no longer an assumption's: 040–049, 065–072, 075 and 076 are from the compose-update research
 ([research/compose-update/](../research/compose-update/index.md)) and ran on 2026-12-30 with the real stack's images on stand-in hosts, 042 also in a virtual machine, 071 and 072 on stand-ins of GitHub; what they share is in
-[level2/](level2/README.md). 050–055 test OpenShell (see [openshell-vm](openshell-vm/README.md), below). The numbers missing between are other branches'. Of that research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
+[level2/](level2/README.md). 050–055 test OpenShell (see [openshell-vm](openshell-vm/README.md), below). 056–064, 073 and 074 are from the kvm-broker research, below. Of the compose-update research's assumptions ASM-96, CI making a release at GitHub, stays `untested`: it needs a repository whose packages and releases may be written to, and a push to its default branch. 001–039 all ran on 2026-12-20 in a nested sandbox (Docker 29.10.2 in a user
 namespace, kernel 6.8.0), not on a real host; 025–038 mostly inside privileged "stand-in host"
 containers running their own Docker Engine 28.0.4 or 29.10.2 (iptables and nftables backends); 039 in a
 Playwright container with headless Chromium, Firefox and WebKit builds. Each
 README says what that limits, and where a verdict needs a real host, the commands to decide it there.
+
+056 to 064 are from the kvm-broker research ([research/kvm-broker/](../research/kvm-broker/index.md)), ASM-85 to ASM-93, and 073 and 074 follow them. On 2026-12-30: 060, 062 and the speed half of 059 in the sandbox itself, the others on an **emulated host** with a `/dev/kvm` of
+its own, since the sandbox could not open the machine's (#588). On 2026-12-31, all of the others but 064 again in a **VM with KVM on a real CPU**, with nesting: no bare host. [kvm-host](kvm-host/README.md) says what that shows and what not, and has **the one command for a host with KVM** (`kvm-host/on-kvm.sh`).
 
 | Experiment | Tests | Assumption (short) | Verdict | Date |
 |---|---|---|---|---|
@@ -72,6 +75,15 @@ README says what that limits, and where a verdict needs a real host, the command
 | [053b-claude-by-placeholder](053b-claude-by-placeholder/README.md) | ASM-47 | OpenShell: Claude Code with a placeholder as its subscription token | inconclusive (all but the real token works) | 2026-12-30 |
 | [054-vpn-by-policy](054-vpn-by-policy/README.md) | ASM-82 | OpenShell: one VPN for the gateway, who may use it by policy (names need a supervisor image of ours) | confirmed | 2026-12-30 |
 | [055-gateway-without-socket](055-gateway-without-socket/README.md) | ASM-71 | OpenShell: the gateway without Docker's socket, the stock driver in a container of its own | confirmed | 2026-12-30 |
+| [056-device-by-group](056-device-by-group/README.md) | ASM-85 | a registered container opens `/dev/kvm` by the device's group and boots a guest ten times in a row: 50 of 50 with KVM on a real CPU (nested); one of 20 hung on the emulated host | confirmed | 2026-12-31 |
+| [057-broker-starts-vm](057-broker-starts-vm/README.md) | ASM-86 | the plugin's process registers the VM's container; it is gone within 10 s of the session's end (emulated host, and KVM on a real CPU) | confirmed | 2026-12-31 |
+| [058-reached-network](058-reached-network/README.md) | ASM-87 | one isolated network carries a 10-minute SSH session from the process to the VM, and nobody else connects (emulated host, and KVM on a real CPU) | confirmed | 2026-12-31 |
+| [059-streamed-image](059-streamed-image/README.md) | ASM-89 | an image streamed through the process arrives unchanged at 230 MB/s or more and boots; by its own boot loader its login came after 131 to 209 s, one layer deeper than on a host, whose 120 s are still to be measured | inconclusive | 2026-12-31 |
+| [060-hostile-images](060-hostile-images/README.md) | ASM-90 | the checks before QEMU refuse or bound hostile images and pass Debian's, Ubuntu's and Fedora's | confirmed | 2026-12-30 |
+| [061-default-image-overlay](061-default-image-overlay/README.md) | ASM-93 | two VMs boot from overlays over one file in the image's layer, which stays as it was: logins after 43 and 45 s, the kernel started directly (158 s by GRUB, one layer deeper than on a host) | confirmed | 2026-12-31 |
+| [062-claims-limit](062-claims-limit/README.md) | ASM-88 | claims put, listed and withdrawn never let more than the limit run (1000 VMs, 10 brokers) | confirmed | 2026-12-30 |
+| [063-qemu-address-limit](063-qemu-address-limit/README.md) | ASM-91 | QEMU works under `RLIMIT_AS` of the guest plus 2 GiB: it ends in some starts and under load, on a real CPU too | refuted | 2026-12-31 |
+| [064-nested-kvm](064-nested-kvm/README.md) | ASM-92 | a user of the guest has KVM in there: only the user's host can say; no longer needed, as the user decided against nested KVM | inconclusive | 2026-12-30 |
 | [065-bugfix-update](065-bugfix-update/README.md) | ASM-100 | a bugfix arrives by the plain `docker compose up -d` under the moved tag `X.Y`, a run going on | confirmed | 2026-12-30 |
 | [066-minor-update](066-minor-update/README.md) | ASM-94 | a minor arrives by the new archive's `install-host.sh` alone, all containers anew, a run going on | confirmed | 2026-12-30 |
 | [067-no-older-image](067-no-older-image/README.md) | ASM-95 | no older image comes back by `install.sh`, an older folder's too, or by a new run | confirmed (an older folder's `install.sh` gives wrong advice where the template's version differs) | 2026-12-30 |
@@ -80,6 +92,8 @@ README says what that limits, and where a verdict needs a real host, the command
 | [070-bugfix-on-older-host](070-bugfix-on-older-host/README.md) | ASM-102 | the real images of a later push run on the older host's part | confirmed (one pair of commits) | 2026-12-30 |
 | [071-version-program](071-version-program/README.md) | ASM-101 | CI's program gives the right versions, also after a cut at each step | confirmed (GitHub a stand-in) | 2026-12-30 |
 | [072-weekly-older-inputs](072-weekly-older-inputs/README.md) | ASM-98 | with one condition more the weekly build leaves no image of older inputs | confirmed (docker and gh stand-ins) | 2026-12-30 |
+| [073-qemu-limit-one-arena](073-qemu-limit-one-arena/README.md) | ASM-103 | with `MALLOC_ARENA_MAX=1`, QEMU starts ten times and runs 10 minutes under load within `RLIMIT_AS` of the guest plus 2 GiB (KVM on a real CPU, nested) | confirmed | 2026-12-31 |
+| [074-no-nested-kvm](074-no-nested-kvm/README.md) | – | a guest with `-cpu host,vmx=off` has no usable `/dev/kvm` (Intel; `svm=off` on AMD not tried) | confirmed | 2026-12-31 |
 | [075-main-tag](075-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
 | [076-web-server-last](076-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |
 

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import ci_tree as tree
+from ci_registry import event, started_by
 from ci_tree import AGENT, BROKER, BUILT_ON, CI, CODE, COMMON, EVERY, EXAMPLES, PAGES, PLUGIN, RUNS_ASKED, gh_of_runs
 from test_ci_pull_request import condition, env_of, mapping, run_script, scalar, steps
 from test_ci_pull_request import jobs as jobs_of
@@ -90,10 +91,11 @@ def run_step(tmp_path, root, branch, finished, runs=()) -> dict:
 def test_ci_06_ci_57_what_a_push_changes_is_asked_on_every_branch_but_the_default_one():
     """CI-06, CI-57: on a push to the default branch nothing looks up which runs finished, so that no failed lookup holds the images back."""
     [step] = [s for s in steps(jobs_of(WORKFLOW.read_text())["changes"]) if "ci.py changed" in run_script(s)]
-    for name, ref, kind, runs in (("push", "feature", "branch", True), ("push", "main/x", "branch", True), ("push", "main", "tag", True), ("push", "main", "branch", False),
-                                  ("pull_request", "1/merge", "branch", False), ("schedule", "main", "branch", False)):
-        event = {"event_name": name, "ref_name": ref, "ref_type": kind, "event": {} if name == "schedule" else {"repository": {"default_branch": "main"}}}
-        assert condition(scalar(step, mapping(step)["if"]), dict(github=event)) is runs, f"on a {name} of the {kind} {ref}"
+    for name, ref, starts, runs in (("push", "refs/heads/feature", True, True), ("push", "refs/heads/main/x", True, True), ("push", "refs/tags/main", True, True), ("push", "refs/heads/main", False, False),
+                                    ("pull_request", "refs/pull/1/merge", True, False), ("schedule", "refs/heads/main", False, False)):
+        assert (WORKFLOW.name in started_by(event(name, ref))) is starts, f"on a {name} of {ref}"
+        if starts or name == "schedule":  # whose run calls this workflow (CI-47)
+            assert condition(scalar(step, mapping(step)["if"]), dict(github=event(name, ref))) is runs, f"on a {name} of {ref}"
 
 
 # --- CI-03, CI-08: the unit tests of what a push changes, and of nothing else ---------------------------------------------

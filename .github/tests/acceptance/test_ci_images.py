@@ -1,5 +1,5 @@
 """Acceptance tests of the sandbox's images, one for each trust boundary, which CI pushes to GitHub's container registry (.github/spec/REQUIREMENTS.md, "Tests in CI": CI-32, CI-33, CI-35 to CI-37, CI-40 to CI-43, CI-46, CI-57, STK-33, STK-39;
-.github/spec/SECURITY.md, "Tests in CI": CI-38, CI-39), through the job of tests.yml that pushes them, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
+.github/spec/SECURITY.md, "Tests in CI": CI-38, CI-39), through the job of deploy.yml that pushes them, as GitHub runs it for each of them (ci_registry.py says how). The rules that hold for each are tried by one
 of them, the services'; that each is taken by itself, by each. The web server's, a driver's own, and what it holds: test_ci_web_image.py; the weekly build: test_ci_weekly.py; the releases: test_ci_release.py; that a push to the default branch runs nothing else: test_ci_default_branch.py. The
 last two tests are on a real Docker and a registry of their own on this machine."""
 import json
@@ -9,7 +9,7 @@ import re
 import pytest
 
 from acceptance import real_docker
-from test_ci_auto_merge import code, section
+from test_ci_auto_merge import code, section, triggers
 from test_ci_pull_request import jobs, mapping, scalar, steps
 from ci_registry import (ACTOR, DRIVERS, EVERY, IMAGE, LABEL, OF_ITS_COMPONENTS, OWN, OWNER, RUNS, SERVICES, SHARED, SOURCE, TOKEN, WORKFLOWS, Real, append, releasing_job, digest, event, every_job, installs,
                                                     permissions, planted, pushing_job, recipe_of, registry, starts, template, whole_run)
@@ -57,9 +57,9 @@ def test_CI_37_CI_46_the_job_runs_for_each_image_and_for_no_other(registry):
 
 
 def legs(registry) -> list:
-    """The images of the pushing job's matrix, as the job `changes` hands them on for a push to the default branch."""
+    """The images of the pushing job's matrix, as the job `list` hands them on for a push to the default branch."""
     matrix = section(section(pushing_job().lines, "strategy"), "matrix")
-    assert scalar(matrix, mapping(matrix)["image"]) == "${{ fromJSON(needs.changes.outputs.images) }}"
+    assert scalar(matrix, mapping(matrix)["image"]) == "${{ fromJSON(needs.list.outputs.images) }}"
     done = whole_run(registry, event(sha=registry.commit), finished=[]).changes
     assert not done.failed, done.said
     return json.loads(done.outputs["images"])
@@ -239,18 +239,19 @@ def test_CI_43_the_image_looked_at_is_the_one_that_is_pushed(registry):
 
 # --- when --------------------------------------------------------------------------------------------------------------
 
-def test_CI_57_CI_47_the_images_wait_for_no_test_on_a_push_and_for_every_other_job_once_a_week():
-    """CI-57: on a push every other job but the one that says which images there are is skipped, and the pushing job runs. CI-47: it waits for each other job, and once a week it runs for no one's failure or cancellation (a job past its time is cancelled)."""
+def test_CI_57_CI_47_the_images_wait_for_no_test_on_a_push_and_for_every_job_of_the_tests_once_a_week():
+    """CI-57: on a push the call of tests.yml is skipped, and the pushing job runs. CI-47: it waits for that call, which ends as the jobs of tests.yml do, and once a week it runs for no one's failure or cancellation (a job past its time is cancelled)."""
     job = pushing_job()
     others = set(jobs(job.text)) - {job.key, releasing_job().key}
-    assert {"unit", "tests", "web", "installers", "image", "lint", "trace", "architecture", "spec", "changes"} <= others, f"the tests and checks run in no job beside it: {others}"
-    assert starts(results={key: "skipped" for key in others - {"changes"}}), "CI-57: a job that a push to the default branch does not run keeps the image back"
+    calls = {key: scalar(lines, mapping(lines)["uses"]) for name, key, lines in every_job() if name == job.workflow and "uses" in mapping(lines)}
+    assert list(calls.values()) == ["./.github/workflows/tests.yml"] and others == {"list", *calls}, f"CI-47: the jobs beside it: {others}, of which call a workflow: {calls}"
+    assert starts(results={key: "skipped" for key in calls}), "CI-57: the tests, which a push to the default branch does not run, keep the image back"
     assert set(job.needs) == others, f"CI-47: it does not wait for {others - set(job.needs)}"
     for key in others:
         for result in ("failure", "cancelled"):
             assert not starts(event("schedule"), results={key: result}), f"CI-47: the image is pushed though {key} ended as {result}"
     assert not starts(cancelled=True), "CI-19: it runs in a cancelled run"
-    soft = [f"{name}: {key}" for name, key, lines in every_job() if name == job.workflow and any("continue-on-error" in line for line in lines)]
+    soft = [f"{name}: {key}" for name, key, lines in every_job() if name in (job.workflow, "tests.yml") and any("continue-on-error" in line for line in lines)]
     assert not soft, f"CI-47: a failure of these does not show: {soft}"
 
 
@@ -274,6 +275,7 @@ def test_CI_35_a_build_a_push_or_a_move_that_fails_fails_the_run_and_leaves_the_
 def test_CI_36_CI_47_only_a_push_to_the_default_branch_and_the_weekly_build_push_or_move_anything(github):
     assert starts(), "CI-32: a push to the default branch does not start it"
     assert starts(event("schedule")), "CI-47: the weekly run does not start it"
+    assert set(triggers(pushing_job().text)) == {"push", "schedule"}, "CI-36: another event starts its workflow"
     assert not starts(github), "CI-36"
     assert not starts(github, job=releasing_job()), "CI-36, CI-51: a release is made"
 

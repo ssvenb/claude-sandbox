@@ -346,6 +346,7 @@ class Carried:
         with self.run.lock:
             handed, build = workload(self.spec.entries), list(self.spec.build)
         status = image(self.ask, env, build, self.service.known, self.tell, self.gone)
+        self.service.built.sweep()  # after the old images' removal (SBX-63)
         if status:
             return status
         if self.gone():
@@ -413,6 +414,7 @@ class Carried:
         if BUILDING.acquire(blocking=False):
             try:
                 remove_old(self.ask, self.run.args["env"], self.service.known, self.tell)
+                self.service.built.sweep()
             finally:
                 BUILDING.release()
         self._put({"exit": status if status >= 0 else 128 - status})

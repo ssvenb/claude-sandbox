@@ -15,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from ci_registry import event as github_event, started_by
 from ci_tree import PAGES
+from test_ci_auto_merge import triggers
 from test_ci_pull_request import Event, condition, env_of, interpolate, jobs, mapping, run_script, scalar, steps
 
 REPO = Path(__file__).resolve().parents[3]
@@ -107,7 +109,7 @@ def check(tmp_path, files: dict) -> tuple[bool, str]:
 # --- when it runs ----------------------------------------------------------------------------------------------
 
 def test_ci_23_the_trace_check_s_workflow_starts_on_every_push_and_pull_request_event():
-    """CI-23: its workflow starts on a push to any branch (on the default one's the job does not run, CI-57: test_ci_default_branch.py), and on a pull request opened, reopened, pushed to or marked ready for
+    """CI-23: its workflow starts on a push to any branch but the default one (CI-57: test_ci_default_branch.py) and of any tag, and on a pull request opened, reopened, pushed to or marked ready for
     review, with no `paths:` filter (GitHub's own diff would leave a run out)."""
     workflow, _ = the_job()
     text = workflow.read_text()
@@ -116,7 +118,9 @@ def test_ci_23_the_trace_check_s_workflow_starts_on_every_push_and_pull_request_
     assert "\n  pull_request:" in on, f"{workflow.name} does not run on a pull request: {on}"
     for kind in ("opened", "synchronize", "reopened", "ready_for_review"):
         assert kind in on, f"{workflow.name} does not run when a pull request is {kind}: {on}"
-    assert "paths" not in on and "branches" not in on, f"{workflow.name} filters its events: {on}"
+    assert "paths" not in on and "branches" not in triggers(text)["pull_request"], f"{workflow.name} filters its events: {on}"
+    for ref in ("refs/heads/feature", "refs/heads/main/x", "refs/tags/v1", "refs/tags/main"):
+        assert workflow.name in started_by(github_event(ref=ref)), f"{workflow.name} does not run on a push to {ref}: {on}"
 
 
 @pytest.mark.parametrize("event, draft", [("push", False), ("pull_request", False), ("pull_request", True)],

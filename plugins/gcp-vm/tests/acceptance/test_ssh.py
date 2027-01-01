@@ -1,6 +1,6 @@
 """gcp-vm's SSH into the VM (REQUIREMENTS.md › Plugins › gcp-vm › SSH; SECURITY.md › Plugins › gcp-vm:
 SEC-70..SEC-72): the VM's host keys the broker learns from its guest attributes, the broker's logins
-and the agent's `ssh vm` that take those alone, and `vm proxy`.
+and the agent's `ssh gcp` that take those alone, and `gcp proxy`.
 
 The VM's SSH is fake_ssh.py's: it takes a host key as OpenSSH would, from the options and known-hosts
 files (or KnownHostsCommand) the client is given."""
@@ -53,7 +53,7 @@ def test_SEC_70_up_learns_the_host_keys_from_the_guest_attributes_before_any_ssh
     assert all(login.get("checked") for login in logins), logins
 
 
-# --- SEC-71: the broker's logins and `ssh vm` take those keys alone -----------------------------
+# --- SEC-71: the broker's logins and `ssh gcp` take those keys alone -----------------------------
 
 def test_SEC_71_the_brokers_logins_refuse_a_vm_presenting_another_host_key(gcp):
     """SEC-71: once the VM is up, a VM presenting another host key gets no login of the broker's (the
@@ -70,7 +70,7 @@ def test_SEC_71_the_brokers_logins_refuse_a_vm_presenting_another_host_key(gcp):
 
 
 def test_SEC_71_the_agents_ssh_vm_takes_the_vms_host_key_alone(gcp):
-    """SEC-71: after `vm up`, the agent's `ssh vm` (as agent-init.sh set it up) takes the host key the
+    """SEC-71: after `gcp up`, the agent's `ssh gcp` (as agent-init.sh set it up) takes the host key the
     broker learnt and refuses any other."""
     gcp.start()
     assert gcp.agent_init().code == 0
@@ -78,11 +78,11 @@ def test_SEC_71_the_agents_ssh_vm_takes_the_vms_host_key_alone(gcp):
     ok, why = gcp.agent_trusts(gcp.gce.hostkeys[0])
     assert ok, why
     ok, why = gcp.agent_trusts(gcp.public_key())
-    assert not ok, f"`ssh vm` would take a host key the broker never learnt: {why}"
+    assert not ok, f"`ssh gcp` would take a host key the broker never learnt: {why}"
 
 
 def test_SEC_71_a_new_vm_is_trusted_by_its_own_host_keys_not_the_last_ones(gcp):
-    """SEC-71: after `vm down` and a new `vm up`, `ssh vm` takes the new VM's host key, not the old one's."""
+    """SEC-71: after `gcp down` and a new `gcp up`, `ssh gcp` takes the new VM's host key, not the old one's."""
     gcp.start()
     assert gcp.agent_init().code == 0
     assert gcp.vm("up").returncode == 0
@@ -94,13 +94,13 @@ def test_SEC_71_a_new_vm_is_trusted_by_its_own_host_keys_not_the_last_ones(gcp):
     ok, why = gcp.agent_trusts(gcp.gce.hostkeys[0])
     assert ok, why
     ok, why = gcp.agent_trusts(old)
-    assert not ok, f"`ssh vm` would still take the deleted VM's host key: {why}"
+    assert not ok, f"`ssh gcp` would still take the deleted VM's host key: {why}"
 
 
 # --- SEC-72: no host keys, or another key: no VM ------------------------------------------------
 
 def test_SEC_72_host_keys_not_learnt_within_5_minutes_delete_the_vm_and_up_exits_1(gcp):
-    """SEC-72: the guest agent publishes no host keys; 5 minutes on, the VM is deleted and `vm up` exits 1."""
+    """SEC-72: the guest agent publishes no host keys; 5 minutes on, the VM is deleted and `gcp up` exits 1."""
     gcp.start()
     gcp.gce.publish_hostkeys = False
     up = gcp.vm_bg("up")
@@ -123,7 +123,7 @@ def test_SEC_72_a_vm_presenting_another_host_key_at_the_first_login_is_deleted_a
     assert gcp.gce.instances == {} and gcp.status() == {"vm": None}
 
 
-# --- VM-55, VM-76, VM-125: `ssh vm` ------------------------------------------------------------
+# --- VM-55, VM-76, VM-125: `ssh gcp` ------------------------------------------------------------
 
 def run_startup_script(script: str, tmp) -> "os.PathLike":
     """The VM's startup script run against stand-ins for useradd and friends, in a scratch root."""
@@ -146,7 +146,7 @@ def run_startup_script(script: str, tmp) -> "os.PathLike":
 
 
 def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_path):
-    """VM-55: `ssh vm` (and scp, rsync -e ssh, which read the same config) logs in as `agent` with the
+    """VM-55: `ssh gcp` (and scp, rsync -e ssh, which read the same config) logs in as `agent` with the
     key the broker hands over (VM-73: in /run/credentials, none written to ~/.ssh); the VM's startup script
     makes `agent` with that key and sudo."""
     stage = gcp.start()
@@ -154,7 +154,7 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
     assert gcp.vm("up").returncode == 0
     options: dict = {}
     home = str(gcp.agent_home)
-    load("plugins/gcp-vm/tests/acceptance/fake_ssh.py").read_config(f"{home}/.ssh/config", "vm", options, home)
+    load("plugins/gcp-vm/tests/acceptance/fake_ssh.py").read_config(f"{home}/.ssh/config", "gcp", options, home)
     assert options.get("user") == "agent", options
     identity = options["identityfile"].replace("~", home, 1)
     assert identity.startswith("/run/credentials/"), identity  # VM-73
@@ -172,13 +172,13 @@ def test_VM_55_ssh_vm_logs_in_as_agent_with_its_key_and_agent_has_sudo(gcp, tmp_
 
 
 def test_VM_76_ssh_vm_goes_through_vm_proxy_to_the_vms_port_22(gcp):
-    """VM-76: `ssh vm`'s ProxyCommand is `vm proxy`, which the broker relays over its port on the agent's network to port 22: byte for byte, both ways, and beside other commands' connections."""
+    """VM-76: `ssh gcp`'s ProxyCommand is `gcp proxy`, which the broker relays over its port on the agent's network to port 22: byte for byte, both ways, and beside other commands' connections."""
     gcp.start()
     assert gcp.agent_init().code == 0
     options: dict = {}
     home = str(gcp.agent_home)
-    load("plugins/gcp-vm/tests/acceptance/fake_ssh.py").read_config(f"{home}/.ssh/config", "vm", options, home)
-    assert options.get("proxycommand", "").endswith("bin/vm proxy"), options
+    load("plugins/gcp-vm/tests/acceptance/fake_ssh.py").read_config(f"{home}/.ssh/config", "gcp", options, home)
+    assert options.get("proxycommand", "").endswith("bin/gcp proxy"), options
     assert gcp.vm("up").returncode == 0
     relayed = gcp.vm("proxy", stdin=b"SSH-2.0-OpenSSH_9.2\r\n")
     assert relayed.returncode == 0 and relayed.stdout == b"SSH-2.0-OpenSSH_9.2\r\n"
@@ -191,7 +191,7 @@ def test_VM_125_proxy_without_a_vm_exits_1_saying_to_run_vm_up(gcp):
     """VM-125: no VM."""
     gcp.start()
     done = gcp.vm("proxy", stdin=b"SSH-2.0-x\r\n")
-    assert done.returncode == 1 and b"vm up" in done.stderr, done.stderr
+    assert done.returncode == 1 and b"gcp up" in done.stderr, done.stderr
 
 
 def test_VM_125_proxy_to_a_port_22_that_does_not_answer_exits_1_saying_so(gcp):

@@ -1,0 +1,12 @@
+#!/bin/busybox sh
+# The tiny guest's first program: says that it is up; with lab.ssh in the kernel's command line it serves SSH, else it ends the machine.
+/bin/busybox mkdir -p /proc /sys /dev /tmp /run /etc/dropbear /root/.ssh; /bin/busybox --install -s /bin
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev; mkdir -p /dev/pts; mount -t devpts pts /dev/pts
+echo "GUEST-UP kernel $(uname -r), CPU flag hypervisor: $(grep -c hypervisor /proc/cpuinfo), KVM guest: $(dmesg | grep -c 'Hypervisor detected: KVM'), $(cut -d' ' -f1 /proc/uptime) s"
+if grep -q lab.ssh /proc/cmdline; then
+  for m in failover net_failover virtio_net; do insmod /mod/$m.ko; done
+  ip link set lo up; ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
+  sed 's/.*lab.key=\([^ ]*\).*/ssh-ed25519 \1/' /proc/cmdline > /root/.ssh/authorized_keys; chmod 700 /root /root/.ssh; chmod 600 /root/.ssh/authorized_keys
+  dropbear -R -s -E -p 22; echo GUEST-SSH; while :; do sleep 60; done
+fi
+sync; reboot -f

@@ -101,7 +101,7 @@ def test_VM_93_no_disk_type_nor_network_lookups(gcp):
 
 @pytest.mark.parametrize("has_ssh", [False, True])
 def test_VM_99_VM_60_install_puts_vm_on_path_and_an_ssh_client_where_the_image_has_none(tmp_path, has_ssh):
-    """VM-99: openssh-client installed only where the image has no ssh; VM-60: `vm` on the agent's PATH."""
+    """VM-99: openssh-client installed only where the image has no ssh; VM-60: `gcp` on the agent's PATH."""
     log = tmp_path / "log"
     for name in ["apt-get", "ln", "rm"] + (["ssh"] if has_ssh else []):
         (tmp_path / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{log}"\n')
@@ -110,5 +110,5 @@ def test_VM_99_VM_60_install_puts_vm_on_path_and_an_ssh_client_where_the_image_h
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     calls = log.read_text().splitlines()
-    assert "ln -sf /opt/plugins/gcp-vm/bin/vm /usr/local/bin/vm" in calls
+    assert "ln -sf /opt/plugins/gcp-vm/bin/gcp /usr/local/bin/gcp" in calls
     assert any(c.startswith("apt-get install") and "openssh-client" in c for c in calls) is not has_ssh

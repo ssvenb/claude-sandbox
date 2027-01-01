@@ -11,7 +11,7 @@ service's `runtime` and `register_container`, spoken to on the service's socket 
         workload.remove   true | false
         image.build       {"exit": 0, "output": "…"}
         image.list        [{id, names, labels, created}, …]
-        image.remove      ["id", …]
+        image.remove      {"removed": ["id", …], "kept": [{"id", "reason"}, …]}   (RTM-20; a run's code is refused it)
         runtime.info      {"nested_containers": true | false, "tun": true | false, "kvm": <a group's id> | false}
     register_container {"spec": <a workload>}              "name"
 

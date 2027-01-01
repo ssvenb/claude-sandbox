@@ -36,7 +36,7 @@ backend; the port checks a request's fields, hands it to the adapter of its one 
     secret.remove     name, key                          whether there was one (without `key`: all of it)
     image.build       name, context | recipe, args, labels, target, newest_bases     {exit, output}: `target` the stage of a recipe that has several
     image.list        name, built                        [{id, names, labels, created}, …]
-    image.remove      ids                                the ids removed
+    image.remove      ids                                {removed: [id, …], kept: [{id, reason}, …]}
     runtime.info      -                                  {nested_containers, tun, kvm}
 
 A stream is iterated, sent to and closed (.close()) from any thread; what ends it early is raised where it is iterated.

@@ -1,0 +1,28 @@
+# 2026-12-31T14:12:02Z 057-broker-starts-vm/probe.py ; LAB_SLOW=1
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 14:11 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+caller plugin:virtualization@ab000b-0000490e uid 1000
+registered lab-vm-1
+PASS  process alive: the process claude-sandbox-plugin-3926ff52-virtualization-broker registered lab-vm-1, whose guest is up
+PASS    process alive: lab-vm-1 gone 0.8 s after the session's end was asked for (close_run answered after 0.8 s)
+PASS    the process's own container is gone too
+PASS  process alive: the process claude-sandbox-plugin-97861bac-virtualization-broker registered lab-vm-2, whose guest is up
+PASS    process alive: lab-vm-2 gone 0.6 s after the session's end was asked for (close_run answered after 0.6 s)
+PASS    the process's own container is gone too
+PASS  process killed before: the process claude-sandbox-plugin-a9e6c55b-virtualization-broker registered lab-vm-3, whose guest is up
+PASS    the process alone killed: 5 s later the VM's container is still there (the run is open)
+PASS    process killed before: lab-vm-3 gone 0.3 s after the session's end was asked for (close_run answered after 0.3 s)
+PASS    the process's own container is gone too
+PASS  process killed before: the process claude-sandbox-plugin-260811cf-virtualization-broker registered lab-vm-4, whose guest is up
+PASS    the process alone killed: 5 s later the VM's container is still there (the run is open)
+PASS    process killed before: lab-vm-4 gone 0.3 s after the session's end was asked for (close_run answered after 0.3 s)
+PASS    the process's own container is gone too
+PASS  connection gone: the process claude-sandbox-plugin-a0c770f0-virtualization-broker registered lab-vm-5, whose guest is up
+PASS    connection gone: lab-vm-5 gone 9.4 s after the connection went, 0.3 s after the session's end, which the service logged 9.1 s after the connection went
+PASS    the process's own container is gone too
+exit 0: 0 failed

@@ -1,0 +1,23 @@
+# 2026-12-31T15:13:54Z 073-qemu-limit-one-arena/probe.py 10 600 2500; LAB_SLOW=3
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 15:13 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+start 1: up, login after 27.2 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.37 GiB, VmHWM 0.55 GiB, at most 14 threads
+start 2: up, login after 28.1 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.38 GiB, VmHWM 0.57 GiB, at most 14 threads
+start 3: up, login after 29.4 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.35 GiB, VmHWM 0.57 GiB, at most 14 threads
+start 4: up, login after 28.1 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.35 GiB, VmHWM 0.57 GiB, at most 15 threads
+start 5: up, login after 25.4 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.35 GiB, VmHWM 0.56 GiB, at most 12 threads
+start 6: up, login after 28.9 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.37 GiB, VmHWM 0.56 GiB, at most 18 threads
+start 7: up, login after 28.5 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.34 GiB, VmHWM 0.55 GiB, at most 12 threads
+start 8: up, login after 39.4 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.38 GiB, VmHWM 0.55 GiB, at most 15 threads
+start 9: up, login after 30.7 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.53 GiB, VmHWM 0.56 GiB, at most 38 threads
+start 10: up, login after 25.9 s, 40 readers done; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.41 GiB, VmHWM 0.57 GiB, at most 13 threads
+PASS  10 of 10 starts in a row
+PASS  622 s of load, 2500 MiB filled each round: ['round 10', 'LOAD-DONE']; limit 6 GiB, MALLOC_ARENA_MAX=1; VmPeak 4.86 GiB, VmHWM 3.49 GiB, at most 70 threads
+PASS  the guest answers after it, with 2 CPUs
+PASS  nothing is left
+exit 0: 0 failed

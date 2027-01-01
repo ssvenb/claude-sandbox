@@ -1,0 +1,28 @@
+# 2026-12-30T18:31:29Z 063-qemu-address-limit/probe.py 600 900; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 18:31 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+# Mem:            4922         761        3426           1         955        4161 (this machine's memory, MiB: total used free shared cache available)
+RLIMIT_AS = guest + 2 GiB, try 1: ENDED: the VM's container has ended: qemu: qemu_thread_create: Resource temporarily unavailable; VmPeak 5.12 GiB, VmHWM 0.48 GiB, at most 15 threads
+RLIMIT_AS = guest + 2 GiB, try 2: ENDED: the VM's container has ended: qemu: qemu_thread_create: Resource temporarily unavailable; VmPeak 5.95 GiB, VmHWM 0.48 GiB, at most 28 threads
+RLIMIT_AS = guest + 2 GiB, try 3: up; VmPeak 5.52 GiB, VmHWM 0.54 GiB, at most 20 threads
+FAIL  the assumption as it is: a 4 GiB guest starts and stays up under RLIMIT_AS = 6 GiB, in 1 of 3
+no limit: up; VmPeak 5.92 GiB, VmHWM 0.55 GiB, at most 26 threads
+RLIMIT_AS = guest + 2 GiB, MALLOC_ARENA_MAX=1: up; VmPeak 4.39 GiB, VmHWM 0.54 GiB, at most 21 threads
+PASS  with MALLOC_ARENA_MAX=1 it starts and stays up under the same limit
+at the login: {'VmPeak': 4604844, 'VmSize': 4604844, 'VmHWM': 566920, 'VmRSS': 566920} 6442450944
+the load, 611 s, 900 MiB filled each round: ['round 5', 'LOAD-DONE', 'Mem:            3922         259        3718           0         124        3663', '0']
+PASS  the load went through, memory read back as written
+QEMU's peak: {'VmPeak': '4.44 GiB', 'VmSize': '4.44 GiB', 'VmHWM': '1.57 GiB', 'VmRSS': '1.57 GiB'} so 0.44 GiB of address space beside the guest's 4
+{"return": {}}
+{"error": {"class": "GenericError", "desc": "cannot set up guest memory 'more': Cannot allocate memory"}}
+{"return": {"status": "running", "running": true}}
+PASS  3 GiB more are refused to QEMU
+PASS  the guest goes on after that
+PASS  control: with no allowance (RLIMIT_AS = 4 GiB) QEMU does not start: qemu-system-x86_64: cannot set up guest memory 'pc.ram': Cannot allocate memory
+PASS  nothing is left
+exit 1: 1 failed

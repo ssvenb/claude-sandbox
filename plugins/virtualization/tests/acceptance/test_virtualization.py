@@ -1,8 +1,9 @@
-"""Acceptance tests of REQUIREMENTS.md's Plugins › virtualization (VIRT-03, VIRT-06, VIRT-08, VIRT-09, VIRT-11):
+"""Acceptance tests of REQUIREMENTS.md's Plugins › virtualization (VIRT-03, VIRT-05, VIRT-06, VIRT-08, VIRT-09, VIRT-11, VIRT-16):
 its host stage (what it refuses, what it hands the sandbox) with the host's Docker a fake one
 (tests/stubs/fake_docker.py), or a broker that says what its host has (acceptance/broker_stub.py), and its root and agent stages as the boot sources them, with dockerd,
 docker, sleep and the account tools (getent, groupadd, usermod, id) stand-ins of the test's on PATH
-and the daemon's log in the test's directory."""
+and the daemon's log in the test's directory. The KVM broker and its VMs, on a real Docker: tests/real/acceptance/stack/test_stack_kvm.py and test_stack_kvm_vm.py."""
+import json
 import os
 
 import pytest
@@ -50,17 +51,6 @@ def test_VIRT_06_kvm_without_the_device_by_the_runtimes_answer_stops_the_run_nam
     broker(kvm=False)
     sb.config({"plugins": {"virtualization": {"kvm": True}}})
     sb.plugin("virtualization").dies("/dev/kvm")
-
-
-@pytest.mark.parametrize("group", [4242, 0], ids=["a-group", "root's-group"])
-def test_VIRT_06_VIRT_09_kvm_with_the_device_by_the_runtimes_answer_passes_it_with_its_group(sb, broker, group):
-    """VIRT-06, VIRT-09 (VIRT-05): the runtime port answers that the host has /dev/kvm, of the group 4242 (or 0, which is no `false`): passed through,
-    with that group ID, also where the machine the hooks run on has no such device, or one of another group."""
-    asked = broker(kvm=group)
-    sb.config({"plugins": {"virtualization": {"kvm": True}}})
-    run = sb.plugin("virtualization").ok()
-    assert "kvm" in run.features and run.env["KVM_DEVICE_GID"] == str(group), run.env
-    assert "host.info" in asked.asked, "RTM-05: the runtime port was not asked"
 
 
 def test_VIRT_06_a_runtime_that_does_not_answer_stops_a_run_with_kvm(sb):
@@ -125,40 +115,41 @@ def test_VIRT_11_a_resolver_that_does_not_start_is_warned_of_once_and_the_daemon
     assert run.out.splitlines()[-1] == "the boot goes on", run.out + run.err
 
 
-# --- VIRT-09 ---------------------------------------------------------------------------------------
+# --- VIRT-05, VIRT-09 --------------------------------------------------------------------------------
 
-@pytest.fixture
-def accounts(sb):
-    """Stand-ins for the account tools: no group of the gid yet, node in none; what groupadd and
-    usermod were asked, a line each."""
+def test_VIRT_05_the_boot_makes_nobody_a_member_of_a_group_of_the_devices(sb, root_stage):
+    """VIRT-05: kvm on: the sandbox has no device, so the root stage neither makes a group nor puts the agent user in one, whatever it is told of the host's."""
     log = sb.tmp / "accounts.log"
+    log.touch()
     sb.stub("getent", "exit 2\n")
     sb.stub("id", "echo node\n")
-    sb.stub("groupadd", f'echo "groupadd $*" >>{log}\n')
-    sb.stub("usermod", f'echo "usermod $*" >>{log}\n')
-    return log
-
-
-def test_VIRT_09_the_agent_user_joins_a_group_of_the_devices_gid(sb, root_stage, accounts):
-    """VIRT-09: kvm on, the device's group ID 4242 on the host: the agent user (node) becomes a member
-    of a group of that ID, so it can open /dev/kvm."""
+    for tool in ("groupadd", "usermod"):
+        sb.stub(tool, f'echo "{tool} $*" >>{log}\n')
     root_stage(VIRTUALIZATION_KVM="1", KVM_DEVICE_GID="4242").ok()
-    lines = accounts.read_text().splitlines()
-    [made] = [line for line in lines if line.startswith("groupadd")]
-    assert made.split()[1:3] == ["-g", "4242"]
-    group = made.split()[-1]
-    assert [line for line in lines if line.startswith("usermod")] == [f"usermod -aG {group} node"]
+    assert log.read_text() == "", f"VIRT-05: {log.read_text()}"
 
 
-def test_VIRT_09_an_existing_group_of_the_gid_is_joined(sb, root_stage, accounts):
-    """VIRT-09: the image has a group of that ID already (kvm): node joins it, none is made."""
-    sb.stub("getent", 'echo "kvm:x:4242:"\n')
-    root_stage(VIRTUALIZATION_KVM="1", KVM_DEVICE_GID="4242").ok()
-    assert accounts.read_text().splitlines() == ["usermod -aG kvm node"]
+def test_VIRT_09_without_kvm_the_agent_is_told_of_no_vm(sb):
+    """VIRT-09's other side: kvm off, docker on: the briefing says nothing of a VM. What it says with kvm on, by the settings of a run: tests/real/acceptance/stack/test_stack_kvm.py."""
+    said = stage(sb, "virtualization", VIRTUALIZATION_DOCKER="1").prompt
+    assert "kvm" not in said.lower(), said
 
 
-def test_VIRT_09_the_agent_is_briefed_on_kvm_and_qemu(sb):
-    """VIRT-09: kvm on: the briefing says KVM and QEMU are there; off, it says nothing of them."""
-    on = stage(sb, "virtualization", VIRTUALIZATION_KVM="1").prompt
-    assert "KVM" in on and "QEMU" in on
-    assert "KVM" not in stage(sb, "virtualization").prompt
+# --- VIRT-16 -----------------------------------------------------------------------------------------
+
+SETTINGS = {"hostVms": ("system", 2), "cpus": ("system", 2), "memoryGb": ("system", 4), "idleMinutes": ("system", 5),
+            "image": ("project", None), "imageSha256": ("project", None), "diskGb": ("project", 20), "imageGb": ("project", 10)}
+
+
+@pytest.mark.parametrize("key", SETTINGS)
+def test_VIRT_16_each_setting_is_this_machines_or_the_projects_and_has_its_default(key):
+    """VIRT-16: whose each setting is, this machine's (settings.json) or the project's, as the plugin's manifest declares it for the settings' forms and files, and its default; of the image none is declared but the plugin's own. That a run goes by them: tests/real/acceptance/stack/test_stack_kvm.py."""
+    manifest = json.loads((REPO / "plugins/virtualization/plugin.json").read_text())
+    found = {s["key"]: s for s in manifest["settings"]}
+    assert key in found, f"VIRT-16: there is no setting {key}: {sorted(found)}"
+    scope, default = SETTINGS[key]
+    assert found[key].get("scope", manifest.get("scope")) == scope, f"VIRT-16: {key} is the {found[key].get('scope', manifest.get('scope'))}'s"
+    if default is not None:
+        assert found[key].get("default") == default, f"VIRT-16: {key}: {found[key].get('default')}"
+    if key == "idleMinutes":
+        assert found[key].get("min", 0) == 0, "VIRT-16, VIRT-42: 0, never, is not to be had"

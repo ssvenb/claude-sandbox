@@ -5,6 +5,8 @@
 Of 2027-01-01. **Adopting OpenShell is still not decided** ([options](../options.md)); this is the design to examine if it is. OpenShell at v0.1.15, read and not run. Names in brackets are rows of [sources.md](../sources.md).
 More on: [KVM, a guest's network, connections into a sandbox](16-sandbox-limits.md) · [Docker for the agent](17-docker-broker.md) · [VPN](18-vpn-per-credential.md)
 
+**The same design with agentgateway as the policy point**, tried in a PoC on 2027-01-01, and the two compared: [alternatives, page 10](../../alternatives/findings/10-agentgateway-policy-point.md). Not decided either; the assumptions below name OpenShell and stay `untested`.
+
 ## Verdict
 
 **The design holds by the sources, with few parts of ours; nothing of it is tested.**

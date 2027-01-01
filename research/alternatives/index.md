@@ -2,9 +2,9 @@
 
 # What else is out there: managed products, self-hosted projects, foundations, parts
 
-Survey of 2027-01-01, prices of that day. [Plan](plan.md) · [1 Managed](findings/01-managed.md) · [2 Self-hosted, orchestrators and UIs](findings/02-self-hosted.md) · [3 Foundations](findings/03-foundations.md) · [4 Parts](findings/04-parts.md) · [Costs](findings/05-costs.md) · [6 Claude Code's cloud](findings/06-claude-cloud.md) · [7 Roles there](findings/07-claude-cloud-roles.md) · [8 The user's answers](findings/08-users-answers.md) · [9 Scion](findings/09-scion.md) · [Sources](sources.md)
+Survey of 2027-01-01, prices of that day. [Plan](plan.md) · [1 Managed](findings/01-managed.md) · [2 Self-hosted, orchestrators and UIs](findings/02-self-hosted.md) · [3 Foundations](findings/03-foundations.md) · [4 Parts](findings/04-parts.md) · [Costs](findings/05-costs.md) · [6 Claude Code's cloud](findings/06-claude-cloud.md) · [7 Roles there](findings/07-claude-cloud-roles.md) · [8 The user's answers](findings/08-users-answers.md) · [9 Scion](findings/09-scion.md) · [10 agentgateway as the policy point](findings/10-agentgateway-policy-point.md) · [Sources](sources.md)
 
-It goes on from [existing-projects](../existing-projects/index.md), which looked only at isolation, credentials and access control and left hosted services out. OpenShell is treated there; adopting it stays undecided. Nothing was run.
+It goes on from [existing-projects](../existing-projects/index.md), which looked only at isolation, credentials and access control and left hosted services out. OpenShell is treated there; adopting it stays undecided. Nothing was run but agentgateway, in a [PoC of the same day](#agentgateway).
 
 ## Answer
 
@@ -49,6 +49,14 @@ The user's question, [planned](plan.md#follow-up-scion) and answered on 2027-01-
 
 **MicroVMs by a runtime of our own choice**, and OpenShell's MicroVM driver, against Docker Sandboxes: a topic of its own, [microvm](../microvm/index.md). It puts Kata before smolvm (ASM-116) as the substitute, should Docker Sandboxes fail.
 
+<a id="agentgateway"></a>
+## Follow-up: agentgateway as the one policy point
+
+The user's question, answered on 2027-01-01 from a PoC (lab/077 to 086): [page 10](findings/10-agentgateway-policy-point.md).
+
+**Could all access go through it in the design with containers on three levels? Yes for what was tried**: eight experiments `confirmed` within their limits, two `inconclusive` for want of a real Claude login (ASM-117 is one). It needs a Docker network for each session, against a part of the user's decision 7, and five settings that are not its defaults. Minting tokens, writing the rules, `maxSessions` and ownership stay ours.
+Nothing is decided; [three points](findings/10-agentgateway-policy-point.md#open) are open for the user.
+
 ## Across the tiers
 
 ● yes, ◐ in part, ○ no or not found. The seven points are the [plan's](plan.md#what-a-candidate-is-held-against); months from [Costs](findings/05-costs.md#comparison), estimates, light / heavy, with one's own plan and, where one is needed, the user's rented machine. The user's case is heavy.
@@ -75,7 +83,7 @@ The first two can go side by side; the second is the one that keeps what the use
    *Trade-off:* `gh pr` refused there; it draws on a weekly limit that is nearly used. The reviewing thread can comment but not approve, since both threads are the user ([why](findings/06-claude-cloud.md#github)).
 2. **A PoC of Docker Sandboxes (local), before more is built on OpenShell** (ASM-113, ASM-114; ASM-115 on the VPN only as a wish now). Read [six notes from Scion's authors](findings/09-scion.md#sbx) first. It keeps our roles, tokens and orchestrator, and has what OpenShell lacks or left open: Docker inside, open internet, Claude's login outside (by our reading of its documentation), a command of ours for each token.
    *Trade-off:* no rules by path, a daemon and **`/dev/kvm` on the host**: whether the rented machine has it comes first. Closed source and the sign-in are fine with the user; that it may not be shipped as ours counts the day it is given to others. Should it fail, **smolvm** (ASM-116): young, nearly one person's, and with 113 published advisories, 6 critical and 44 high, holes in the very wall it would be. All the critical ones are fixed, but it is a substitute to be doubted, not a safe second choice.
-3. **agentgateway inside our credential proxy**, only if [option B](../existing-projects/options.md) is built (ASM-117). It would spare us writing how TLS is opened for chosen hosts.
+3. **agentgateway inside our credential proxy**, only if [option B](../existing-projects/options.md) is built (ASM-117, now `inconclusive`: all held but a prompt answered by Claude's real API, not tried). It would spare us writing how TLS is opened for chosen hosts. In the levels design it could be more: [the policy point](findings/10-agentgateway-policy-point.md).
    *Trade-off:* a large program for a small task, and sign-ins, minting and runs stay ours.
 
 **Leave it, no PoC:** Scion, until [three things](findings/09-scion.md#again) have come. **Use when its step comes:** wazum/openconnect-proxy. **Not worth more time now:** hosted foundations, other UIs, other minters.
@@ -85,7 +93,7 @@ The first two can go side by side; the second is the one that keeps what the use
 <a id="questions-only-the-user-can-answer"></a>
 ## Questions only the user can answer
 
-Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open:
+Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [three on agentgateway](findings/10-agentgateway-policy-point.md#open):
 
 | # | Question | What it decides |
 |---|---|---|
@@ -97,7 +105,7 @@ Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open
 
 ## What we could not find out
 
-- Whether any of it works as documented. No candidate was run.
+- Whether any of it works as documented: only [agentgateway](findings/10-agentgateway-policy-point.md) was run.
 - The [prices and quotas](findings/05-costs.md#no-price-to-be-had) that vendors do not publish.
 - Claims that rest on [secondary sources](sources.md#weak), named there.
 - The field moves weekly: prices and names are good for a few weeks at most.

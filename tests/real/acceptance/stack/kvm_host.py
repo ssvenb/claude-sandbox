@@ -36,7 +36,7 @@ COPY src /usr/local/lib/sandbox
 ENTRYPOINT""", 1)
 MARK = "of-the-agents-image-" + secrets.token_hex(8)  # in each image's first half
 TOOLS = "FROM debian:trixie-slim\nRUN apt-get update && apt-get install -y --no-install-recommends qemu-utils\n"
-# good: blank but for its marks, boots nothing. The others each have the one thing of SEC-153 or SEC-152 that is refused.
+# good: blank but for its marks, boots nothing. The others each have the one thing of SEC-154 or SEC-153 that is refused.
 IMAGES = f"""set -e
 cd /w
 yes {MARK} | head -c 6000000 >raw.img || true
@@ -124,6 +124,11 @@ OPENS = "import os, sys\nos.setgroups([]); os.setgid(int(sys.argv[1])); os.setui
 IS_KVM = "import fcntl, os\nprint(fcntl.ioctl(os.open('/dev/kvm', os.O_RDWR), 0xAE00, 0))"
 
 
+class WithADevice(stack_host.Host):
+    """One whose /dev/kvm opens and is no KVM."""
+    more = ("--volume", "/dev/null:/dev/kvm")
+
+
 def real_kvm(host) -> str:
     """Why this machine's /dev/kvm is no use in the test's host; "" where it is."""
     done = host.run(f"python3 -I -c {shlex.quote(IS_KVM)}")
@@ -132,7 +137,7 @@ def real_kvm(host) -> str:
 
 def made(kvm: bool, skip=None) -> stack_host.Host:
     """`skip(why)` is called where the real device is wanted and there is none, before anything is installed."""
-    h = stack_host.Host(more=() if kvm else ("--volume", "/dev/null:/dev/kvm"))
+    h = stack_host.Host() if kvm else WithADevice()
     try:
         if kvm and (why := real_kvm(h)):
             skip(why)

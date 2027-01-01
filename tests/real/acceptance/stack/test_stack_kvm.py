@@ -1,7 +1,7 @@
 """The KVM broker of the virtualization plugin, in runs on the services' stack (kvm_host.py), as far as it goes without KVM: REQUIREMENTS.md › Plugins › virtualization: VIRT-05, VIRT-07, VIRT-09, VIRT-12 to VIRT-19, VIRT-21, VIRT-23, VIRT-24, VIRT-26 to VIRT-29, VIRT-40; › The sandbox service: SBX-13;
-› The runs' networks: NET-03; SECURITY.md: SEC-148 to SEC-153, SEC-155. All of it is real but the device: the host's /dev/kvm opens and is no KVM, so QEMU ends as it starts, and a VM is "coming up" while its image is streamed slowly. Several runs, and how a VM ends: test_stack_kvm_runs.py; VMs that boot: test_stack_kvm_vm.py.
+› The runs' networks: NET-03; SECURITY.md: SEC-149 to SEC-154, SEC-156. All of it is real but the device: the host's /dev/kvm opens and is no KVM, so QEMU ends as it starts, and a VM is "coming up" while its image is streamed slowly. Several runs, and how a VM ends: test_stack_kvm_runs.py; VMs that boot: test_stack_kvm_vm.py.
 
-Not here: an image that is not whole after 30 minutes (VIRT-27), one that takes more than 30 s of CPU time or 2 GiB to be looked at (SEC-153; lab/060 did it with a stand-in for qemu-img)."""
+Not here: an image that is not whole after 30 minutes (VIRT-27), one that takes more than 30 s of CPU time or 2 GiB to be looked at (SEC-154; lab/060 did it with a stand-in for qemu-img)."""
 import json
 import re
 import shlex
@@ -74,7 +74,7 @@ def test_VIRT_13_a_device_that_the_vms_container_cannot_open_stops_the_run_namin
     assert "/dev/kvm" in said and re.search(rf"\b{kvm_host.device_group(host)}\b", said) and re.search("permission denied|operation not permitted", said, re.I), f"VIRT-13: {said[-2500:]}"
 
 
-def test_VIRT_14_a_docker_broker_of_before_SEC_148_stops_the_run_naming_install_host(stack):
+def test_VIRT_14_a_docker_broker_of_before_SEC_149_stops_the_run_naming_install_host(stack):
     """VIRT-14: the VM's container forwards packets, as one that an earlier Docker broker makes: the run is stopped with a message that names `sudo ./install-host.sh`."""
     with Rules(stack.h, "forwards"):
         said = stopped(stack, PROJECT)
@@ -99,8 +99,8 @@ WRONG = {"nobody has it": (lambda h: {"image": url(h, "gone", "blank.qcow2"), "i
 
 
 @pytest.mark.parametrize("why", WRONG)
-def test_VIRT_18_SEC_153_a_projects_image_that_cannot_be_had_stops_the_run_naming_the_cause(stack, why):
-    """VIRT-18, SEC-153: the project's image is not at its URL, has another SHA-256 than `imageSha256`, has none set for it, names a backing file, or has a virtual size over `diskGb`: the run is stopped with a message that names that cause."""
+def test_VIRT_18_SEC_154_a_projects_image_that_cannot_be_had_stops_the_run_naming_the_cause(stack, why):
+    """VIRT-18, SEC-154: the project's image is not at its URL, has another SHA-256 than `imageSha256`, has none set for it, names a backing file, or has a virtual size over `diskGb`: the run is stopped with a message that names that cause."""
     its, named = WRONG[why]
     project(stack.h, "wrong", diskGb=2, imageGb=1, **its(stack.h))
     said = stopped(stack, "wrong")
@@ -110,7 +110,7 @@ def test_VIRT_18_SEC_153_a_projects_image_that_cannot_be_had_stops_the_run_namin
 # --- what a run has -----------------------------------------------------------------------------------------------------------------------------
 
 def test_VIRT_05_VIRT_12_VIRT_17_a_run_has_one_broker_and_no_device_and_the_image_was_built_before(stack):
-    """VIRT-12, VIRT-05, VIRT-17, SEC-155: a run with `kvm` on has one KVM broker in a container of its own, and before `kvm up` no container with the device; the agent's container has no device of the host's and no feature of one, and the broker's none either; the image `claude-sandbox-kvm` was there before the agent's container, and holds QEMU. A second run of
+    """VIRT-12, VIRT-05, VIRT-17, SEC-156: a run with `kvm` on has one KVM broker in a container of its own, and before `kvm up` no container with the device; the agent's container has no device of the host's and no feature of one, and the broker's none either; the image `claude-sandbox-kvm` was there before the agent's container, and holds QEMU. A second run of
     the project builds none."""
     s = started(stack)
     its, a = container(stack, broker(stack, s)), container(stack, s.agent)
@@ -140,31 +140,31 @@ def test_VIRT_09_the_agent_is_briefed_on_its_vm_by_the_runs_settings(stack):
 
 # --- a VM that is coming up ------------------------------------------------------------------------------------------------------------------------
 
-def test_SEC_149_SEC_150_SEC_148_NET_03_the_vms_container_has_the_device_a_volume_and_nothing_else(stack):
-    """SEC-149, SEC-150, SEC-148, NET-03, SBX-13: while a VM is coming up its container runs as the user's uid with the group of the host's /dev/kvm, has no capability and none to be had, that device alone, one mount, which it writes to, and no token; it is on two networks, one that leads nowhere with the KVM broker's container alone, and its way
+def test_SEC_150_SEC_151_SEC_149_NET_03_the_vms_container_has_the_device_a_volume_and_nothing_else(stack):
+    """SEC-150, SEC-151, SEC-149, NET-03, SBX-13: while a VM is coming up its container runs as the user's uid with the group of the host's /dev/kvm, has no capability and none to be had, that device alone, one mount, which it writes to, and no token; it is on two networks, one that leads nowhere with the KVM broker's container alone, and its way
     out alone; it listens at its address on the first, and at no other but its loopback's; it forwards nothing."""
     s = started(stack)
     up, c, _ = coming_up(stack, s)
     how, group = c["HostConfig"], kvm_host.device_group(stack)
-    assert c["Config"]["User"] == f"{UID}:{group}" and not how["Privileged"] and not how["GroupAdd"], f"SEC-149: {c['Config']['User']}, {how['GroupAdd']}"
-    assert how["CapDrop"] == ["ALL"] and not how["CapAdd"] and any(o.startswith("no-new-privileges") and not o.endswith("false") for o in how["SecurityOpt"]), f"SEC-149: {how['CapDrop']}, {how['CapAdd']}, {how['SecurityOpt']}"
-    assert [d["PathOnHost"] for d in how["Devices"]] == ["/dev/kvm"] and how["Runtime"] != "sysbox-runc", f"SEC-149: {how['Devices']}, {how['Runtime']}"
-    assert len(mounts(c)) == 1 and mounts(c)[0]["RW"], f"SEC-149: {c['Mounts']}"
+    assert c["Config"]["User"] == f"{UID}:{group}" and not how["Privileged"] and not how["GroupAdd"], f"SEC-150: {c['Config']['User']}, {how['GroupAdd']}"
+    assert how["CapDrop"] == ["ALL"] and not how["CapAdd"] and any(o.startswith("no-new-privileges") and not o.endswith("false") for o in how["SecurityOpt"]), f"SEC-150: {how['CapDrop']}, {how['CapAdd']}, {how['SecurityOpt']}"
+    assert [d["PathOnHost"] for d in how["Devices"]] == ["/dev/kvm"] and how["Runtime"] != "sysbox-runc", f"SEC-150: {how['Devices']}, {how['Runtime']}"
+    assert len(mounts(c)) == 1 and mounts(c)[0]["RW"], f"SEC-150: {c['Mounts']}"
     name = c["Name"].lstrip("/")
     status = dict(line.split(":", 1) for line in stack.sh(f"docker exec {name} cat /proc/1/status").splitlines())
-    assert {status[k].strip() for k in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")} == {"0" * 16} and status["NoNewPrivs"].strip() == "1", f"SEC-149: {status}"
-    assert not token_of(json.dumps(c)) and not token_of(everywhere(stack, name)), "SEC-149: it has a token"
+    assert {status[k].strip() for k in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")} == {"0" * 16} and status["NoNewPrivs"].strip() == "1", f"SEC-150: {status}"
+    assert not token_of(json.dumps(c)) and not token_of(everywhere(stack, name)), "SEC-150: it has a token"
     its = broker(stack, s)
     inner = shared(stack, c, s)
     outer = set(addresses(c)) - {inner}
-    assert members(stack, inner) == {name, its} and len(outer) == 1 and members(stack, *outer) == {name}, f"NET-03, SEC-149: {({n: members(stack, n) for n in addresses(c)})}"
+    assert members(stack, inner) == {name, its} and len(outer) == 1 and members(stack, *outer) == {name}, f"NET-03, SEC-150: {({n: members(stack, n) for n in addresses(c)})}"
     internal = {n: json.loads(stack.docker("network", "inspect", n))[0]["Internal"] for n in addresses(c)}
     assert internal == {inner: True, **dict.fromkeys(outer, False)}, f"NET-03, NET-04: {internal}"
     listens = {line.split()[3].rpartition(":")[0].strip("[]") for line in stack.sh(f"nsenter -t {c['State']['Pid']} -n ss --no-header --listening --tcp --numeric").splitlines()}
     at = addresses(c)[inner]
-    assert at in listens and all(where == at or where.startswith("127.") or where == "::1" for where in listens), f"SEC-150: it listens at {listens}; the broker reaches it at {at}"
+    assert at in listens and all(where == at or where.startswith("127.") or where == "::1" for where in listens), f"SEC-151: it listens at {listens}; the broker reaches it at {at}"
     flags = stack.sh(f"docker exec {name} sh -c 'cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv4/conf/all/rp_filter'").split()
-    assert flags == ["0", "1"], f"SEC-148: {flags}"
+    assert flags == ["0", "1"], f"SEC-149: {flags}"
     assert up.status() is None, f"the check itself: {up.said()}"
 
 
@@ -186,8 +186,8 @@ for first in (b"\n", b"0" * 64 + b"\n", b'{"secret": "' + b"0" * 64 + b'"}\n', b
 """
 
 
-def test_SEC_151_a_connection_that_does_not_bring_the_secret_first_is_ended_and_does_nothing(stack):
-    """SEC-151: from the VM's container itself, from which the guest's connections come, whoever connects to the program there and brings another secret first, none, or a request, is disconnected; the VM goes on coming up."""
+def test_SEC_152_a_connection_that_does_not_bring_the_secret_first_is_ended_and_does_nothing(stack):
+    """SEC-152: from the VM's container itself, from which the guest's connections come, whoever connects to the program there and brings another secret first, none, or a request, is disconnected; the VM goes on coming up."""
     s = started(stack)
     up, c, _ = coming_up(stack, s)
     at = addresses(c)[shared(stack, c, s)]
@@ -196,19 +196,19 @@ def test_SEC_151_a_connection_that_does_not_bring_the_secret_first_is_ended_and_
     assert ports, "the check itself: it listens nowhere"
     for port in ports:
         said = stack.sh(f"{enter} python3 -I - {at} {port}", input=KNOCKS)
-        assert not said, f"SEC-151: port {port}: {said}"
-    assert up.status() is None and state(stack, s) == "coming up" and vm(stack, s)["Id"] == c["Id"], f"SEC-151: the VM is not coming up any more: {up.said()}"
+        assert not said, f"SEC-152: port {port}: {said}"
+    assert up.status() is None and state(stack, s) == "coming up" and vm(stack, s)["Id"] == c["Id"], f"SEC-152: the VM is not coming up any more: {up.said()}"
 
 
-def test_VIRT_21_SEC_155_the_agents_own_container_fetches_the_url_and_the_broker_keeps_nothing_of_it(stack):
-    """VIRT-21, SEC-155, SEC-152: the image's URL is asked for once and from the agent's container alone; while the first half is with the VM's container, the KVM broker's has nothing of it in a file. Once it is whole `kvm up` prints the SHA-256 of what arrived. So it does with a file in the agent's container, and with that SHA-256 given."""
+def test_VIRT_21_SEC_156_the_agents_own_container_fetches_the_url_and_the_broker_keeps_nothing_of_it(stack):
+    """VIRT-21, SEC-156, SEC-153: the image's URL is asked for once and from the agent's container alone; while the first half is with the VM's container, the KVM broker's has nothing of it in a file. Once it is whole `kvm up` prints the SHA-256 of what arrived. So it does with a file in the agent's container, and with that SHA-256 given."""
     s = started(stack)
     up, c, where = coming_up(stack, s)
     asks = [a["from"] for a in asked(stack) if a["path"] in where]
-    assert len(asks) == 1 and asks[0] in addresses(container(stack, s.agent)).values(), f"SEC-155: {where} was asked for by {asks}; the agent is at {addresses(container(stack, s.agent))}, the broker at {addresses(container(stack, broker(stack, s)))}"
+    assert len(asks) == 1 and asks[0] in addresses(container(stack, s.agent)).values(), f"SEC-156: {where} was asked for by {asks}; the agent is at {addresses(container(stack, s.agent))}, the broker at {addresses(container(stack, broker(stack, s)))}"
     pid = container(stack, broker(stack, s))["State"]["Pid"]
     found = stack.run(f"grep -rlsaF {MARK} /proc/{pid}/root/tmp /proc/{pid}/root/run /proc/{pid}/root/dev/shm; grep -rlaF {MARK} {kept(STATE)}/plugin-data").said.split()
-    assert not found, f"SEC-155: the broker keeps the image in {found}"
+    assert not found, f"SEC-156: the broker keeps the image in {found}"
     assert stack.run(f"grep -laF {MARK} {shlex.quote(volume(stack, s)[0])}").status == 0, "the check itself: the VM's container has not the first half"
     released(stack, where)
     up.ends(120)
@@ -259,8 +259,8 @@ def test_VIRT_24_VIRT_28_VIRT_29_there_is_one_vm_at_a_time_and_kvm_down_ends_one
 REFUSED = {"backing.qcow2": r"backing", "data-file.qcow2": r"data[ -]?file", "snapshot.qcow2": r"snapshot", "virtual.qcow2": r"virtual size|diskGb", "no-qcow2.img": r"qcow2", "large.qcow2": r"imageGb|larger|too large"}
 
 
-def test_VIRT_26_SEC_152_SEC_153_an_image_that_a_check_refuses_is_removed_and_named(stack):
-    """VIRT-26, SEC-152, SEC-153: an image with a backing file, with an external data file, with a snapshot, with a virtual size over `diskGb`, one that is no qcow2, one larger than `imageGb`, and one whose SHA-256 is not that of `--sha256`: `kvm up` exits 1 and names the check, nothing of the image is left, no VM is there, and the next image is taken."""
+def test_VIRT_26_SEC_153_SEC_154_an_image_that_a_check_refuses_is_removed_and_named(stack):
+    """VIRT-26, SEC-153, SEC-154: an image with a backing file, with an external data file, with a snapshot, with a virtual size over `diskGb`, one that is no qcow2, one larger than `imageGb`, and one whose SHA-256 is not that of `--sha256`: `kvm up` exits 1 and names the check, nothing of the image is left, no VM is there, and the next image is taken."""
     s = started(stack)
     for name, named in {**REFUSED, "good.qcow2": r"sha-?256"}.items():
         more = f" --sha256 {'0' * 64}" if name == "good.qcow2" else ""

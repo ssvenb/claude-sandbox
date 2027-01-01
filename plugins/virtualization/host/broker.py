@@ -571,7 +571,7 @@ class Broker:
             with self.changed:
                 if idle and vm.connections == 0 and self.clock() - vm.active >= self.idle:
                     vm.state = "ending"  # no connection from here on
-                    why = f"it was idle for {self.idle // 60} minutes: no `ssh kvm` connection was open and no process of the agent's was in it"
+                    why = f"it was idle for {self.idle // 60} minute{"s" * (self.idle != 60)}: no `ssh kvm` connection was open and no process of the agent's was in it"
                     raise Over("idle", f"the VM was ended: {why}", why)
 
     def _busy(self, vm: VM, hosts: str) -> bool:

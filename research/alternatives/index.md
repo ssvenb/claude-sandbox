@@ -34,6 +34,8 @@ The user's four questions, [planned](plan.md#follow-up-claude-codes-cloud) and a
 
 **It stays behind the trial below**: first a plain project, then an hour or two of checks by hand (ASM-119, ASM-122, ASM-123), and only then anything built. Threads in our own containers (ASM-124) would need a proxy of ours to hold the Claude login, a [named risk](findings/06-claude-cloud.md#terms) under Anthropic's terms.
 
+**MicroVMs by a runtime of our own choice**, and OpenShell's MicroVM driver, against Docker Sandboxes: a topic of its own, [microvm](../microvm/index.md). It puts Kata before smolvm (ASM-116) as the substitute, should Docker Sandboxes fail.
+
 ## Across the tiers
 
 ● yes, ◐ in part, ○ no or not found. The seven points are the [plan's](plan.md#what-a-candidate-is-held-against); months from [Costs](findings/05-costs.md#comparison), estimates, light / heavy, with one's own plan and, where one is needed, the user's rented machine. The user's case is heavy.

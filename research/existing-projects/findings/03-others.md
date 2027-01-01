@@ -66,6 +66,6 @@ traffic by DNS and calls that easy to bypass; a network without another way out 
 - **Clawker**: Docker containers with an outside firewall (eBPF, Envoy). The agent's login stays inside its container, so it is weaker than ours on SEC-09 ([clawker]).
 - **Anthropic sandbox-runtime**: sandboxes a command or a process, not a container; "beta research preview" ([srt]).
 - **Left out unread**: hosted-only services, since nothing of ours may depend on them (now in [alternatives](../../alternatives/findings/01-managed.md)); tools with a handful of stars and one author; plain VM or
-  container runtimes (gVisor, Kata, Firecracker), which would replace Sysbox at most and bring no credentials or rules.
+  container runtimes (gVisor, Kata, Firecracker), which would replace Sysbox at most and bring no credentials or rules: [microvm](../../microvm/index.md) looks at them.
 
 **Confidence:** high on licence, needs and dates; medium on "not found".

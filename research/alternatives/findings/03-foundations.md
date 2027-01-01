@@ -18,7 +18,7 @@ Read 2027-01-01. OpenShell is in [existing-projects](../../existing-projects/ind
 | [E2B Embed](https://github.com/e2b-dev/runtime/blob/main/embed/README.md) | Firecracker | **No**: ["does not include secrets"](https://e2b.dev/resources/introducing-e2b-embed), though its README says "every feature" | Host | Yes | Apache-2.0 | Fails on keys |
 | [BoxLite](https://github.com/boxlite-ai/boxlite), [CubeSandbox](https://github.com/TencentCloud/CubeSandbox), [coop](https://github.com/trailofbits/coop) | microVM | Yes; yes; model keys only | Host; host, method, path; fixed | Not found; not found; yes | Apache-2.0 | Telemetry on by default, 13 advisories, 5 critical; root and an XFS volume; a terminal tool |
 
-**Plain walls without keys or rules** (Firecracker, gVisor, Kata, libkrun, Incus; Apple's is for macOS) would replace Sysbox at most. Arrakis sleeps since June 2025. **Daytona is no longer open**: [closed source since 2026-06-11](https://www.daytona.com/blog/updates/daytona-is-going-closed-source), its repository archived.
+**Plain walls without keys or rules** (Firecracker, gVisor, Kata, libkrun, Incus; Apple's is for macOS) would replace Sysbox at most: looked at in [microvm](../../microvm/index.md). Arrakis sleeps since June 2025. **Daytona is no longer open**: [closed source since 2026-06-11](https://www.daytona.com/blog/updates/daytona-is-going-closed-source), its repository archived.
 
 <a id="docker-sandboxes"></a>
 ## Docker Sandboxes, looked at again

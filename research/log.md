@@ -330,3 +330,13 @@ Costs: the rented machine, €30 a month, is in every row that needs one, in pla
 ## [2027-01-01] lint | alternatives: review round 2 of pull request #614
 
 One finding, right. Page 06 offered, as the way to a VPN that needs no code, a project's thread on the rented machine. That machine runs claude-sandbox: an agent there is on the host, and can export the secrets of all authentications (SEC-01, SEC-09, SEC-125, SEC-136, SEC-137). The page now says so, and limits the way to another machine or a container of its own.
+
+## [2027-01-01] query | microvm: microVMs under our own stack, and OpenShell's MicroVM driver
+
+New topic on the user's questions: could we just use microVMs, what would it make simpler, and would OpenShell's be better for us. Read: our specs and code, Kata 4.5.0, crun and libkrun, Firecracker, gVisor, Sysbox, Docker Sandboxes' pages, OpenShell v0.1.15 and its VM driver. Nothing was run.
+Found: only projects with Docker on run under Sysbox, so the runtime touches little of ours. Kata with QEMU is the one microVM runtime that Docker starts with `exec`; Docker's name server does not reach its guest, and an inner Docker needs a disk of its own. About as many lines come as go. OpenShell's VM gives the agent neither root nor Docker.
+Recommended, not decided: stay on Sysbox; for a stronger wall Docker Sandboxes first, Kata second. Added ASM-126 to ASM-128.
+
+## [2027-01-01] lint | existing-projects, alternatives: pointers to microvm
+
+Page 16's sentence on OpenShell's MicroVM driver checked again: both halves hold. Page 07 called a Docker sidecar in a small VM "the same sidecar": with Kata not by a shared network namespace, corrected. alternatives' substitute for Docker Sandboxes, smolvm, now stands behind Kata.

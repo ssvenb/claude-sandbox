@@ -1,0 +1,15 @@
+# 2026-12-31T15:58:50Z 073-qemu-limit-one-arena/probe.py 1 600 2500 plain; LAB_SLOW=3
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 15:58 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+start 1: up, login after 25.2 s, 40 readers done; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.18 GiB, VmHWM 0.57 GiB, at most 15 threads
+PASS  1 of 1 starts in a row
+FAIL  177 s of load, 2500 MiB filled each round: ['Connection to vm closed by remote host.', 'client_loop: send disconnect: Broken pipe']; limit 6 GiB, no MALLOC_ARENA_MAX; VmPeak 5.97 GiB, VmHWM 3.52 GiB, at most 28 threads
+QEMU's last words: ['{"at": 4487.02, "what": "qemu", "pid": 10}', 'qemu: qemu_thread_create: Resource temporarily unavailable'] exit 250, killed for memory: false
+FAIL  the guest answers after it, with 2 CPUs
+PASS  nothing is left
+exit 1: 2 failed

@@ -41,7 +41,7 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | `workload.log` | name, `tail` → its output, a text | `sandbox.logs` | log |
 | `workload.remove` | name; ended first where it runs → `true`, or `false` where there was none | `sandbox.remove` | delete |
 | `image.build` | `name`, `context` (a context directory) or `recipe` (a recipe's text: a Dockerfile), `args`, `labels`, `newest_bases` → `{exit, output}`, also when the build fails | `image.build` | a builder and a registry |
-| `image.list`, `image.remove` | `name` or `built`; `ids` → a list of `{id, names, labels, created}`; the list of the ids removed | `image.list`, `image.remove` | the registry |
+| `image.list`, `image.remove` | `name` or `built`; `ids` → a list of `{id, names, labels, created}`; `{removed, kept}` (RTM-20): `removed` the list of the ids removed, `kept` a list of `{id, reason}`, `id` as the caller gave it and `reason` a text, the backend's own message where it refused the removal | `image.list`, `image.remove` | the registry |
 | `network.create` | `name`, `labels`, `outbound` → nothing; one of that name and kind that is there already is kept, one of another kind an error | `network.create` | a NetworkPolicy that lets in the pods with the network's label alone, and out only where `outbound`; names through a headless Service |
 | `network.connect`, `network.disconnect` | `network`, `name`, and to connect `aliases` → nothing | the same, the workload as `id` | the network's label on the pod, or off it |
 | `network.list`, `network.remove` | `labels` → `[{name, labels, outbound, members}]`; `name` → `true` or `false` | the same | list, delete |
@@ -245,6 +245,7 @@ key's part is a `+` in a file's name.
 | | `settings` (`system`, `roles`, `group/<name>`, `project/<name>`; `group-b64/…`, `project-b64/…` for a name that no key can hold, in base64) | record | what the user has entered but the authentications (CFG-29) | `sessions/settings/<key>` |
 | | `containers` (session, container) | log | the end of the log of a run's own container that is gone (SBX-60) | `sessions/<session>/<container>.log` |
 | | `offers` (`offers`) | record | what each project's agent last offered, for the web UI (SBX-17); not taken over from its place before stage 4, being remembered anew with each chat | `sessions/offers.json` |
+| | `built-images` (the image's ID, its hexadecimal digits) | record | an image built for a plugin or an agent of a run: whose it is, the names asked for, the runs that asked for it, and the projects and project groups whose current one it is (SBX-63..SBX-65) | `sessions/built-images/<ID>` |
 | agent | `homes` (run) | record | which home copy is the run's | `agent/runs/<run>/home.json` |
 | | `logins` (agent) | blob | the agent's login, as its last sign-in or its provider left it (AGS-08) | `agent/logins/<agent>` |
 | credentials | `authentications` (`authentications`) | record | every entry (AUTH-01) | `credentials/authentications/authentications` |

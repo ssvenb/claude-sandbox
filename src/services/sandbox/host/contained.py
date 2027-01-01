@@ -11,6 +11,7 @@ of the session before.
     contained.agents(sid, run, env)            what the agent's container has of the session: its own network and its token (NET-02, SBX-36)
     contained.siblings(sid, run, kind)         and what one beside it has that takes routes, on its own network of that kind (NET-03, SBX-36)
     contained.network(sid, run, …)             a network of the session's, made where it is not there, the services on it that belong there
+    contained.joined(network, name)            that container, which runs, on the session's network too (NET-03)
     contained.said(name)                       the container's last lines (SBX-35)
     contained.kept(sid, name)                  the end of the container's log kept with the session, before it is removed; contained.logs(sid) what those there are have in it (SBX-60)
     contained.clear(sid)                       every container, network and secret of the session gone (SBX-33, NET-07)
@@ -215,6 +216,11 @@ class Contained:
         if services:
             self.connect({name: services}, self.services())  # after it is there: a service that starts from now on finds it (_started)
         return name
+
+    def joined(self, network: str, name: str) -> None:
+        """It is found there at its name. One that is on it already is let be."""
+        if network not in self.ask("workload.inspect", {"name": name})["networks"]:
+            self.ask("network.connect", {"network": network, "name": name})
 
     def services(self) -> list[dict]:
         """The services' containers that run, and the web UI's."""

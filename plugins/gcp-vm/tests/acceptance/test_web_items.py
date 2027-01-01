@@ -1,7 +1,7 @@
 """DATA-09 for gcp-vm (REQUIREMENTS.md › Services › The plugin data service): the run's VM chip (VM-72)
 is kept as the run's entry `items` of gcp-vm in the plugin data service (scope run; JSON text, the
 list of the run's items, each with its run_id), and its source `vms` reads it back from there: no
-items.json of gcp-vm's own. Through the run's host stage (conftest.py's `gcp`), `vm up` and `vm down`
+items.json of gcp-vm's own. Through the run's host stage (conftest.py's `gcp`), `gcp up` and `gcp down`
 in the sandbox, the project's view (support.plugins' `viewed`) and gcp-vm's entries as its polling
 job reaches them (DATA-05)."""
 import json
@@ -16,7 +16,7 @@ def items(sb) -> list:
 
 def test_DATA_09_the_vms_chip_is_the_runs_entry_items_in_the_plugin_data_service_not_an_items_json(gcp, sb, viewed):
     """DATA-09: while the broker has the run's VM, its chip is in the run's entry `items` and the
-    source shows it; once `vm down` deleted the VM, both are without it; no items.json anywhere."""
+    source shows it; once `gcp down` deleted the VM, both are without it; no items.json anywhere."""
     daemon = data_daemon(sb.home, sb._env({})) if manifest(data_folder()) is not None else None
     try:
         gcp.start()

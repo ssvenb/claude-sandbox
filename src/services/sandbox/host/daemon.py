@@ -43,8 +43,8 @@ only then (SBX-26).
     runtime(op, args?)                  an operation of the runtime port (layer 2) on the user's own
                                         containers and images (SBX-11, SBX-12), those of PORT
     register_container(spec)            a container started and tied to the run's session (SBX-13), with `outbound` on a
-                                        network of its own that leads out (NET-04), and, `served` or taking routes, on another with the web UI's
-                                        container and the credential proxy (NET-03): its name; removed as the run closes (SBX-14), before its job runs its
+                                        network of its own that leads out (NET-04), and, `served`, taking routes or `reached`, on another with the web UI's
+                                        container, the credential proxy and the container of that process of the plugin's (NET-03): its name; removed as the run closes (SBX-14), before its job runs its
                                         on_exit hooks, or as the daemon starts again (SBX-15)
     start_process(name, command, files?, serves?)   the program `command` in a container of its own, tied to the run's session (SBX-38): its name. `files`: of the
                                         run's plan, {path in it: base64}; `serves`: the port at which it serves the agent (SBX-39). As the run closes
@@ -109,6 +109,7 @@ from orchestration.host.storage import Storage  # noqa: E402
 from services.interface import wire  # noqa: E402
 from services.interface.server import RUNS, Error, Run, Service, check_args, hung_up  # noqa: E402
 from services.sandbox.host import planned, reach, sandbox  # noqa: E402
+from services.sandbox.host.built import COLLECTION as OF_IMAGES, Built  # noqa: E402
 from services.sandbox.host.contained import AGENT, EXECUTOR, HOLDER, HOME, KIND, PROCESS, RELAY, RUN, SESSION, Contained, container, secret  # noqa: E402
 from services.sandbox.host.renewing import Renewing  # noqa: E402
 from services.sandbox.host.settings import COLLECTION, Settings  # noqa: E402
@@ -170,7 +171,11 @@ def _session(fn):
 
 def who(call) -> str:
     """Who a refusal names: "Plugin 'x'" or "Agent 'y'"."""
-    return f"{call.caller.kind.capitalize()} '{call.caller.name}'"
+    return who_of(call.caller)
+
+
+def who_of(caller) -> str:
+    return f"{caller.kind.capitalize()} '{caller.name}'"
 
 
 class Printed:
@@ -295,6 +300,7 @@ class Sandbox(Service):
         self.draining = False  # stop() reads what was sent, and no more
         self.contained = Contained(self)
         self.own = Own(self)
+        self.built = Built(self)
         self.renewing = Renewing(self)
         self.signing = Signing(self)
         self.sweeps = Sweeps(self)
@@ -379,7 +385,7 @@ class Sandbox(Service):
         """Its open runs, its sessions and what outlives them (sessions.py), the driver interface's records, and `tied`, by run: the
         containers tied to its session, {name: {"by": who registered it, "id": its own}} (_start), and of a plugin's process (start_process) `session`, `secret`, `keys`: those of its
         secret's values that are put anew (USR-13), and `serves`: the name by which the agent reaches it."""
-        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_CONTAINERS, **held.OF_RUNS, **DRIVERS, **COLLECTION, "tied": ("record", 1)}, env)
+        return Storage("sandbox", {**RUNS, **held.KEEPS, **held.OF_CONTAINERS, **held.OF_RUNS, **DRIVERS, **COLLECTION, **OF_IMAGES, "tied": ("record", 1)}, env)
 
     def working(self, run_id):
         return [LOGS]
@@ -471,6 +477,11 @@ class Sandbox(Service):
             return self._ask("workload.inspect", {"name": name})["state"] == "running"
         except Error as e:
             return e.kind != "not_found"
+
+    def going_on(self) -> set[str]:
+        """The runs that are open or still ending."""
+        with self.lock:
+            return {run_id for of in (self.runs, self.leaving, self.ending) for run_id in of}
 
     def wanted(self, sid: str) -> bool:
         """Whether something of the session still goes on: it, its run, open or ending, or a plugin's process of it that still ends (NET-07)."""
@@ -1422,7 +1433,12 @@ class Sandbox(Service):
             with self._fit(call.run, "runtime: workload.run", args["image"]):
                 return self._ask(op, args)
         if op == "image.build":
-            return self._built(args)
+            return self._built(call, args)
+        if op == "image.list":  # SBX-64
+            with self.built.answering(call.run) as note:
+                found = self._ask(op, args or {})
+                note([i["id"] for i in found])
+                return found
         how = {"limit": OUTPUT, "gone": lambda: hung_up(call.conn)} if op == "workload.exec" else {}
         if op == "workload.list":  # SBX-43: the run's own alone
             own, agents = {}, sandbox.container_name(self._plain(call.run))
@@ -1473,7 +1489,7 @@ class Sandbox(Service):
     def _of_image(self, name: str):
         return self.turn_of(f"image {name if ':' in name else name + ':latest'}")
 
-    def _built(self, args: dict) -> dict:
+    def _built(self, call, args: dict) -> dict:
         name = args["name"]
         with self._of_image(name):
             built = self._ask("image.build", args)
@@ -1483,6 +1499,8 @@ class Sandbox(Service):
                     self._dropped([name] if label else [name, *own])  # one of the sandbox's own images has labels of its own: its name stays
                     raise Error("refused", f"runtime: image.build: {f'labels: the image it made has the label {label!r}' if label else f'name: the image it made has the name {own[0]!r}'}"
                                            ", which the sandbox keeps for itself, and is removed")
+            if built["exit"] == 0:
+                self.built.made(call.run, call.caller, name, [i["id"] for i in self._named(name)])
         return built
 
     def _dropped(self, names: list[str]) -> None:
@@ -1499,11 +1517,13 @@ class Sandbox(Service):
     @contextlib.contextmanager
     def _fit(self, run, what: str, image: str):
         """While a container of a plugin's or the agent's is started from the image: its name or its ID leads to none that has a label the
-        sandbox keeps for itself, but one of the sandbox's own. INPUTS alone is no matter: no container is found by it."""
+        sandbox keeps for itself, but one of the sandbox's own. INPUTS alone is no matter: no container is found by it. It is noted as the run's before it starts, and so is there as it does (SBX-64)."""
         def refuse(why: str) -> None:
             raise Error("refused", f"{what}: image: '{image}' {why}")
         if IMAGE_ID.fullmatch(image):  # what an ID leads to never changes
-            found = [i for i in self._images() if i["id"].removeprefix("sha256:").startswith(image.removeprefix("sha256:"))]
+            with self.built.lock:
+                found = [i for i in self._images() if i["id"].removeprefix("sha256:").startswith(image.removeprefix("sha256:"))]
+                self.built.used(run, [i["id"] for i in found])
             if not found or any(reach.given(i["labels"], str(os.getuid()), (reach.INPUTS,)) and not any(map(reach.image, i["names"])) for i in found):
                 try:  # a container beside the agent may be of the agent's image (a demo is), whose name another may have by now
                     agents = self._ask("workload.inspect", {"name": sandbox.container_name(self._plain(run))})["image"]
@@ -1516,9 +1536,11 @@ class Sandbox(Service):
             yield
         else:
             with self._of_image(image):
-                for i in self._named(image):
+                found = self._named(image)
+                for i in found:
                     if label := reach.given(i["labels"], str(os.getuid()), (reach.INPUTS,)):
                         refuse(f"has the label '{label}', which the sandbox keeps for itself")
+                self.built.used(run, [i["id"] for i in found])
                 yield
 
     @staticmethod
@@ -1535,7 +1557,7 @@ class Sandbox(Service):
             raise Error("refused", f"{what}: labels: '{label}' is a label the sandbox keeps for itself")
         if workload.get("networks"):  # an empty list names none
             raise Error("refused", f"{what}: networks: a container's networks are the sandbox service's to give: ask for a way out "
-                                   "with register_container's outbound, or for the web UI to reach it with served")
+                                   "with register_container's outbound, for the web UI to reach it with served, or for a process of the plugin's own to with reached")
         for mount in workload.get("mounts") or []:
             source = mount["source"]
             if self.own.mounts(call.run, call.caller, source, "secret" in source or mount.get("readonly") is True):
@@ -1547,16 +1569,19 @@ class Sandbox(Service):
         """SBX-13: the container started, tied to the run's session first, so that whatever becomes of this
         daemon meanwhile it is removed with it; the one of its name the caller registered before removed
         before. SBX-16: none for a session that has ended, or ends as it starts. With `outbound` it is on a network of its
-        own that leads out (NET-04); where it takes routes, or is `served`, on one of its own that leads nowhere, with the credential proxy, which it calls with its own
-        token (SBX-36), and with the web UI's container (NET-03); any other on none."""
+        own that leads out (NET-04); where it takes routes, is `served` or `reached`, on one of its own that leads nowhere, with the credential proxy, which it calls with its own
+        token (SBX-36), with the web UI's container, and with that of the caller's process that `reached` names (NET-03, SBX-62); any other on none."""
         run, who_ = call.run, call.caller.identity
         if run is None:
             raise Error("refused", f"{who_} may not call register_container: it is no run's")
         ways = {way: spec.get(way, False) for way in ("outbound", "served")}
-        spec = {k: v for k, v in spec.items() if k not in ways}
+        reached = spec.get("reached")
+        spec = {k: v for k, v in spec.items() if k not in (*ways, "reached")}
         for way, asked in ways.items():
             if not isinstance(asked, bool):
                 raise Error("refused", f"register_container: {way}: true or false")
+        if reached is not None and not isinstance(reached, str):
+            raise Error("refused", "register_container: reached: the name of a process of the plugin's own")
         try:
             name = check("workload.run", spec)["name"]
         except PortError as e:
@@ -1570,6 +1595,8 @@ class Sandbox(Service):
                 before = self._tied(run.id).get(name)
                 if before is not None and before["by"] != who_:
                     raise Error("refused", f"register_container: the container {name} is {before['by']}'s")
+            if reached is not None:
+                ways["reached"] = self._process(run, call.caller, reached)
             if before is not None:  # one that cannot be removed stays tied
                 self._removed(before)
             else:
@@ -1594,14 +1621,27 @@ class Sandbox(Service):
             if ways["outbound"]:
                 made.append(self.own.network(run, name))
             kind = self.own.kind(name, "-beside")
-            if ways["served"] or routed(spec):
-                made.append(f"{sid}-{kind}")  # before it is: one that the credential proxy or the web UI cannot be put on is there
-            if not routed(spec) and ways["served"]:
-                self.contained.network(sid, run.id, kind, services=(RELAY,))
+            process = ways.get("reached")
+            if ways["served"] or routed(spec) or process:
+                made.append(f"{sid}-{kind}")  # before it is: one that the credential proxy, the web UI or the process cannot be put on is there
+            if not routed(spec) and (ways["served"] or process):
+                self.contained.network(sid, run.id, kind, services=(RELAY,) if ways["served"] else ())
             elif routed(spec):
                 own = self.contained.siblings(sid, run.id, kind, ways["served"])
                 spec = {**spec, "env": {**(spec.get("env") or {}), **own["env"]}, "mounts": [*spec["mounts"], own["mount"]]}
+            if process:
+                self.contained.joined(f"{sid}-{kind}", process)
         return {**spec, **({"networks": [{"name": network} for network in made]} if made else {})}
+
+    def _process(self, run, caller, name: str) -> str:
+        """SBX-62: the ID of the container of the caller's process of that name, which runs."""
+        entry = self._tied(run.id).get(container(PROCESS, f"{run.state['session']}-{caller.name}-{name}"))
+        if entry is not None and entry["by"] == caller.identity:
+            for cid in self._ids(entry):
+                with contextlib.suppress(Error):
+                    if self._ask("workload.inspect", {"name": cid})["state"] == "running":
+                        return cid
+        raise Error("not_found", f"register_container: reached: {who_of(caller)} has no process '{name}' that runs")
 
     def start_process(self, call, name, command, files=None, serves=None):
         """SBX-38: a program of a plugin's in a container of its own, tied to the run's session first, with its secret, so that whatever becomes of this daemon meanwhile

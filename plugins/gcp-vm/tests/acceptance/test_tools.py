@@ -18,9 +18,9 @@ def test_VM_52_the_agent_has_a_start_and_a_status_tool(gcp, mcp):
 
 
 def test_VM_53_VM_54_start_runs_vm_up_in_the_background_and_status_follows_it(gcp, mcp):
-    """VM-53: start with no VM runs `vm up` in the background and returns at once, saying the VM is
+    """VM-53: start with no VM runs `gcp up` in the background and returns at once, saying the VM is
     starting; VM-54: status says it is starting (with the seconds so far), then that it is up (what
-    `vm status` says of it)."""
+    `gcp status` says of it)."""
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
     agent = mcp()
@@ -28,7 +28,7 @@ def test_VM_53_VM_54_start_runs_vm_up_in_the_background_and_status_follows_it(gc
     began = time.monotonic()
     text, failed = agent.call("start")
     assert time.monotonic() - began < 10 and not failed and "starting" in text.lower()
-    assert gcp.until(lambda: gcp.gce.instances, 30), "start ran no `vm up`"
+    assert gcp.until(lambda: gcp.gce.instances, 30), "start ran no `gcp up`"
     text, failed = agent.call("status")
     assert not failed and "starting" in text.lower() and re.search(r"\d+ ?s", text), text
     gcp.gce.instances[NAME]["status"] = "RUNNING"
@@ -82,7 +82,7 @@ def test_VM_66_after_a_start_without_quota_status_says_when_there_is_room(gcp, m
     agent.call("start")
     text, failed = agent.until("status", lambda t: "fail" in t.lower())
     assert "N2_CPUS" in text and "status again" in text and "minute" in text, text
-    assert "vm quota" not in text
+    assert "gcp quota" not in text
     gcp.gce.regional["N2_CPUS"] = [0, 24]
     text, failed = agent.call("status")
     assert not failed and "start again" in text, text
@@ -108,7 +108,7 @@ def test_VM_56_VM_57_the_tools_describe_the_vm_and_the_briefing_does_not(gcp, mc
     tools = mcp(GCP_VM_MACHINE_TYPE="n2-standard-8", GCP_VM_BRIEFING="The image is gs://b/win.qcow2.").send("tools/list")["tools"]
     for tool in tools:
         text = tool["description"]
-        assert "n2-standard-8" in text and "`ssh vm`" in text and "5 minutes" in text and "5 hours" in text, text
+        assert "n2-standard-8" in text and "`ssh gcp`" in text and "5 minutes" in text and "5 hours" in text, text
         assert "The image is gs://b/win.qcow2." in text
     plain = mcp().send("tools/list")["tools"]
     assert all("gs://b/win.qcow2" not in t["description"] for t in plain)

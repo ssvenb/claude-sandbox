@@ -1,0 +1,28 @@
+# 2026-12-31T15:07:44Z 063-qemu-address-limit/probe.py 60 2500; LAB_SLOW=3
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 15:07 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+# Mem:            5930         879        4084          15        1209        5050 (this machine's memory, MiB: total used free shared cache available)
+RLIMIT_AS = guest + 2 GiB, try 1: up; VmPeak 5.29 GiB, VmHWM 0.58 GiB, at most 16 threads
+RLIMIT_AS = guest + 2 GiB, try 2: up; VmPeak 5.03 GiB, VmHWM 0.56 GiB, at most 13 threads
+RLIMIT_AS = guest + 2 GiB, try 3: up; VmPeak 5.41 GiB, VmHWM 0.57 GiB, at most 18 threads
+PASS  the assumption as it is: a 4 GiB guest starts and stays up under RLIMIT_AS = 6 GiB, in 3 of 3
+no limit: up; VmPeak 4.96 GiB, VmHWM 0.55 GiB, at most 12 threads
+RLIMIT_AS = guest + 2 GiB, MALLOC_ARENA_MAX=1: up; VmPeak 4.41 GiB, VmHWM 0.55 GiB, at most 12 threads
+PASS  with MALLOC_ARENA_MAX=1 it starts and stays up under the same limit
+at the login: {'VmPeak': 4627840, 'VmSize': 4627840, 'VmHWM': 580412, 'VmRSS': 580412} 6442450944
+the load, 113 s, 2500 MiB filled each round: ['round 1', 'LOAD-DONE', 'Mem:            3922         273        3704           0         123        3648', '0']
+PASS  the load went through, memory read back as written
+QEMU's peak: {'VmPeak': '4.41 GiB', 'VmSize': '4.41 GiB', 'VmHWM': '2.99 GiB', 'VmRSS': '2.99 GiB'} so 0.41 GiB of address space beside the guest's 4
+{"return": {}}
+{"error": {"class": "GenericError", "desc": "cannot set up guest memory 'more': Cannot allocate memory"}}
+{"return": {"status": "running", "running": true}}
+PASS  3 GiB more are refused to QEMU
+PASS  the guest goes on after that
+PASS  control: with no allowance (RLIMIT_AS = 4 GiB) QEMU does not start: qemu-system-x86_64: cannot set up guest memory 'pc.ram': Cannot allocate memory
+PASS  nothing is left
+exit 0: 0 failed

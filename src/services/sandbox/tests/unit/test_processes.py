@@ -371,3 +371,46 @@ def test_a_runtime_that_goes_as_one_ends_is_asked_again(sb):
     assert until(lambda: len(sb.fake.of("workload.attach")) > 2, 10) and name in sb.fake.workloads
     del sb.fake.fails["workload.attach"]
     assert until(lambda: name not in sb.fake.workloads, 10)
+
+
+# --- a container that it reaches (SBX-13, SBX-62, NET-03) ---------------------------------------------------------------------------
+
+VM = {"name": "vm", "image": "x"}
+
+
+def test_SBX_13_NET_03_one_that_is_reached_shares_a_network_that_leads_nowhere_with_that_process_alone(sb):
+    process_ = sb.p.start_process("work", ["/p/work.py"])
+    sb.of("plugin:q").start_process("work", ["/q/work.py"])
+    before = set(sb.fake.workloads[process_]["networks"])
+    assert sb.p.register_container({**VM, "outbound": True, "reached": "work"}) == "vm"
+    [inner] = set(sb.fake.workloads[process_]["networks"]) - before
+    asked = [n["name"] for n in sb.fake.workloads["vm"]["asked"]["networks"]]
+    assert inner in asked and len(asked) == 2 and sb.fake.networks[inner]["outbound"] is False and contained.ON not in sb.fake.networks[inner]["labels"]
+    assert {n: [w for w, its in sb.fake.workloads.items() if n in its["networks"]] for n in asked} == {inner: [process_, "vm"], next(n for n in asked if n != inner): ["vm"]}
+    assert "reached" not in sb.fake.workloads["vm"]["asked"]
+    sb.p.register_container({**VM, "reached": "work"})  # again under its name: no network more
+    assert set(sb.fake.workloads[process_]["networks"]) == {*before, inner}
+
+
+@pytest.mark.parametrize("what", ["nobody", "another's", "ended"])
+def test_SBX_62_reached_that_names_no_process_of_the_callers_that_runs_is_not_found_and_nothing_is_made(sb, what):
+    if what == "another's":
+        sb.of("plugin:q").start_process("work", ["/q/work.py"])
+    if what == "ended":
+        sb.fake.ends(sb.p.start_process("work", ["/p/work.py"]), 1)
+    networks = set(sb.fake.networks)
+    said = refused(lambda: sb.p.register_container({**VM, "reached": "work", "outbound": True}), "not_found")
+    assert "reached" in said and "'work'" in said and "vm" not in sb.fake.workloads and set(sb.fake.networks) == networks
+
+
+@pytest.mark.parametrize("wrong", [True, 1, ["work"], {}])
+def test_RTM_03_reached_is_a_name(sb, wrong):
+    assert "reached" in refused(lambda: sb.p.register_container({**VM, "reached": wrong}), "refused")
+
+
+def test_a_process_that_cannot_be_put_on_the_network_starts_nothing_and_leaves_none(sb):
+    sb.p.start_process("work", ["/p/work.py"])
+    networks = set(sb.fake.networks)
+    sb.fake.fails["network.connect"] = "no address"
+    assert refused(lambda: sb.p.register_container({**VM, "reached": "work"}), "failed") == "no address"
+    assert "vm" not in sb.fake.workloads and set(sb.fake.networks) == networks

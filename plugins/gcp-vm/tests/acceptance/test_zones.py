@@ -1,4 +1,4 @@
-"""The zones `vm up` tries (REQUIREMENTS.md › Plugins › gcp-vm › Zones, and › VM service account's VM-88,
+"""The zones `gcp up` tries (REQUIREMENTS.md › Plugins › gcp-vm › Zones, and › VM service account's VM-88,
 › Setup and required permissions' VM-91)."""
 from support.harness import load
 

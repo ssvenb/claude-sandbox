@@ -1,0 +1,10 @@
+# 2026-12-30T15:30:16Z Python 3.13.5, kernel 6.8.0-163-generic, 8 CPUs, the service of commit 64abd992
+kill 1: two holders killed; a third run's VM is let through 9.3 s later; entries still there: 3, of runs {"aaa000-lab00000": false, "aaa001-lab00001": false}
+kill 2: two holders killed; a third run's VM is let through 9.2 s later; entries still there: 3, of runs {"aaa010-lab00000": false, "aaa011-lab00001": false}
+kill 3: two holders killed; a third run's VM is let through 9.3 s later; entries still there: 3, of runs {"aaa020-lab00000": false, "aaa021-lab00001": false}
+kill: as expected
+rank: 200 of 200 asked got a VM in 11 s; held at once at most 5 (limit 2; 34 moments over it); waited: median 0.01 s, 99 % 6.47 s, longest 7.59 s; refusals to a caller before its VM: 68
+rank: as expected
+count: 1000 of 1000 asked got a VM in 63 s; held at once at most 2 (limit 2; 0 moments over it); waited: median 0.01 s, 99 % 5.53 s, longest 9.07 s; refusals to a caller before its VM: 743
+count: as expected
+exit 0

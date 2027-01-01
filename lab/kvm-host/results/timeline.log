@@ -1,0 +1,55 @@
+# The emulated host's own records of its five crashes, taken from its journal and its serial console on 2026-12-30, 19:37 to 19:42 UTC.
+
+# Crash 2: KVM's lines and the panic on the serial console (seconds since boot)
+[  193.294153] kvm: kvm [6712]: vcpu0, guest rIP: 0xffffffff96083b5c Unhandled WRMSR(0xc0010007) = 0xffff
+[  212.866792] kvm: kvm [7919]: vcpu0, guest rIP: 0xffffffff91083b5c Unhandled WRMSR(0xc0010007) = 0xffff
+[  871.091866] Kernel panic - not syncing: corrupted stack end detected inside scheduler
+
+# Crash 3: the same. 31402 is lab-debian-1, 33082 lab-debian-2; 31402 is there twice
+[  949.789195] kvm: kvm [31402]: vcpu0, guest rIP: 0xffffffff9f896048 Unhandled WRMSR(0xc0010007) = 0xffff
+[  993.234793] kvm: kvm [33082]: vcpu0, guest rIP: 0xffffffff8ee96048 Unhandled WRMSR(0xc0010007) = 0xffff
+[ 1102.340082] kvm: kvm [31402]: vcpu0, guest rIP: 0xffffffff90e96048 Unhandled WRMSR(0xc0010007) = 0xffff
+[ 1119.766241] Kernel panic - not syncing: corrupted stack end detected inside scheduler
+
+# Crash 4: the same. 51315 is lab-debian-1; of lab-vm-5 there is no line
+[ 2346.601176] kvm: kvm [51315]: vcpu0, guest rIP: 0xffffffff9ce96048 Unhandled WRMSR(0xc0010007) = 0xffff
+[ 2382.388215] Kernel panic - not syncing: corrupted stack end detected inside scheduler
+
+# How long the journal was silent at the longest, by boot (k.sh: gaps between lines)
+boot -9: 3342 lines over 1334 s, longest silence 75 s (at +925 s), silences over 20 s: 13
+boot -8: 1969 lines over 193 s, longest silence 6 s (at +157 s), silences over 20 s: 0
+boot -5: 6059 lines over 1099 s, longest silence 11 s (at +844 s), silences over 20 s: 0
+boot -4: 7117 lines over 2347 s, longest silence 9 s (at +73 s), silences over 20 s: 0
+boot -3: 20880 lines over 7202 s, longest silence 11 s (at +3032 s), silences over 20 s: 0
+
+# Crash 2: the last lines of the journal
+2026-12-30T15:44:54+00:00 labvm containerd[787]: time="2026-12-30T15:44:54.092526903Z" level=info msg="connecting to shim 7e7eba472c43e71436e9528d6b70b6e6fdd692229b8544fc
+2026-12-30T15:44:54+00:00 labvm systemd[1]: Started docker-7e7eba472c43e71436e9528d6b70b6e6fdd692229b8544fc7bb1fcb18cf02f6a.scope - libcontainer container 7e7eba472c43e71
+2026-12-30T15:44:54+00:00 labvm dockerd[818]: time="2026-12-30T15:44:54.757670993Z" level=info msg="sbJoin: gwep4 ''->'', gwep6 ''->''" eid=df9ae101b84b ep=lab-kvm-2 net=
+2026-12-30T15:44:58+00:00 labvm kernel: kvm: kvm [7919]: vcpu0, guest rIP: 0xffffffff91083b5c Unhandled WRMSR(0xc0010007) = 0xffff
+
+# Crash 4: containers put on a network, and KVM
+2026-12-30T17:06:53	ep=lab-debian-1
+2026-12-30T17:06:56	ep=lab-debian-1
+2026-12-30T17:07:10	kvm [51315]
+2026-12-30T17:07:12	ep=lab-vm-5
+2026-12-30T17:07:30	ep=lab-agent-1
+2026-12-30T17:07:33	ep=lab-agent-1
+
+# Crash 5: the guest in the guest is started; the last lines of the journal
+2026-12-30T19:02:54+00:00 labvm sudo[147764]:      lab : PWD=/home/lab/lab ; USER=root ; … agent@vm 'id -nG; timeout 900 qemu-system-x86_64 -accel kvm -cpu host -nodefaults -display none -serial stdio -no-reboot -m 256 -kernel vmlinuz -initrd initrd -append \'console=ttyS0 quiet panic=-1\''
+2026-12-30T19:11:08+00:00 labvm systemd-logind[720]: Session 689 logged out. Waiting for processes to exit.
+2026-12-30T19:11:08+00:00 labvm systemd-logind[720]: Removed session 689.
+
+# all boots
+IDX BOOT ID                          FIRST ENTRY                 LAST ENTRY
+ -9 e37ddd7e63244012a3c527267991133f Wed 2026-12-30 15:18:57 UTC Wed 2026-12-30 15:41:11 UTC
+ -8 cd80fd5ef5824b6abe9f66da830a5679 Wed 2026-12-30 15:41:45 UTC Wed 2026-12-30 15:44:58 UTC
+ -7 6d0d61d79c634f2fb3c3f1d44c1223ae Wed 2026-12-30 15:59:44 UTC Wed 2026-12-30 16:01:43 UTC
+ -6 8d94555e4b5449cf88582ddb25ab37ab Wed 2026-12-30 16:02:14 UTC Wed 2026-12-30 16:06:48 UTC
+ -5 f80db2d039454fe5a925ddc4be407184 Wed 2026-12-30 16:07:30 UTC Wed 2026-12-30 16:25:49 UTC
+ -4 00751cf5c36a4268a1ee594919f48f3e Wed 2026-12-30 16:28:29 UTC Wed 2026-12-30 17:07:36 UTC
+ -3 e5ab524880c74cbaa390ade836ed4aa8 Wed 2026-12-30 17:11:06 UTC Wed 2026-12-30 19:11:08 UTC
+ -2 217a9679b2fb4c79ab535676b783fc90 Wed 2026-12-30 19:11:47 UTC Wed 2026-12-30 19:12:13 UTC
+ -1 c530ac5fb653468a9d7df3b870e7c01f Wed 2026-12-30 19:12:46 UTC Wed 2026-12-30 19:16:11 UTC
+  0 f5ff5e6aa219485ba6de10256118ba67 Wed 2026-12-30 19:36:24 UTC Wed 2026-12-30 19:39:16 UTC

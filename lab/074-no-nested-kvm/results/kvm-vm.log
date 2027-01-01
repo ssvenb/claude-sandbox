@@ -1,0 +1,37 @@
+# 2026-12-31T14:50:57Z 074-no-nested-kvm/probe.py ; LAB_SLOW=3
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 14:50 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+# nested here: Y
+PASS  -cpu host: the VM boots; login after 40.0 s
+    flag: ['vmx']
+    modprobe kvm: loaded
+    modprobe kvm_intel: loaded
+    modprobe kvm_amd: : ERROR: could not insert 'kvm_amd': Operation not supported
+    /dev/kvm: True
+    use it: API 12, KVM_CREATE_VM works
+    a node made by hand: API 12, KVM_CREATE_VM works
+    IA32_FEATURE_CONTROL: 0x100005
+    IA32_VMX_BASIC: 0xd8100011e57ed0
+    VM_HSAVE_PA (AMD): 0x0
+    QEMU said: []
+PASS  -cpu host,vmx=off: the VM boots; login after 59.1 s
+    flag: []
+    modprobe kvm: loaded
+    modprobe kvm_intel: ERROR: could not insert 'kvm_intel': Operation not supported
+    modprobe kvm_amd: : ERROR: could not insert 'kvm_amd': Operation not supported
+    /dev/kvm: False
+    use it: FileNotFoundError: No such file or directory
+    a node made by hand: OSError: No such device
+    IA32_FEATURE_CONTROL: 0x100001
+    IA32_VMX_BASIC: Input/output error
+    VM_HSAVE_PA (AMD): 0x0
+    QEMU said: []
+PASS  control: with the flag the guest has a /dev/kvm that makes a VM
+PASS  without it: no flag, no /dev/kvm, and no VM by a node made by hand
+PASS  nothing is left
+exit 0: 0 failed

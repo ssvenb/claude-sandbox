@@ -1,13 +1,13 @@
 ; The gcp-vm plugin's model (SPEC-38): one run of the sandbox with the gcp-vm plugin, its start on the
 ; host (the host stage's checks, the broker's start, a resumed run's VM from before, the sweep), and then
-; at most one thing that happens in it: a `vm` command the agent runs, a call of one of its two tools, a
+; at most one thing that happens in it: a `gcp` command the agent runs, a call of one of its two tools, a
 ; beat of the broker's idle watch, or the run's end. FORMAL_MODEL.md says how it is read.
 ;
 ; A situation is what the run's configuration gives the plugin (the `auth` authentication and its
 ; fields, `region`, `project`, `vmAuth`, `briefing`), what the host is like at the run's start (ssh, the
 ; directory the run's files go in, the broker's Google token, Compute Engine), what a resumed run finds,
 ; and, for the one thing that happens, what the broker knows at that moment (whether it has the run's VM,
-; whether it answers at its address) and what Compute Engine answers. A `vm up` that creates a VM is
+; whether it answers at its address) and what Compute Engine answers. A `gcp up` that creates a VM is
 ; abstracted to the zone the broker's tries end in: the first zone that does not answer "out of the
 ; machine type" decides, and only where every zone does are they all out of it (VM-67, VM-68, VM-69).
 ; "The run stops with an error message" is a stop: the run's container does not start.
@@ -62,7 +62,7 @@
 
 ; --- the situation: the one thing that happens in the run ------------------------------------------------
 
-(declare-datatype Op ((o-none) (o-up) (o-quota) (o-status) (o-down) (o-proxy)   ; `vm` commands
+(declare-datatype Op ((o-none) (o-up) (o-quota) (o-status) (o-down) (o-proxy)   ; `gcp` commands
                       (o-tool-start) (o-tool-status)                             ; the agent's tools
                       (o-tick)                                                   ; a beat of the idle watch
                       (o-run-end)))                                              ; the run ends
@@ -72,7 +72,7 @@
 
 (assert (=> (not (= op o-none)) on))
 
-; `vm up` and `vm quota`: what Compute Engine answers.
+; `gcp up` and `gcp quota`: what Compute Engine answers.
 (declare-datatype Zones ((z-some)      ; the region has zones that are UP
                          (z-none)      ; it has none (VM-123)
                          (z-refused)   ; the list of zones is refused: every zone the region lists (VM-91)
@@ -81,7 +81,7 @@
 (declare-const type-offered Bool)    ; some zone of the region offers the machine type (VM-124)
 (declare-const quota-fails Bool)     ; Compute Engine refuses or fails a call of the quota check (VM-121)
 (declare-const room Bool)            ; the quota check finds room for one more VM
-; Where a `vm up`'s tries of the zones end (VM-67..VM-70).
+; Where a `gcp up`'s tries of the zones end (VM-67..VM-70).
 (declare-datatype End ((r-ok)            ; the VM runs, its host keys learnt, the broker's login taken
                        (r-capacity-all)  ; every zone is out of the machine type (VM-70)
                        (r-quota)         ; Google refuses with QUOTA_EXCEEDED (VM-65)
@@ -94,19 +94,19 @@
 (assert (=> (= ends r-capacity-all) skipped))
 (assert (=> (= ends r-sa) vmauth-set))
 
-; `vm down`, `vm proxy`.
+; `gcp down`, `gcp proxy`.
 (declare-const delete-fails Bool)    ; Compute Engine fails to delete the VM (VM-120)
 (declare-const port-silent Bool)     ; the VM's port 22 does not answer within 60 s (VM-125)
 (declare-const other-hostkey Bool)   ; the VM presents another host key than the broker learnt (SEC-71)
 
 ; The tools.
-(declare-const starting Bool)        ; an earlier start (a `vm up` the start tool ran) still runs
+(declare-const starting Bool)        ; an earlier start (a `gcp up` the start tool ran) still runs
 (declare-datatype Last ((l-none) (l-ok) (l-quota) (l-capacity) (l-other)))  ; how the last start ended
 (declare-const last Last)
 (assert (=> starting (= last l-none)))   ; a start clears what the one before it left
 
 ; The idle watch.
-(declare-const connected Bool)       ; an `ssh vm` connection is open
+(declare-const connected Bool)       ; an `ssh gcp` connection is open
 (declare-const probe-due Bool)       ; a minute has gone since the last probe
 (declare-const login-fails Bool)     ; the probe's login fails (the VM gone, unreachable, …)
 (declare-const procs Bool)           ; the agent's slice holds processes
@@ -121,7 +121,7 @@
 (declare-const hook Bool)            ; the run's exit hook ran (not the broker noticing the run's process gone)
 (declare-const clicked Bool)         ; the user clicks the VM chip
 
-; `vm up`'s steps in the order the requirements give: SEC-69, the zones (VM-123), the machine type
+; `gcp up`'s steps in the order the requirements give: SEC-69, the zones (VM-123), the machine type
 ; (VM-124), the quota check (VM-65, VM-108), the tries of the zones.
 (define-fun up-asks () Bool (and (= op o-up) reachable))
 (define-fun to-create () Bool (and up-asks (not has-vm)))
@@ -140,7 +140,7 @@
   (and creating (or (= ends r-quota) (= ends r-sa) (= ends r-other) (= ends r-timeout) (= ends r-hostkey))))
 
 (define-fun quota-asks () Bool (and (= op o-quota) reachable))
-(define-fun quota-unknown () Bool (or quota-fails (not type-offered)))  ; `vm quota` cannot tell
+(define-fun quota-unknown () Bool (or quota-fails (not type-offered)))  ; `gcp quota` cannot tell
 
 (define-fun proxy-asks () Bool (and (= op o-proxy) reachable))
 (define-fun relays () Bool (and proxy-asks has-vm (not port-silent)))
@@ -170,19 +170,19 @@
 (outcome chip (shown none) on)                          ; the VM chip in the web UI
 (outcome click (opens-console) false)                   ; what a click on the chip does
 
-(outcome vm-exit (e0 e1 e3 e4)                          ; how the `vm` command exits
+(outcome vm-exit (e0 e1 e3 e4)                          ; how the `gcp` command exits
   (and on (or (= op o-up) (= op o-quota) (= op o-status) (= op o-down)
               (and (= op o-proxy) (not relays)))))
 (outcome vm-after (has none)                            ; whether the broker has the run's VM afterwards
   (and on reachable (or (= op o-up) (= op o-down))))
-(outcome quota-checked (before-create) false)           ; the quota check of a `vm up`
-(outcome zone-order (up-zones-by-name all-zones-by-name) creating) ; which zones `vm up` tries, and in which order
+(outcome quota-checked (before-create) false)           ; the quota check of a `gcp up`
+(outcome zone-order (up-zones-by-name all-zones-by-name) creating) ; which zones `gcp up` tries, and in which order
 (outcome on-capacity (next-zone) false)                 ; a zone out of the machine type
 (outcome further-zones (none) false)                    ; zones tried after a zone's other failure
 (outcome hostkeys (from-guest-attributes) false)        ; where the broker learns the VM's host keys
 (outcome vm-sa (none vmauth-account) created)           ; the service account the VM is created with
-(outcome relay (relays none) proxy-asks)                ; whether the broker relays `ssh vm` to the VM
-(outcome agent-login (as-agent refused) false)          ; what `ssh vm` gets on the VM
+(outcome relay (relays none) proxy-asks)                ; whether the broker relays `ssh gcp` to the VM
+(outcome agent-login (as-agent refused) false)          ; what `ssh gcp` gets on the VM
 (outcome broker-login (refused) false)                  ; the broker's probe login on a VM with another host key
 (outcome probe-count (some none) probing)               ; what the idle watch's probe counts
 (outcome tool-start (runs-up nothing) (and on (= op o-tool-start))) ; what the start tool does
@@ -205,26 +205,26 @@
 (not-modelled VM-51@241f34927556 "which settings file each setting is read from, and their defaults: the situation's variables, not an outcome")
 (not-modelled VM-128@efc94ce225ca "the authentication types that are declared: a standalone fact of the manifest, no outcome of a run")
 (clause VM-52@8c090c487368 on (tools start-status))
-(clause VM-53@829bd3b582f3 (and on (= op o-tool-start) (not starting) reachable (not has-vm))
+(clause VM-53@21ebb935b5cf (and on (= op o-tool-start) (not starting) reachable (not has-vm))
   (tool-start runs-up) (start-says starting))
 (clause VM-109@a8681fa427d7 (and on (= op o-tool-start) starting) (tool-start nothing) (start-says starting))
 (clause VM-109@a8681fa427d7 (and on (= op o-tool-start) (not starting) reachable has-vm) (tool-start nothing) (start-says up))
 (clause VM-127@b4d97ad2cd30 (and on (= op o-tool-start) (not starting) (not reachable)) (tool-start nothing) (start-says no-answer))
 (clause VM-127@b4d97ad2cd30 (and on (= op o-tool-status) (not starting) (not reachable)) (status-says no-answer))
-(clause VM-54@e3d484e4ca0e (and on (= op o-tool-status) starting) (status-says starting))
-(clause VM-54@e3d484e4ca0e (and on (= op o-tool-status) (not starting) reachable has-vm) (status-says up))
-(clause VM-54@e3d484e4ca0e (and on (= op o-tool-status) (not starting) reachable (not has-vm) (or (= last l-none) (= last l-ok)))
+(clause VM-54@89c09ba83aa2 (and on (= op o-tool-status) starting) (status-says starting))
+(clause VM-54@89c09ba83aa2 (and on (= op o-tool-status) (not starting) reachable has-vm) (status-says up))
+(clause VM-54@89c09ba83aa2 (and on (= op o-tool-status) (not starting) reachable (not has-vm) (or (= last l-none) (= last l-ok)))
   (status-says none))
-(clause VM-54@e3d484e4ca0e (and on (= op o-tool-status) (not starting) reachable (not has-vm)
+(clause VM-54@89c09ba83aa2 (and on (= op o-tool-status) (not starting) reachable (not has-vm)
                                 (or (= last l-quota) (= last l-capacity) (= last l-other)))
   (status-says failed))
-(clause VM-66@41d09b32852a (and on (= op o-tool-status) (= last l-quota) reachable (not has-vm) room)
+(clause VM-66@ecc6a97d48d3 (and on (= op o-tool-status) (= last l-quota) reachable (not has-vm) room)
   (status-quota runs-vm-quota) (status-advice start-again))
-(clause VM-66@41d09b32852a (and on (= op o-tool-status) (= last l-quota) reachable (not has-vm) (not room))
+(clause VM-66@ecc6a97d48d3 (and on (= op o-tool-status) (= last l-quota) reachable (not has-vm) (not room))
   (status-quota runs-vm-quota) (status-advice poll))
-(clause VM-110@b5bded56106f (and on (= op o-tool-status) (= last l-capacity) reachable (not has-vm))
+(clause VM-110@1053800351a6 (and on (= op o-tool-status) (= last l-capacity) reachable (not has-vm))
   (status-advice start-later))
-(clause VM-55@9b8e15a1c3bb (and relays (not other-hostkey)) (agent-login as-agent))
+(clause VM-55@bc2126991d21 (and relays (not other-hostkey)) (agent-login as-agent))
 (clause VM-56@a0577d370cd2 on (descriptions vm-facts))
 (clause VM-57@daf84fe01ac8 (and on briefing-set) (briefing added))
 
@@ -232,7 +232,7 @@
 
 (clause VM-58@808c3d4fcf92 started (broker started))
 (clause VM-58@808c3d4fcf92 (and started earlier) (earlier-broker ended))
-(not-modelled VM-60@3d94b702d0dc "a command on the agent's PATH: a standalone fact, cannot conflict")
+(not-modelled VM-60@c4dfc2d78b0a "a command on the agent's PATH: a standalone fact, cannot conflict")
 (clause VM-111@5542a672acca (and enabled (not sa-ok)) (startup stops) (broker none))
 (clause VM-112@d023d1183c2e (and enabled (not region-ok)) (startup stops) (broker none))
 (clause VM-113@a6de90b7e7cb (and enabled (not project-known)) (startup stops) (broker none))
@@ -240,31 +240,31 @@
 (clause VM-115@567f63898dfb (and enabled vmauth-set (not vmauth-ok)) (startup stops) (broker none))
 (clause VM-116@b30cc3516b41 (and started (or (not token-ok) (not resume-gce-ok))) (broker-start exits))
 (clause VM-117@fe0df743cec8 (and started (or dies port-late)) (startup stops) (start-error holds-log))
-(clause VM-61@f7385e4baeba created (vm-exit e0) (vm-after has))
-(clause VM-118@db019bb4296d (and up-asks has-vm) (vm-exit e0) (vm-after has))
-(clause VM-119@fd975964bbf0 (and creating (= ends r-timeout)) (vm-exit e1) (vm-after none))
-(clause VM-62@b0d137115b89 (and quota-asks (not quota-unknown) room) (vm-exit e0))
-(clause VM-62@b0d137115b89 (and quota-asks (not quota-unknown) (not room)) (vm-exit e3))
-(clause VM-63@4144ccfe5be7 (and (= op o-status) reachable) (vm-exit e0))
-(clause VM-64@8eeb4a627b63 (and (= op o-down) reachable has-vm (not delete-fails)) (vm-exit e0) (vm-after none))
-(clause VM-64@8eeb4a627b63 (and (= op o-down) reachable (not has-vm)) (vm-exit e0) (vm-after none))
-(clause VM-120@a309048ec95a (and (= op o-down) reachable has-vm delete-fails) (vm-exit e1) (vm-after has))
-(clause VM-65@acd1bfff13cc q-full (vm-exit e3) (vm-after none))
-(clause VM-65@acd1bfff13cc (and creating (= ends r-quota)) (vm-exit e3) (vm-after none))
-(clause VM-121@f18dfb47ce4e (or zone-err q-fail (and creating (= ends r-other))) (vm-exit e1) (vm-after none))
-(clause VM-121@f18dfb47ce4e (and quota-asks quota-unknown) (vm-exit e1))
-(clause VM-122@6d592dde3704 (and on vm-op (not reachable)) (vm-exit e1))
+(clause VM-61@74b0e67469b2 created (vm-exit e0) (vm-after has))
+(clause VM-118@937f2bfb7fb6 (and up-asks has-vm) (vm-exit e0) (vm-after has))
+(clause VM-119@80e6b75913c6 (and creating (= ends r-timeout)) (vm-exit e1) (vm-after none))
+(clause VM-62@bc326ead7297 (and quota-asks (not quota-unknown) room) (vm-exit e0))
+(clause VM-62@bc326ead7297 (and quota-asks (not quota-unknown) (not room)) (vm-exit e3))
+(clause VM-63@64a5b08c4c41 (and (= op o-status) reachable) (vm-exit e0))
+(clause VM-64@96aff6aa5013 (and (= op o-down) reachable has-vm (not delete-fails)) (vm-exit e0) (vm-after none))
+(clause VM-64@96aff6aa5013 (and (= op o-down) reachable (not has-vm)) (vm-exit e0) (vm-after none))
+(clause VM-120@602fd1365bb4 (and (= op o-down) reachable has-vm delete-fails) (vm-exit e1) (vm-after has))
+(clause VM-65@b3fcfb6ed74b q-full (vm-exit e3) (vm-after none))
+(clause VM-65@b3fcfb6ed74b (and creating (= ends r-quota)) (vm-exit e3) (vm-after none))
+(clause VM-121@4557ed4ca215 (or zone-err q-fail (and creating (= ends r-other))) (vm-exit e1) (vm-after none))
+(clause VM-121@4557ed4ca215 (and quota-asks quota-unknown) (vm-exit e1))
+(clause VM-122@caa6be56ea1c (and on vm-op (not reachable)) (vm-exit e1))
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Zones -----------------------------------------------------------
 
-(clause VM-67@6feaabfd2ad0 (and creating (= zones z-some)) (zone-order up-zones-by-name))
-(clause VM-123@58949f0ed710 no-zone (vm-exit e1) (vm-after none))
-(clause VM-124@68854e455194 no-type (vm-exit e1) (vm-after none))
-(clause VM-68@c02eb507906a (and creating skipped) (on-capacity next-zone))
-(clause VM-68@c02eb507906a (and creating (= ends r-capacity-all)) (vm-after none))
-(clause VM-69@79367908a294 stops-in-zone (further-zones none))
-(clause VM-70@22fde70eaf23 (and creating (= ends r-capacity-all)) (vm-exit e4))
-(not-modelled VM-71@fff34d07c42c "which zone the broker's calls name: no outcome of the model")
+(clause VM-67@899d3d687be5 (and creating (= zones z-some)) (zone-order up-zones-by-name))
+(clause VM-123@a9c9aff70806 no-zone (vm-exit e1) (vm-after none))
+(clause VM-124@67c6aca4d2b4 no-type (vm-exit e1) (vm-after none))
+(clause VM-68@4502999805b2 (and creating skipped) (on-capacity next-zone))
+(clause VM-68@4502999805b2 (and creating (= ends r-capacity-all)) (vm-after none))
+(clause VM-69@30e645c9c577 stops-in-zone (further-zones none))
+(clause VM-70@b23e3c5c3b35 (and creating (= ends r-capacity-all)) (vm-exit e4))
+(not-modelled VM-71@6c8ed4941dc6 "which zone the broker's calls name: no outcome of the model")
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Web UI ----------------------------------------------------------
 
@@ -274,17 +274,17 @@
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › SSH -------------------------------------------------------------
 
-(clause VM-76@e4c07241b7b4 relays (relay relays))
-(clause VM-125@fb1b3752711e (and proxy-asks (or (not has-vm) port-silent)) (vm-exit e1) (relay none))
+(clause VM-76@f312925eea9e relays (relay relays))
+(clause VM-125@0ad048b2302c (and proxy-asks (or (not has-vm) port-silent)) (vm-exit e1) (relay none))
 (not-modelled VM-77@c9c1d9f0a61a "a property of every VM created (its address and tag): cannot conflict")
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › VM lifetime -----------------------------------------------------
 
-(clause VM-79@e8559ee04b25 (and (= op o-tick) has-vm idle5) (vm-after none))
-(clause VM-80@856f3b4d6afa (and probing login-ok procs) (probe-count some) (vm-after has))
-(clause VM-80@856f3b4d6afa (and probing login-ok (not procs)) (probe-count none))
-(clause VM-80@856f3b4d6afa (and probing (not login-ok)) (probe-count none))
-(clause VM-126@19af391fea72 (and probing (not login-ok) gone) (vm-after none))
+(clause VM-79@9abd02e818f7 (and (= op o-tick) has-vm idle5) (vm-after none))
+(clause VM-80@22a24ecfd895 (and probing login-ok procs) (probe-count some) (vm-after has))
+(clause VM-80@22a24ecfd895 (and probing login-ok (not procs)) (probe-count none))
+(clause VM-80@22a24ecfd895 (and probing (not login-ok)) (probe-count none))
+(clause VM-126@9fad025c2985 (and probing (not login-ok) gone) (vm-after none))
 (clause VM-81@326b45714442 (= op o-run-end) (broker-exits yes))
 (clause VM-81@326b45714442 (and (= op o-run-end) has-vm) (vm-after none))
 (not-modelled VM-82@4e50072be34f "Google's deletion after 5 hours is a property of every VM created; what the broker does once it is gone is VM-126")
@@ -297,13 +297,13 @@
 
 (clause VM-86@ac74368b549a (and created (not vmauth-set)) (vm-sa none))
 (clause VM-87@b82d8ea2d085 (and created vmauth-set) (vm-sa vmauth-account))
-(clause VM-88@a269e5b1cec8 (and creating (= ends r-sa)) (vm-exit e1) (vm-after none))
+(clause VM-88@ceb7dde90799 (and creating (= ends r-sa)) (vm-exit e1) (vm-after none))
 
 ; --- REQUIREMENTS.md: Plugins › gcp-vm › Setup and required permissions ----------------------------------
 
 (not-modelled VM-89@2cfd328e5280 "a precondition in Google Cloud the user sets up once, not the sandbox's behaviour")
 (not-modelled VM-90@e71b308fa7b0 "the broker's IAM permissions: a precondition in Google Cloud, not an outcome of a run")
-(clause VM-91@8dba7f843216 (and creating (= zones z-refused)) (zone-order all-zones-by-name))
+(clause VM-91@fa991e86f509 (and creating (= zones z-refused)) (zone-order all-zones-by-name))
 (not-modelled VM-92@9861d5261620 "the names of the VM and its disk: a standalone fact, cannot conflict")
 (not-modelled VM-93@eff9ba8573fd "permissions the broker does without: a precondition in Google Cloud")
 (not-modelled VM-94@347d51a32b3d "a permission a custom image needs: a precondition in Google Cloud")
@@ -319,13 +319,13 @@
 (clause VM-59@7f6fce89754d (and started (not cred-file)) (mint-with own-identity))
 (clause VM-101@7ae8fff77696 on (container-gets address-and-secret-only))
 (clause VM-107@2507ba2c550d on (agent-identity none-of-its-own))
-(clause SEC-69@0adc027cad27 self-refused (vm-exit e1) (vm-after none))
-(clause VM-108@e6c49c691a42 checking (quota-checked before-create))
+(clause SEC-69@7b25c4fc85b4 self-refused (vm-exit e1) (vm-after none))
+(clause VM-108@bf7924e3d375 checking (quota-checked before-create))
 (not-modelled VM-73@cccfa430eb5a "the run's two SSH keys and where they go: a standalone fact, cannot conflict")
 (not-modelled VM-74@2b7e7fe03615 "the startup script's contents: a property of every VM created")
 (not-modelled VM-75@f90a5f02d26a "a metadata value of every VM created: cannot conflict")
-(clause SEC-70@e8fea2d7f6d9 created (hostkeys from-guest-attributes))
-(clause SEC-71@cbfeaef23080 (and relays other-hostkey) (agent-login refused))
-(clause SEC-71@cbfeaef23080 (and probing other-hostkey) (broker-login refused))
-(clause SEC-72@296a214fbed2 (and creating (= ends r-hostkey)) (vm-exit e1) (vm-after none))
+(clause SEC-70@2e2a690a1cc9 created (hostkeys from-guest-attributes))
+(clause SEC-71@3b07f7f4c9cc (and relays other-hostkey) (agent-login refused))
+(clause SEC-71@3b07f7f4c9cc (and probing other-hostkey) (broker-login refused))
+(clause SEC-72@fe844a4ceae2 (and creating (= ends r-hostkey)) (vm-exit e1) (vm-after none))
 (clause SEC-73@79cd34ce37cb (and (= op o-run-end) hook) (run-dir deleted))

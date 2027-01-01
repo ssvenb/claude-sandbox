@@ -1,0 +1,70 @@
+[  998.310660] br-94693b97ff54: port 2(vethd9a223b) entered forwarding state
+[ 1000.640037] br-a8e49633c801: port 1(veth7d00f02) entered blocking state
+[ 1000.643203] br-a8e49633c801: port 1(veth7d00f02) entered disabled state
+[ 1000.652440] veth7d00f02: entered allmulticast mode
+[ 1000.661886] veth7d00f02: entered promiscuous mode
+[ 1000.745921] eth3: renamed from vethaf0f324
+[ 1000.765186] br-a8e49633c801: port 1(veth7d00f02) entered blocking state
+[ 1000.768787] br-a8e49633c801: port 1(veth7d00f02) entered forwarding state
+[ 1008.034782] br-95e40b39f16d: port 1(veth2581e06) entered blocking state
+[ 1008.037959] br-95e40b39f16d: port 1(veth2581e06) entered disabled state
+[ 1008.050625] veth2581e06: entered allmulticast mode
+[ 1008.063516] veth2581e06: entered promiscuous mode
+[ 1008.412507] eth0: renamed from veth0783775
+[ 1008.427665] br-95e40b39f16d: port 1(veth2581e06) entered blocking state
+[ 1008.431153] br-95e40b39f16d: port 1(veth2581e06) entered forwarding state
+[ 1010.954202] br-a8e49633c801: port 2(veth4a80680) entered blocking state
+[ 1010.957305] br-a8e49633c801: port 2(veth4a80680) entered disabled state
+[ 1010.963745] veth4a80680: entered allmulticast mode
+[ 1010.970527] veth4a80680: entered promiscuous mode
+[ 1010.988437] eth1: renamed from veth17a17f5
+[ 1011.003238] br-a8e49633c801: port 2(veth4a80680) entered blocking state
+[ 1011.006037] br-a8e49633c801: port 2(veth4a80680) entered forwarding state
+[ 1102.340082] kvm: kvm [31402]: vcpu0, guest rIP: 0xffffffff90e96048 Unhandled WRMSR(0xc0010007) = 0xffff
+[ 1119.766241] Kernel panic - not syncing: corrupted stack end detected inside scheduler
+[ 1119.770301] CPU: 0 UID: 1000 PID: 31419 Comm: qemu-system-x86 Not tainted 6.12.122+deb13-amd64 #1  Debian 6.12.122-1
+[ 1119.773518] Hardware name: QEMU Standard PC (i440FX + PIIX, 1996), BIOS 1.16.3-debian-1.16.3-2 04/01/2014
+[ 1119.776463] Call Trace:
+[ 1119.780167]  <TASK>
+[ 1119.783074]  dump_stack_lvl+0x5d/0x80
+[ 1119.786187]  vpanic+0xc5/0x283
+[ 1119.788318]  panic+0x6c/0x6c
+[ 1119.790749]  ? smp_call_function_many_cond+0x320/0x4c0
+[ 1119.792922]  __schedule+0xbe0/0xbe0
+[ 1119.795078]  ? on_each_cpu_cond_mask+0x24/0x40
+[ 1119.797416]  ? text_poke_bp_batch+0x2c2/0x300
+[ 1119.799724]  __cond_resched+0x48/0x70
+[ 1119.801932]  mutex_lock+0x12/0x30
+[ 1119.804061]  kvm_recalculate_apic_map+0x62/0x5f0 [kvm]
+[ 1119.807467]  ? static_key_slow_inc_cpuslocked+0x66/0x80
+[ 1119.809702]  kvm_vcpu_reset+0x7b/0x5c0 [kvm]
+[ 1119.812568]  shutdown_interception+0x5b/0x90 [kvm_amd]
+[ 1119.815000]  kvm_arch_vcpu_ioctl_run+0x774/0x1760 [kvm]
+[ 1119.817612]  kvm_vcpu_ioctl+0x22e/0x960 [kvm]
+[ 1119.820359]  ? __seccomp_filter+0x30c/0x520
+[ 1119.822838]  __x64_sys_ioctl+0x97/0xc0
+[ 1119.825272]  do_syscall_64+0x87/0x1b0
+[ 1119.827483]  ? kvm_vcpu_ioctl+0x1a2/0x960 [kvm]
+[ 1119.829987]  ? __seccomp_filter+0x30c/0x520
+[ 1119.832183]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 1119.834326]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[ 1119.836330]  ? do_syscall_64+0x93/0x1b0
+[ 1119.838510]  ? __seccomp_filter+0x30c/0x520
+[ 1119.840586]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 1119.842784]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 1119.845142]  ? syscall_exit_to_user_mode+0x37/0x1b0
+[ 1119.847425]  ? do_syscall_64+0x93/0x1b0
+[ 1119.849436]  ? do_syscall_64+0x93/0x1b0
+[ 1119.851627]  ? arch_exit_to_user_mode_prepare.isra.0+0x16/0xa0
+[ 1119.854264]  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+[ 1119.856753] RIP: 0033:0x7f64c7e7959b
+[ 1119.859623] Code: 00 48 89 44 24 18 31 c0 48 8d 44 24 60 c7 04 24 10 00 00 00 48 89 44 24 08 48 8d 44 24 20 48 89 44 24 10 b8 10 00 00 00 0f 05 <89> c2 3d 00 f0 ff ff 77 1c 48 8b 44 24 18 64 48 2b 04 25 28 00 00
+[ 1119.865434] RSP: 002b:00007f64c4a03430 EFLAGS: 00000246 ORIG_RAX: 0000000000000010
+[ 1119.868872] RAX: ffffffffffffffda RBX: 00005623dba6a550 RCX: 00007f64c7e7959b
+[ 1119.871137] RDX: 0000000000000000 RSI: 000000000000ae80 RDI: 0000000000000014
+[ 1119.873304] RBP: 000000000000ae80 R08: 0000000000000000 R09: 0000000000000000
+[ 1119.875559] R10: 0000000000000000 R11: 0000000000000246 R12: 0000000000000000
+[ 1119.877734] R13: 0000000000000001 R14: 00000000000003fd R15: 0000000000000000
+[ 1119.880219]  </TASK>
+[ 1119.885428] Kernel Offset: 0x2c000000 from 0xffffffff81000000 (relocation range: 0xffffffff80000000-0xffffffffbfffffff)
+[ 1119.888182] ---[ end Kernel panic - not syncing: corrupted stack end detected inside scheduler ]---

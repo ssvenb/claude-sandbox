@@ -1,19 +1,14 @@
 #!/bin/sh
 # Build-time install (root, during docker build): with $WITH_DOCKER, Docker Engine; with
-# $WITH_KVM, QEMU (build args, 1 when on, both by default; plugin.py always says which).
+# $WITH_KVM, `kvm` and what it needs (build args, 1 when on, both by default; plugin.py always says which).
 set -eu
 
 pkgs=
-# KVM: QEMU for the image's own architecture, disk image tools, and cloud-image seeding
-# (cloud-localds). No libvirt: its daemon wants far more privilege than a --device mount gives, and
-# plain qemu-system covers what an agent needs.
+# KVM: what `kvm` and `ssh kvm` need, and qemu-img for the agent's own images (VIRT-07). QEMU itself is in the image of the
+# VM's container alone (vm.Dockerfile). `kvm` on PATH: /opt/plugins lands later in the build.
 if [ "${WITH_KVM:-0}" = 1 ]; then
-  case "$(dpkg --print-architecture)" in
-    amd64) pkgs="$pkgs qemu-system-x86" ;;
-    arm64) pkgs="$pkgs qemu-system-arm qemu-efi-aarch64" ;;
-    *)     pkgs="$pkgs qemu-system" ;;
-  esac
-  pkgs="$pkgs qemu-utils ovmf cloud-image-utils"
+  pkgs="$pkgs qemu-utils openssh-client"
+  ln -sf /opt/plugins/virtualization/bin/kvm /usr/local/bin/kvm
 fi
 
 # Docker: Engine + CLI + compose and buildx from Docker's official apt repo. The daemon runs inside

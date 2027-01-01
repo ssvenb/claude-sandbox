@@ -1,0 +1,18 @@
+# 2026-12-30T18:58:08Z 064-nested-kvm/probe.py ; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 18:57 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+# nested here: 1
+PASS  the VM is up
+6.12.122+deb13-cloud-amd64
+kvm
+svm
+modprobe: ERROR: could not insert 'kvm_intel': Operation not supported
+crw-rw---- 1 root kvm 10, 232 Dec 30 18:59 /dev/kvm
+1
+PASS  the guest has a /dev/kvm
+QEMU in the guest: /usr/bin/qemu-system-x86_64

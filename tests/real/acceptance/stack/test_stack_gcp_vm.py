@@ -2,7 +2,7 @@
 VM-58, VM-61, VM-76, VM-81, VM-116, VM-117, VM-122; › The sandbox service: SBX-14, SBX-26, SBX-38, SBX-39; › A run's plan: USR-14; › Logging: LOG-25; SECURITY.md: SEC-71, SEC-73, SEC-82, SEC-115, VM-59, VM-101. What the broker does with Compute Engine, call by call: plugins/gcp-vm/tests/acceptance.
 
 No real Google is asked anything. On the test's host, at an address of its own that is not loopback's, a program (GOOGLE) stands in for its security token service and for Compute Engine (plugins/gcp-vm/tests/fake_gce.py's project), and as the proxy of the run for every other address, which it refuses. A VM it is asked for is a
-container of the host's with OpenSSH's server in it, in which it runs the VM's startup script, as Google's guest agent does, and whose host keys it publishes: so the broker's logins and the agent's `ssh vm` are real ones. Where the broker looks for the two is what its tests have always told it by
+container of the host's with OpenSSH's server in it, in which it runs the VM's startup script, as Google's guest agent does, and whose host keys it publishes: so the broker's logins and the agent's `ssh gcp` are real ones. Where the broker looks for the two is what its tests have always told it by
 (GCP_VM_API, GCP_VM_SSH_PORT); its Google token it gets with Google's own library, by an uploaded key of the service account's that names the stand-in as its token server. On the sandbox's own identity, which asks Google itself: test_stack_plugin_processes.py.
 
 The agent's container is a small image's with the ssh client and what the real one has of the plugins and of the core's container half, at the same places."""
@@ -24,7 +24,7 @@ from real.acceptance.stack.test_stack_runs import everywhere, members
 HERE, SSH = 9777, 2222  # the ports of GOOGLE, and of the VM's SSH, on the test's host
 ACCOUNT = "vms@p.iam.gserviceaccount.com"
 AGENTS = RECIPE.replace("\nENTRYPOINT", """
-RUN apk add --no-cache openssh-client jq && ln -s /opt/plugins/gcp-vm/bin/vm /usr/local/bin/vm
+RUN apk add --no-cache openssh-client jq && ln -s /opt/plugins/gcp-vm/bin/gcp /usr/local/bin/gcp
 COPY agents /opt/agents
 COPY plugins /opt/plugins
 COPY src /usr/local/lib/sandbox
@@ -209,25 +209,25 @@ def test_VM_58_SEC_82_VM_101_SBX_39_the_broker_has_a_container_of_its_own_and_th
 
 
 def test_VM_76_VM_55_VM_61_SEC_71_the_agent_brings_its_vm_up_and_ssh_vm_reaches_it_through_the_broker(stack):
-    """VM-61, VM-76, VM-55, SEC-71, VM-59: from the agent's container `vm up` brings the VM up, once the broker's own login, by ssh over the run's way out, was taken; `ssh vm` logs in as `agent`, with sudo, and what goes through it comes back whole; the agent's container itself reaches neither the VM nor Google. The broker's Google token was minted by Google's library with the
+    """VM-61, VM-76, VM-55, SEC-71, VM-59: from the agent's container `gcp up` brings the VM up, once the broker's own login, by ssh over the run's way out, was taken; `ssh gcp` logs in as `agent`, with sudo, and what goes through it comes back whole; the agent's container itself reaches neither the VM nor Google. The broker's Google token was minted by Google's library with the
     entry's credentialFile, of the run's plan: a key of the service account itself, as which nobody has to act."""
     s = started(stack).up()
     name = broker(stack, s)
-    up = agent(stack, s, "vm up")
+    up = agent(stack, s, "gcp up")
     assert up.status == 0 and f"sandbox-vm-{s.run}" in up.said, f"VM-61: {up.said}\n{stack.run(f'docker logs --tail 30 {name}').said}"
-    said = agent(stack, s, "ssh vm 'id -un; sudo -n id -un; hostname'")
+    said = agent(stack, s, "ssh gcp 'id -un; sudo -n id -un; hostname'")
     assert said.status == 0 and said.said.split()[:2] == ["agent", "root"] and said.said.split()[2] == stack.sh("docker exec of-google hostname").strip(), f"VM-76, VM-55: {said.said}"
-    whole = agent(stack, s, "head -c 3000000 /dev/urandom >/tmp/much; ssh vm cat </tmp/much | cmp - /tmp/much && echo the same")
+    whole = agent(stack, s, "head -c 3000000 /dev/urandom >/tmp/much; ssh gcp cat </tmp/much | cmp - /tmp/much && echo the same")
     assert whole.status == 0 and "the same" in whole.said, f"VM-76: {whole.said}"
     found = google(stack)
     assert set(found["subjects"]) == {ACCOUNT} and set(found["bearers"]) == {minted_for(ACCOUNT)} and not found["refused"], f"VM-59: {found['subjects']}, {found['bearers'][:3]}"
-    assert "sandbox-vm" not in agent(stack, s, "vm down").said and not google(stack)["instances"], "VM-64: vm down"
+    assert "sandbox-vm" not in agent(stack, s, "gcp down").said and not google(stack)["instances"], "VM-64: gcp down"
 
 
 def test_VM_81_VM_58_SEC_73_a_run_that_is_stopped_has_its_vm_deleted_and_nothing_of_the_broker_is_left(stack):
     """VM-81, SEC-73, SBX-14, VM-58, SBX-26: a run with its VM up is stopped: the broker sends the VM's deletion and ends, with status 0, though Compute Engine says to the last that it still deletes it; the run's entries, its keys and its log, are gone, and so are its containers and networks. Resumed, it has one broker, a new one, and no VM."""
     s = started(stack).up()
-    assert agent(stack, s, "vm up").status == 0
+    assert agent(stack, s, "gcp up").status == 0
     name = broker(stack, s)
     assert entries(stack, s), "the check itself: the run's entries are not found while it is up"
     since = stack.sh("date +%s.%N").strip()
@@ -240,15 +240,15 @@ def test_VM_81_VM_58_SEC_73_a_run_that_is_stopped_has_its_vm_deleted_and_nothing
     assert died == ["0"], f"VM-81: the broker ended with {died}: it was killed, or failed"
     assert not entries(stack, s), f"SEC-73: left of the run's entries: {entries(stack, s)}"
     again = started(stack, run=s.run, resume=True).up()
-    assert broker(stack, again) != name and '"vm": null' in agent(stack, again, "vm status").said, "VM-58: the resumed run's broker"
+    assert broker(stack, again) != name and '"vm": null' in agent(stack, again, "gcp status").said, "VM-58: the resumed run's broker"
 
 
 def test_VM_122_LOG_25_a_broker_that_is_gone_is_named_by_its_address_and_the_run_goes_on(stack):
-    """VM-122, LOG-25, SBX-38: the broker's container is killed: `vm` exits 1 and names the address, `gcp-vm:<port>`, though the name leads nowhere by then; the run's user is warned and the run goes on; no other broker is started."""
+    """VM-122, LOG-25, SBX-38: the broker's container is killed: `gcp` exits 1 and names the address, `gcp-vm:<port>`, though the name leads nowhere by then; the run's user is warned and the run goes on; no other broker is started."""
     s = started(stack).up()
     name = broker(stack, s)
     stack.docker("kill", name)
-    said = agent(stack, s, "vm status")
+    said = agent(stack, s, "gcp status")
     assert said.status == 1 and re.search(r"\bgcp-vm:\d+\b", said.said) and "Traceback" not in said.said, f"VM-122: exit status {said.status}: {said.said}"
     assert stack.until(lambda: "broker" in s.said() and "137" in s.said(), 60), f"LOG-25, LOG-05: the user is not told that the broker exited: {s.said()[-2500:]}"
     assert s.get()["exit"] is None and not [n for n in names(stack) if n.startswith(f"claude-sandbox-plugin-{s.id}-") and container(stack, n)["State"]["Running"]]

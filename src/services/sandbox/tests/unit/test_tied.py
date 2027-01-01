@@ -316,7 +316,7 @@ def test_SBX_51_the_image_of_its_runs_agent_is_a_plugins_to_start_by_its_id_thou
 def test_SBX_51_an_image_that_could_not_be_looked_at_or_removed_is_no_answer_that_it_was_built(daemon, runtime):
     """The runtime goes in between: failed, and whoever asks for a container of the image has it looked at then."""
     p, bad = daemon.open(), {"id": "sha256:" + "a" * 64, "names": ["claude-sandbox-x:latest"], "labels": {"claude-sandbox.run": "x"}}
-    runtime.on["image.build"], runtime.on["image.remove"] = lambda args: {"exit": 0, "output": ""}, lambda args: []
+    runtime.on["image.build"], runtime.on["image.remove"] = lambda args: {"exit": 0, "output": ""}, lambda args: {"removed": [], "kept": [{"id": i, "reason": "no"} for i in args["ids"]]}
     runtime.on["image.list"] = lambda args: [bad]
     ask = {"name": "claude-sandbox-x", "recipe": "FROM y\n"}
     assert "could not be removed" in refused(lambda: p.runtime("image.build", ask), "failed")

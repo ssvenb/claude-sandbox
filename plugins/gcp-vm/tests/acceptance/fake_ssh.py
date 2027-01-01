@@ -19,7 +19,7 @@ $FAKE_SSH_DIR/probe (default "0") for a command that counts processes (one namin
 nothing for another; a refused one writes {"refused": why} there and exits 255. While
 $FAKE_SSH_DIR/down exists, no login is taken (the VM's SSH does not answer).
 
-`decide(host, port, options, home, env)` is the same decision for a test to ask (the agent's `ssh vm`).
+`decide(host, port, options, home, env)` is the same decision for a test to ask (the agent's `ssh gcp`).
 """
 from __future__ import annotations
 

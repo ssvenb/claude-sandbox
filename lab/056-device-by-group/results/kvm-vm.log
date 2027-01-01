@@ -1,0 +1,32 @@
+# 2026-12-31T14:10:39Z 056-device-by-group/probe.py ; LAB_SLOW=1
+# 6.12.122+deb13-amd64
+# kvm
+# model name : Intel Core Processor (Haswell, no TSX)
+# crw-rw---- 1 0 992 10, 232 Dec 31 14:06 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+runtime.info answers kvm: 992; the user is 1000:1000; groups that the host's user has do not matter: only <uid>:<gid> is asked for
+PASS  beside them: a container with a Docker daemon that answers, under sysbox-runc running=true
+crw-rw---- 1 0 992 10, 232 Dec 31 14:10 /dev/kvm
+Uid: 1000 1000 1000 1000;Gid: 992 992 992 992;Groups: 992 ;CapEff: 0000000000000000;CapBnd: 0000000000000000;NoNewPrivs: 1;Seccomp: 2;
+         0          0 4294967295
+GUEST-UP kernel 6.12.123-0-virt, CPU flag hypervisor: 1, KVM guest: 1, 1.98 s
+[    2.557753] reboot: Restarting system
+its container: {'Runtime': 'runc', 'Privileged': False, 'CapAdd': None, 'CapDrop': ['ALL'], 'SecurityOpt': ['no-new-privileges'], 'Devices': [{'PathOnHost': '/dev/kvm', 'PathInContainer': '/dev/kvm', 'CgroupPermissions': 'rwm'}], 'GroupAdd': None, 'UsernsMode': '', 'NetworkMode': 'none'}
+start 1: guest up, 8.4 s from register_container to the container's end; beside: true
+start 2: guest up, 5.2 s from register_container to the container's end; beside: true
+start 3: guest up, 7.3 s from register_container to the container's end; beside: true
+start 4: guest up, 6.0 s from register_container to the container's end; beside: true
+start 5: guest up, 4.7 s from register_container to the container's end; beside: true
+start 6: guest up, 5.2 s from register_container to the container's end; beside: true
+start 7: guest up, 5.3 s from register_container to the container's end; beside: true
+start 8: guest up, 4.6 s from register_container to the container's end; beside: true
+start 9: guest up, 5.6 s from register_container to the container's end; beside: true
+start 10: guest up, 4.7 s from register_container to the container's end; beside: true
+PASS  10 of 10 starts opened /dev/kvm and booted a guest whose kernel detects KVM
+host's node after them: 0 crw-rw---- 1 0 992 10, 232 Dec 31 14:11 /hd/kvm
+PASS  control: as 1000:1000, without the device's group: ['crw-rw---- 1 0 992 10, 232 Dec 31 14:11 /dev/kvm', 'uid=1000(lab) gid=1000 groups=1000', "PermissionError: [Errno 13] Permission denied: '/dev/kvm'"]
+PASS  control: under Sysbox, as 1000:992 (what the agent's container has today, #588): ['crw-rw---- 1 65534 65534 10, 232 Dec 31 14:11 /dev/kvm', 'uid=1000(lab) gid=992 groups=992', "PermissionError: [Errno 13] Permission denied: '/dev/kvm'"]
+PASS  after the run's end nothing of it is left
+exit 0: 0 failed

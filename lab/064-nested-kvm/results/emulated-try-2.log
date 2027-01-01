@@ -1,0 +1,29 @@
+# 2026-12-30T19:14:19Z 064-nested-kvm/probe.py ; LAB_SLOW=15
+# 6.12.122+deb13-amd64
+# qemu
+# model name : QEMU TCG CPU version 2.5+
+# crw-rw---- 1 0 992 10, 232 Dec 30 19:12 /dev/kvm
+# Docker 29.10.2
+# ["name=apparmor,profile=default","name=seccomp,profile=builtin","name=cgroupns"] io.containerd.runc.v2 runc sysbox-runc
+# edition: Community Edition (CE) version: 0.7.2
+# nested here: 1
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")
+                                                                                 ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/lab/lab/kvm-host/../064-nested-kvm/probe.py", line 21, in <module>
+    g = Guest(run, 7, memory=1536)
+  File "/home/lab/lab/kvm-host/debian.py", line 50, in __init__
+    run.register(self.name, ["python3", "-I", "-c", VM, json.dumps(spec), CHECK], features=["kvm"], user=f"{UID}:{kvm_gid(run)}", outbound=True,
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 mounts=[{"source": {"volume": volume}, "target": "/v", "readonly": False}])
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/lab/lab/kvm-host/host.py", line 89, in register
+    return self.plugin.call("register_container", spec={"name": name, "image": IMAGE, "command": args[0], "args": list(args[1:]), "unprivileged": True, **spec})
+           ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/lab/lab/kvm-host/cs.py", line 54, in call
+    raise Error(said["error"]["kind"], said["error"]["message"])
+cs.Error: refused: register_container: the container's name lab-debian-7 is not the plugin's to use

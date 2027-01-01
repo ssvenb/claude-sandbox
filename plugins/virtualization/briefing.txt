@@ -1,0 +1,12 @@
+
+You may have one virtual machine: `kvm up` starts it, and `ssh kvm` (`scp`, `rsync -e ssh`) reaches it, as the user `agent`
+with sudo. It has @CPUS@ CPUs, @MEMORY_GB@ GiB of memory and a disk of @DISK_GB@ GiB. `kvm status` says how it is, and why the last one ended.
+`kvm up --image URL|FILE [--sha256 HEX]` boots an image of yours, of @IMAGE_GB@ GiB at most, in place of the project's: a qcow2 image
+without a backing file or snapshots that boots through a BIOS boot loader and has an SSH server and cloud-init, which takes the
+users and the SSH keys from a CIDATA disk.
+There is no /dev/kvm in this sandbox, and none in the VM.
+The VM and its disk are gone with `kvm down` and with this session's end: keep nothing in it that you need.
+~So they are after @IDLE_MINUTES@ minutes with no `ssh kvm` connection open and none of your processes in the VM; a detached one, started
+~with `nohup` or in `tmux`, keeps it.
+The VMs on this host are limited to @HOST_VMS@ for all sandboxes together: where `kvm up` exits with status 3 the limit is reached, and you may
+run it again later.

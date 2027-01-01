@@ -189,7 +189,7 @@ def test_VM_117_a_broker_that_ends_during_its_start_stops_the_run_at_once(gcp, c
 # --- SEC-69: the VM may not be the broker -------------------------------------------------------
 
 def test_SEC_69_up_refuses_a_vm_carrying_the_brokers_own_account(gcp):
-    """SEC-69: vmAuth's serviceAccount is auth's: `vm up` creates nothing and exits 1, saying the VM may
+    """SEC-69: vmAuth's serviceAccount is auth's: `gcp up` creates nothing and exits 1, saying the VM may
     not carry the broker's identity, before it lists the zones."""
     gcp.start(GCP_VM_VM_AUTH="vms", GCP_VM_SERVICE_ACCOUNT_VM=SA)
     up = gcp.vm("up")
@@ -200,7 +200,7 @@ def test_SEC_69_up_refuses_a_vm_carrying_the_brokers_own_account(gcp):
 
 
 def test_SEC_69_only_when_a_vm_would_be_created(gcp):
-    """SEC-69: status, quota and down still work; and a run that has its VM (resumed) gets it from `vm up`."""
+    """SEC-69: status, quota and down still work; and a run that has its VM (resumed) gets it from `gcp up`."""
     gcp.start(GCP_VM_VM_AUTH="reader", GCP_VM_SERVICE_ACCOUNT_VM=VM_SA)
     assert gcp.vm("up").returncode == 0
     gcp.kill_broker()
@@ -310,7 +310,7 @@ WRONG = {"none": None, "an empty one": "", "another": "0" * 64, "its first half"
 
 @pytest.mark.parametrize("what", WRONG)
 def test_SEC_115_the_broker_carries_nothing_out_for_whoever_does_not_bring_the_secret(gcp, sb, what):
-    """SEC-115: `vm` with the broker's address and no secret, an empty one, another one, half of it, or it and one digit more: every command exits 1, no VM is made, a VM there is not deleted, its key is not given and nothing is relayed; with the right one all of it is."""
+    """SEC-115: `gcp` with the broker's address and no secret, an empty one, another one, half of it, or it and one digit more: every command exits 1, no VM is made, a VM there is not deleted, its key is not given and nothing is relayed; with the right one all of it is."""
     gcp.start()
     assert gcp.vm("up").returncode == 0
     right = gcp.broker().secret()["secret"].strip()
@@ -332,7 +332,7 @@ def test_SEC_115_the_broker_carries_nothing_out_for_whoever_does_not_bring_the_s
 @pytest.mark.parametrize("first", [b'{"op": "down"}\n', b'{"op": "status", "secret": null}\n', b"[]\n", b"no JSON at all\n", b"\x16\x03\x01\x02\x00\n", b"A" * 200_000],
                          ids=["no secret in it", "null for one", "no object", "no JSON", "a TLS hello", "200 000 bytes without an end"])
 def test_SEC_115_a_first_request_without_the_secret_ends_the_connection(gcp, first):
-    """SEC-115: whoever reaches the broker's port and sends a first request that does not bring the secret, or is none at all: the connection is ended, nothing of the run's is said on it, and what `vm down` would send, the secret with it, does nothing on it after that; the broker goes on."""
+    """SEC-115: whoever reaches the broker's port and sends a first request that does not bring the secret, or is none at all: the connection is ended, nothing of the run's is said on it, and what `gcp down` would send, the secret with it, does nothing on it after that; the broker goes on."""
     gcp.start()
     assert gcp.vm("up").returncode == 0
     broker, port, ours = gcp.broker(), gcp.port_named(), gcp.sent("down")
@@ -357,7 +357,7 @@ def test_SEC_115_a_first_request_without_the_secret_ends_the_connection(gcp, fir
 # --- SEC-73, VM-106, SEC-82, DATA-10: what the run keeps on the host -------------------------------
 
 def test_SEC_73_DATA_12_VM_106_the_runs_keys_host_keys_and_log_are_its_entries_only_the_user_reads(gcp, sb, short_tmp):
-    """SEC-73, DATA-12: after `vm up`, gcp-vm's entries of the run in the plugin data service hold the
+    """SEC-73, DATA-12: after `gcp up`, gcp-vm's entries of the run in the plugin data service hold the
     run's SSH key, the VM's host key and the broker's log `broker.log`, which the service keeps for the user alone (test_plugin_data.py); the
     run's exit hook removes them all; nothing of gcp-vm's under TMPDIR (no $TMPDIR/gcp-vm-<uid>).
     VM-106: the broker logs to the run's entry `broker.log` while it runs, removed with the run's other
@@ -396,7 +396,7 @@ def written(sb) -> set:
 
 
 def test_DATA_10_gcp_vm_writes_no_file_on_the_host_itself(gcp, sb):
-    """DATA-10: through a run's start, `vm up`, `vm down` and its end, gcp-vm writes nothing under
+    """DATA-10: through a run's start, `gcp up`, `gcp down` and its end, gcp-vm writes nothing under
     HOME but in the services' directories (its keys, known hosts, pid file and log
     are entries of the plugin data service). What ssh reads from a file it has under the /tmp of the container it runs in (SVC-50), which goes with that."""
     before = written(sb)

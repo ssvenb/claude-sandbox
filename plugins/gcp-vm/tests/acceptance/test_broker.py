@@ -1,5 +1,5 @@
-"""gcp-vm's broker through `vm` in the sandbox (REQUIREMENTS.md › Plugins › gcp-vm › Broker, › VM and
-agent tools): what `vm up`, `vm status`, `vm quota` and `vm down` do with the run's one VM."""
+"""gcp-vm's broker through `gcp` in the sandbox (REQUIREMENTS.md › Plugins › gcp-vm › Broker, › VM and
+agent tools): what `gcp up`, `gcp status`, `gcp quota` and `gcp down` do with the run's one VM."""
 import json
 import re
 import socket
@@ -13,7 +13,7 @@ NAME = "sandbox-vm-abc123"
 
 
 def test_VM_50_at_most_one_vm_for_the_run_with_nested_virtualization(gcp):
-    """VM-50: two `vm up` at once and a third after them: one VM, created with nested virtualization on."""
+    """VM-50: two `gcp up` at once and a third after them: one VM, created with nested virtualization on."""
     gcp.start()
     ups = [gcp.vm_bg("up") for _ in range(2)]
     for up in ups:
@@ -25,7 +25,7 @@ def test_VM_50_at_most_one_vm_for_the_run_with_nested_virtualization(gcp):
 
 
 def test_VM_61_up_creates_the_vm_and_exits_0_once_it_runs_and_takes_the_brokers_login(gcp):
-    """VM-61: `vm up` with no VM creates sandbox-vm-<RUN_ID> and exits 0, with the VM's description,
+    """VM-61: `gcp up` with no VM creates sandbox-vm-<RUN_ID> and exits 0, with the VM's description,
     only once the VM is running and the broker's own SSH login works."""
     gcp.start()
     gcp.gce.new_status = "PROVISIONING"
@@ -33,11 +33,11 @@ def test_VM_61_up_creates_the_vm_and_exits_0_once_it_runs_and_takes_the_brokers_
     up = gcp.vm_bg("up")
     assert gcp.until(lambda: gcp.gce.instances, 30)
     time.sleep(2)
-    assert up.poll() is None, "vm up ended before the VM was running"
+    assert up.poll() is None, "gcp up ended before the VM was running"
     gcp.gce.instances[NAME]["status"] = "RUNNING"
     assert gcp.until(gcp.logins, 30), "the broker never tried to log in"
-    time.sleep(1)  # that login refused, and what `vm up` makes of it
-    assert up.poll() is None, "vm up ended before the broker's SSH login worked"
+    time.sleep(1)  # that login refused, and what `gcp up` makes of it
+    assert up.poll() is None, "gcp up ended before the broker's SSH login worked"
     gcp.ssh_down(False)
     out, err = up.communicate(timeout=60)
     assert up.returncode == 0, err
@@ -136,7 +136,7 @@ def test_VM_64_down_deletes_the_vm_and_waits_until_compute_engine_has(gcp):
     down = gcp.vm_bg("down")
     assert gcp.until(lambda: gcp.gce.held, 30)
     time.sleep(1.5)
-    assert down.poll() is None, "vm down ended before Compute Engine had deleted the VM"
+    assert down.poll() is None, "gcp down ended before Compute Engine had deleted the VM"
     gcp.gce.release_deletes()
     out, err = down.communicate(timeout=30)
     assert down.returncode == 0, err
@@ -190,7 +190,7 @@ def test_VM_65_up_google_refuses_with_quota_exceeded_leaves_no_vm_and_exits_3(gc
 
 
 def test_VM_121_a_call_google_refuses_ends_up_and_quota_with_exit_1_and_its_message(gcp):
-    """VM-121: a refusal no other requirement names, on `vm up` and on `vm quota`."""
+    """VM-121: a refusal no other requirement names, on `gcp up` and on `gcp quota`."""
     gcp.start()
     gcp.gce.refuse_insert = (403, "forbidden", "Required 'compute.instances.create' permission for 'projects/p'")
     up = gcp.vm("up")
@@ -209,12 +209,12 @@ def test_VM_121_a_call_google_refuses_ends_up_and_quota_with_exit_1_and_its_mess
 
 
 def test_VM_121_compute_engine_out_of_reach_ends_up_with_exit_1(gcp):
-    """VM-121: Compute Engine cannot be reached during `vm up`."""
+    """VM-121: Compute Engine cannot be reached during `gcp up`."""
     gcp.start()
     gcp.gce.unreachable = True
     up = gcp.vm("up")
     assert up.returncode == 1, (up.returncode, up.stdout, up.stderr)
-    assert up.stderr.strip(), "vm up said nothing of why"
+    assert up.stderr.strip(), "gcp up said nothing of why"
     gcp.gce.unreachable = False
     assert gcp.gce.instances == {} and gcp.status() == {"vm": None}
 
@@ -244,7 +244,7 @@ def test_VM_58_VM_81_a_run_started_again_has_one_broker_a_new_one_and_the_earlie
 
 
 def test_VM_108_the_quota_is_checked_on_every_up_that_would_create_a_vm(gcp):
-    """SECURITY.md VM-108: before it creates one, on every `vm up` that would; with no way to skip it."""
+    """SECURITY.md VM-108: before it creates one, on every `gcp up` that would; with no way to skip it."""
     gcp.start()
     for _ in range(2):
         before = len(gcp.gce.timed)

@@ -73,7 +73,7 @@
 (not-modelled INST-136@b48000dd261a "which images are old, not when they are removed (INST-46, INST-137 are)")
 (clause INST-137@03c5baa1482e (and starts (not other-build-at-end)) (end-removal yes))
 (clause INST-137@03c5baa1482e (and starts other-build-at-end) (end-removal deferred))
-(not-modelled INST-135@7689a2742b02 "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")
+(not-modelled INST-135@ae2411d93f83 "programs other than a session's run, and which images it may remove, are not the model's situation (one session's start)")
 (not-modelled INST-138@ec8c97bd5164 "which images go (INST-136's old ones), not when: INST-46 and INST-137 decide that")
 (not-modelled INST-134@3f004fea7a4c "what the build inputs are, not whether they changed (the situation's up-to-date)")
 (clause INST-35@841e9fdf90cc (and runsh up-to-date) (docker-build skipped) (container started))

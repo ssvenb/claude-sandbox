@@ -133,14 +133,14 @@ Read in full or nearly so: cloud sessions, Projects, cloud environments, schedul
 - **developers.openai.com**, container sizes: <https://developers.openai.com/api/docs/guides/agents-api/environments/openai-hosted.md>
 - **api-docs.deepseek.com**: <https://api-docs.deepseek.com/quick_start/pricing>
 - **aws.amazon.com**: <https://aws.amazon.com/bedrock/agentcore/pricing/>
-- **code.claude.com**: <https://code.claude.com/docs/en/costs.md>
+- **code.claude.com**: <https://code.claude.com/docs/en/costs.md> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/claude-projects.md>
 - **daytona.com**: <https://www.daytona.com/pricing>
 - **developers.cloudflare.com**: <https://developers.cloudflare.com/containers/platform/pricing/>
 - **docker.com**: <https://www.docker.com/c/sbx-promo/>
 - **e2b.dev**: <https://e2b.dev/pricing>
 - **exe.dev**: <https://exe.dev/docs/billing/personal.md>
 - **fly.io**: <https://fly.io/pricing/>
-- **hetzner.com**: <https://www.hetzner.com/dedicated-rootserver/ax102/>
+- **api.frankfurter.app**: <https://api.frankfurter.app/latest?from=EUR&to=USD>, the European Central Bank's rate of 2026-12-31
 - **modal.com**: <https://modal.com/pricing>
 - **northflank.com**: <https://northflank.com/pricing>
 - **platform.claude.com**: <https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers.md>
@@ -150,14 +150,18 @@ Read in full or nearly so: cloud sessions, Projects, cloud environments, schedul
 
 - **anthropic.com**: <https://www.anthropic.com/legal/consumer-terms> · <https://www.anthropic.com/legal/aup>
 - **claude.com**: <https://claude.com/docs/claude-tag/admins/add-connections.md> · <https://claude.com/docs/connectors/custom/add-unlisted.md>
-- **code.claude.com**: <https://code.claude.com/docs/llms.txt> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/routines.md> · <https://code.claude.com/docs/en/cloud-environments.md> · <https://code.claude.com/docs/en/artifacts.md> · <https://code.claude.com/docs/en/data-usage.md> · <https://code.claude.com/docs/en/security.md> · <https://code.claude.com/docs/en/github-actions.md> · <https://code.claude.com/docs/en/sub-agents.md> · <https://code.claude.com/docs/en/mcp.md> · <https://code.claude.com/docs/en/permission-modes.md> · <https://code.claude.com/docs/en/hooks.md> · <https://code.claude.com/docs/en/plugins/install.md> · <https://code.claude.com/docs/en/cross-session-messaging.md> · <https://code.claude.com/docs/en/channels.md> · <https://code.claude.com/docs/en/remote-control.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/agent-sdk/overview.md> · <https://code.claude.com/docs/en/self-hosted-environments-identity.md> · <https://code.claude.com/docs/en/self-hosted-environments-testing.md> · <https://code.claude.com/docs/en/legal-and-compliance.md>
+- **code.claude.com**: <https://code.claude.com/docs/llms.txt> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/routines.md> · <https://code.claude.com/docs/en/cloud-environments.md> · <https://code.claude.com/docs/en/artifacts.md> · <https://code.claude.com/docs/en/data-usage.md> · <https://code.claude.com/docs/en/security.md> · <https://code.claude.com/docs/en/github-actions.md> · <https://code.claude.com/docs/en/sub-agents.md> · <https://code.claude.com/docs/en/mcp.md> · <https://code.claude.com/docs/en/permission-modes.md> · <https://code.claude.com/docs/en/hooks.md> · <https://code.claude.com/docs/en/plugins/install.md> · <https://code.claude.com/docs/en/cross-session-messaging.md> · <https://code.claude.com/docs/en/channels.md> · <https://code.claude.com/docs/en/remote-control.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/agent-sdk/overview.md> · <https://code.claude.com/docs/en/self-hosted-environments-identity.md> · <https://code.claude.com/docs/en/self-hosted-environments-testing.md> · <https://code.claude.com/docs/en/legal-and-compliance.md> · <https://code.claude.com/docs/en/web-quickstart.md> · <https://code.claude.com/docs/en/errors.md>
 - **docs.github.com**: <https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews>
 - **platform.claude.com**: <https://platform.claude.com/docs/en/api/claude-code/routines-fire.md> · <https://platform.claude.com/docs/en/api/ip-addresses.md> · <https://platform.claude.com/docs/en/agents-and-tools/mcp-tunnels/claude-enterprise/overview.md>
 
 ### [Roles there](findings/07-claude-cloud-roles.md)
 
-- **code.claude.com**: <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/sub-agents.md> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/routines.md> · <https://code.claude.com/docs/en/self-hosted-environments-testing.md> · <https://code.claude.com/docs/en/mcp.md> · <https://code.claude.com/docs/en/self-hosted-environments-identity.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/self-hosted-environments-deploy.md> · <https://code.claude.com/docs/en/remote-control.md>
+- **code.claude.com**: <https://code.claude.com/docs/en/claude-projects.md> · <https://code.claude.com/docs/en/sub-agents.md> · <https://code.claude.com/docs/en/claude-code-on-the-web.md> · <https://code.claude.com/docs/en/routines.md> · <https://code.claude.com/docs/en/self-hosted-environments-testing.md> · <https://code.claude.com/docs/en/mcp.md> · <https://code.claude.com/docs/en/self-hosted-environments-identity.md> · <https://code.claude.com/docs/en/self-hosted-environments.md> · <https://code.claude.com/docs/en/self-hosted-environments-deploy.md> · <https://code.claude.com/docs/en/remote-control.md> · <https://code.claude.com/docs/en/legal-and-compliance.md>
 - **platform.claude.com**: <https://platform.claude.com/docs/en/api/claude-code/routines-fire.md> · <https://platform.claude.com/docs/en/managed-agents/overview.md> · <https://platform.claude.com/docs/en/managed-agents/permission-policies.md> · <https://platform.claude.com/docs/en/managed-agents/github.md> · <https://platform.claude.com/docs/en/managed-agents/webhooks.md> · <https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes.md>
+
+### [The user's answers](findings/08-users-answers.md)
+
+The user's words of 2027-01-01, relayed by the orchestrator that leads the work.
 
 ### Our side
 

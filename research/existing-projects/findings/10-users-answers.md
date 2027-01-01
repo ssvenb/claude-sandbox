@@ -4,6 +4,7 @@
 
 Of 2026-12-30. Builds on [06](06-broker.md) to [09](09-restarts.md). OpenShell at v0.1.14, the points on open internet at v0.1.15 too; our side at `ada5fc3d`. Names in brackets are
 rows of [sources.md](../sources.md). Verdicts are **inference** unless a source is named. Nothing was run.
+Later answers, of 2027-01-01, are on [alternatives' page](../../alternatives/findings/08-users-answers.md): NetBird, AnyConnect and the other agents are not mandatory, closed source is fine.
 
 ## The answers
 

@@ -66,3 +66,5 @@ Written 2027-01-01, before the research, on `claude-code/20270101-fe9747` at `1a
 **Constraints.** The security model stays the measure: what the session has, the agent has (SEC-02), and no long-lived key goes into it (SEC-09). One user on an individual plan (Pro, Max or Ultra), not a Team or Enterprise, unless a page says what that would add.
 
 **Method.** This repository's README, specs, plugins, drivers and example roles for our side. For theirs Anthropic's documentation alone, fetched in full on the day in its `.md` form from the two `llms.txt`, searched for each extension point and for each "not in cloud sessions". Where it is silent: "not found". Nothing is run; what needs proof gets an assumption that names who can test it.
+
+**After the user's [answers](findings/08-users-answers.md)** (2027-01-01) the criteria are weighed anew: how finely rights, roles and orchestration can be set comes first; data at a vendor, closed source, the VPNs and the other agents no longer rule anything out. The heavy profile is the user's.

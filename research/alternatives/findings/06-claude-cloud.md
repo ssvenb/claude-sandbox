@@ -8,14 +8,14 @@ Words: a **cloud session** is one Claude Code in a VM of Anthropic's. A **projec
 
 ## In short
 
-- **Three gaps decide.** Every session acts on GitHub **as you**, whatever its role. No other agents. No VPN and no port into a private network.
+- **The gap that counts for the user is how finely rights, roles and orchestration can be set** ([answers](08-users-answers.md)). Every session acts on GitHub **as you**, whatever its role, and nothing but the coordinator's goodwill limits what it starts. Item by item: [page 07](07-claude-cloud-roles.md#granularity). No other agents and no VPN are gaps too, but not mandatory for the user.
 - **It is extensible, less so in projects.** A project's threads ignore a repository's MCP servers, hooks and permission rules. They take `CLAUDE.md`, the repository's skills, the project's environment, and the connectors, plugins and skills of the whole account.
 - **Our own MCP servers: yes**, over HTTPS on the public internet. They can tell which **environment** calls, and so which role if each role has its own. No documented way tells them which **session** calls.
 
 <a id="gap"></a>
 ## The gap, capability by capability
 
-● as shipped · ◐ in part · ＋ only with something of ours added · ○ no. Ours is from the component's README unless linked.
+**What the user minds most comes in the rows on roles, GitHub, the lead, the cap, CI and merging.** ● as shipped · ◐ in part · ＋ only with something of ours added · ○ no. Ours is from the component's README unless linked.
 
 | What claude-sandbox does | There | How, or why not |
 |---|---|---|
@@ -62,7 +62,13 @@ Words: a **cloud session** is one Claude Code in a VM of Anthropic's. A **projec
 1. **A reviewer thread cannot approve what a coder thread opened**: both are you. It can only comment. Our flow of two Apps is not there as shipped.
 2. **Worse, a thread could approve as you** what someone else opened, such as our own App. Here that is the code owner's approval, which `main` asks for. In claude-sandbox no agent ever holds your identity at GitHub.
 
-So for roles the repository must stay **out** of the Claude GitHub App, and be reached another way ([page 07](07-claude-cloud-roles.md#recommended)).
+<a id="keep-out"></a>
+So for roles no session may reach the repository by your GitHub access, but only another way ([page 07](07-claude-cloud-roles.md#recommended)). That takes **two conditions**, by [how GitHub is connected](https://code.claude.com/docs/en/claude-code-on-the-web.md#github-authentication-options):
+
+- **The Claude GitHub App is not installed on the repository**, and
+- **GitHub is connected through that App, not by `/web-setup`.** That command hands over your `gh` token, and sessions then reach "any repository your `gh` token can access, whether or not the Claude GitHub App is installed". Running it later [replaces the App's connection](https://code.claude.com/docs/en/web-quickstart.md#connect-from-your-terminal), and so undoes the first condition without a word about roles.
+
+A project's threads need the App for each repository they clone; sessions and scheduled tasks do not.
 
 <a id="extension-points"></a>
 ## What extends it, and where it reaches
@@ -86,7 +92,7 @@ So for roles the repository must stay **out** of the Claude GitHub App, and be r
 | Network list | yes | yes | Enforced outside the VM. Connectors and GitHub pass it by |
 | GitHub: another App or token | partly | needs the [Claude App](https://code.claude.com/docs/en/claude-projects.md#set-up-github-access) | A `GH_TOKEN` of yours is passed on, readable; GraphQL [is refused](https://code.claude.com/docs/en/cloud-environments.md#github-proxy) all the same |
 | [Scheduled tasks](https://code.claude.com/docs/en/routines.md) (once "routines"; research preview) | each run is one | can run as threads | Own prompt, model, environment, connectors. Started by time, GitHub (pull request, release, issue; not CI) or [HTTP](https://platform.claude.com/docs/en/api/claude-code/routines-fire.md), always as a **new** session |
-| CLI: [`claude --cloud`](https://code.claude.com/docs/en/claude-code-on-the-web.md#send-follow-ups-from-the-cli) | starts, and messages a running one | not said | No reading or ending: not found |
+| CLI: [`claude --cloud`](https://code.claude.com/docs/en/claude-code-on-the-web.md#send-follow-ups-from-the-cli) | starts, and messages a running one | not said | Reading: [`claude --teleport <id>`](https://code.claude.com/docs/en/claude-code-on-the-web.md#continue-a-cloud-session-in-your-terminal) copies the conversation into a terminal, [`/schedule`](https://code.claude.com/docs/en/routines.md#manage-scheduled-tasks-from-the-cli) has Claude read the log of a task's run. [Neither is made for a program](07-claude-cloud-roles.md#reading). Ending: not found |
 | [Messages between sessions](https://code.claude.com/docs/en/cross-session-messaging.md) | receives; **cannot answer** another machine | not said | |
 | [Messages between projects](https://code.claude.com/docs/en/claude-projects.md#message-another-project) | – | the coordinators, **with replies** | Each pair allowed by you once |
 | [Channels](https://code.claude.com/docs/en/channels.md), [MCP events](https://code.claude.com/docs/en/mcp.md#subscribe-to-events-from-an-mcp-server) | **no** | **no** | Local sessions only |
@@ -132,7 +138,7 @@ For sessions that **we** start, a single-use ticket in the first message gives t
 
 ### A way to our VPNs and private hosts
 
-**Possible, one call at a time**: our server asks the private host and gives back the answer. Good for an HTTP API, a query, a log. Not for a database client, SSH, or a test suite that needs the network.
+**Possible, one call at a time** ([in detail for AnyConnect](#vpn-tunnel)): our server asks the private host and gives back the answer. Good for an HTTP API, a query, a log. Not for a database client, SSH, or a test suite that needs the network.
 
 **What it does to our [security model](../../../spec/SECURITY.md)** (inference, high):
 
@@ -142,6 +148,33 @@ For sessions that **we** start, a single-use ticket in the first message gives t
 - **The server must never repeat a request's headers**: a session can ["read it if the API repeats it"](https://code.claude.com/docs/en/cloud-environments.md#add-network-secrets).
 - **Whatever it offers, the role has**, prompt injection included: named hosts, methods and paths only, never a general tunnel.
 - **Answers leave the house.** What a private host says is then in a transcript at Anthropic. It is today too, as the model reads it, but there it is also kept.
+
+<a id="vpn-tunnel"></a>
+### A tunnel through MCP for AnyConnect?
+
+The user's question of 2027-01-01; a wish, no condition. **Short answer: a tunnel no, a window yes. Not worth building by itself.** If the gateway of [way c′ or d](07-claude-cloud-roles.md) is ever built, it is a small addition there.
+
+**How** (inference): an AnyConnect client in a container beside our server, such as [wazum/openconnect-proxy](04-parts.md), and tools that go through it.
+
+| Wanted | By an MCP tool | By the gateway as a plain HTTPS address |
+|---|---|---|
+| An HTTP API, a wiki, a log | Yes, [25,000 tokens an answer](#limits) | Yes, with `curl` too |
+| A database | A tool that runs one query | No |
+| A command by SSH | A tool that runs one command and returns its output | No |
+| `git clone` from a private host | No | **Likely**, if the host speaks HTTPS: the gateway answers under its own public name |
+| `docker pull` from a private registry | No | Perhaps, the same way; the VM's Docker daemon would have to get the key added too |
+| A port, a stream, a debugger, tests against a private database | **No** | **No** |
+
+**Does anything documented allow more?** No.
+- **Facts.** The VM's way out is [an HTTP and HTTPS proxy of Anthropic's](https://code.claude.com/docs/en/cloud-environments.md#security-proxy), which may [open TLS itself](https://code.claude.com/docs/en/errors.md#host-not-allowed-in-a-cloud-session). Proxy variables in a repository's settings [are ignored](https://code.claude.com/docs/en/cloud-environments.md#what-carries-over-from-your-setup). A setting that sends an environment's traffic through a host of ours: not found.
+- **Inference.** A program that wraps TCP in HTTPS or a WebSocket to our host might pass (**ASM-125**) and would give ports. It is nowhere allowed or refused in so many words, passes a proxy meant for "abuse prevention", and may end any day. Nothing to build on.
+
+**Securing it, and our security model** (inference): a role's key for each call; a fixed list, on our side, of hosts, methods and paths, of queries by a read-only user, of named commands. Never a free host, query or shell: what the server may, an agent misled by a text it read may too.
+
+- **Better than today in one point:** the VPN's session cookie would stay with us. Today it enters the agent's container, the one exception of SEC-10.
+- **Worse in two:** the first door from the internet (SEC-96), now one that leads into somebody else's network; and answers from there are kept in transcripts at Anthropic. The user accepts a vendor for their own code; whether the VPN's owner does is another matter.
+
+**What needs no code:** for a task that needs the VPN, let the project run that thread [on the rented machine](https://code.claude.com/docs/en/claude-projects.md#run-a-thread-on-your-own-computer), where the VPN is up. Anthropic names this case. Claude Code is signed in there as the user does it anywhere, so no login passes through us; but in that thread the agent can reach the login and all of the VPN.
 
 ### What of ours could be offered
 
@@ -172,12 +205,16 @@ For sessions that **we** start, a single-use ticket in the first message gives t
 | Way | |
 |---|---|
 | Projects used by hand, with a server of ours beside them | Clean: only Anthropic's own apps are used, and we hold no Claude login |
+| Threads in our containers, with a proxy of ours that keeps, adds and renews the Claude login (way g, ASM-124) | **Doubtful.** Developers ["may not collect, store, or intermediate Claude.ai credentials or session tokens"](https://code.claude.com/docs/en/legal-and-compliance.md#authentication-and-credential-use). Our credential proxy does so today ([survey](01-managed.md#terms)); whether one user on their own machine is meant stays open. Signed in inside the container, unchanged, it is plainly allowed, but then the rights fall |
 | Our program starting scheduled tasks and sending messages by the CLI | Covered by the documentation, in both forms. Six sessions day and night may not be "ordinary" |
 | Reading transcripts or ending sessions through undocumented addresses of claude.ai | Not covered. Leave it |
-| The same for other people, with their logins kept by us | Barred ([survey](01-managed.md#terms)) |
+| The same for other people, with their logins kept by us | Barred ([survey](01-managed.md#terms)). Not planned for now |
 
-## Assumption
+**The user does not ask Anthropic** ([answer 6](08-users-answers.md)). So the doubtful row, which is also what our credential proxy does today, is a **named risk**: Anthropic says it may enforce these rules "without prior notice". What could be lost is the account.
+
+## Assumptions
 
 **ASM-119**: a network secret reaches the MCP requests of Claude Code itself, in threads too, and a session of another environment cannot get at it. Tested by the **user**, on their account.
+**ASM-125**: a wrapped TCP connection from the VM to a host of ours. Tested by the **user**; worth it only if ports are missed.
 
 **Confidence:** high on what a page says or denies; medium on "not found"; medium on each row's inference about our side.

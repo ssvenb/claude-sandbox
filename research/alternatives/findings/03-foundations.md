@@ -32,6 +32,7 @@ The earlier verdict was "neither: closed source, needs an account". Both still h
 - **ICMP is blocked, UDP experimental** ([troubleshooting](https://github.com/docker/docs/blob/5103ce13ce3cd0bf242f0bc278d2fe2f50e21e60/content/manuals/sandboxes-cli/troubleshooting.md)), so a VPN client does not belong inside; whether a host's VPN route can be given to one sandbox alone is ASM-115.
 
 **Against OpenShell** (inference, medium): Docker inside, open internet and Claude's login, each of which took work or is still open with OpenShell, come with it. In return it is closed, it has no rules by path, and our user would have `/dev/kvm` and its daemon on the **host**, where OpenShell's gateway is a container.
+**Since the [user's answers](08-users-answers.md)** closed source and the sign-in are accepted, the sandbox goes to nobody else for now, and the VPN is a wish: what is left against it is the host's KVM and the rules by path.
 It cannot be shipped with ours as part of it unless Docker agrees: the [agreement](https://www.docker.com/legal/docker-subscription-service-agreement/) speaks of redistributing images alone, and lets Docker limit the number of sandboxes at once. **So the same PoC that OpenShell went through is worth its while here before more is built on either.**
 
 ## Hosted
@@ -62,6 +63,6 @@ Point 7, one's own machine, is lost with all. The month's price under our profil
 <a id="assumptions"></a>
 ## Assumptions
 
-ASM-113, ASM-114 and ASM-115 on Docker Sandboxes, in that order; **the first that fails ends it**. ASM-116 on smolvm, for when the closed licence rules Docker out or 113 fails. Its advisories weigh against it as a wall: read them first, and microsandbox, with far fewer, is the next to look at, though we would have to push each new token to it. All need a machine with KVM, so not our own sandboxes, as with OpenShell.
+ASM-113, ASM-114 and ASM-115 on Docker Sandboxes, in that order; **the first that fails ends it**. ASM-116 on smolvm, for when 113 fails. Its advisories weigh against it as a wall: read them first, and microsandbox, with far fewer, is the next to look at, though we would have to push each new token to it. All need a machine with KVM, so not our own sandboxes, as with OpenShell.
 
 **Confidence:** high on licences, releases, prices and quoted refusals; medium on how Docker Sandboxes would fit, read in its documentation alone, its code being closed.

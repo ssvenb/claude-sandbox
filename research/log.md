@@ -314,3 +314,15 @@ Found: every hosted session acts at GitHub as the user, so a reviewer there cann
 Scripts may start scheduled tasks by HTTP and message sessions by the CLI, as documented, with a sign-in of 30 days at most. No documented way to read or end a session from outside.
 Recommended, not decided: a plain project first (ASM-118); then, only if rights by role are missed, a project for each role with one gateway of ours; threads in our containers by Remote Control where VPN and Docker must stay. Added ASM-119 to ASM-124 and two questions.
 Corrected in the index: the trial's reviewer can comment, not approve.
+
+## [2027-01-01] lint | alternatives: Claude Code's cloud, review round 1 of pull request #614
+
+Three findings, all right. The entry above says there is no documented way to read a session from outside: wrong. `claude --teleport` copies the conversation into a terminal, and `/schedule` has Claude read a run's log. Page 07 now says what each gives and what a program still lacks; way d is no longer priced as blind, and stays behind for its driver and its sign-in. Ending a session: still not found. ASM-123 tests the first.
+Keeping the repository out of the Claude GitHub App is not enough: connected by `/web-setup`, sessions reach all that the user's `gh` token does. Both conditions are now on page 06 and in ways c′ and d, and in ASM-122.
+Way g needs a proxy of ours that holds the Claude login, which Anthropic's terms may bar. Now said where it is recommended, in the table of the terms and in the index, where question 6 comes before its PoC.
+
+## [2027-01-01] ingest | alternatives: the user's answers to its six questions
+
+Recorded on findings/08. What counts is the granularity of rights, roles and orchestration; a vendor holding the data and closed source are fine, VPNs and other agents not mandatory, the sandbox is given to nobody for now, Anthropic is not asked.
+Page 07 has a new table that weighs the ways item by item against what ours enforces: on Ultra none equals it; scheduled tasks under an orchestrator of ours come nearest, and take the place of a project for each role as the way to build, if any. First recommendation now: keep roles and orchestrator, change what lies below (Docker Sandboxes), with the free trial beside it.
+Costs: the rented machine, €30 a month, is in every row that needs one, in place of an owned one and a price list's example; the user's case is heavy, on Ultra, with an estimate of the overrun in the cloud. A tunnel for AnyConnect through MCP answered on page 06: single calls, no ports, not worth it alone; added ASM-125. Questions 1 to 6 closed, 7 to 9 open.

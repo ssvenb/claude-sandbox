@@ -75,10 +75,10 @@ Adopting it is not decided. Assumptions ASM-131 to ASM-136, all `untested`; [six
 The user's question of 2027-01-02, [planned](plan.md#follow-up-zero-trust-agents) and answered from standards, drafts and product documentation, nothing run: [page 13](findings/13-zero-trust-for-agents.md).
 
 - **Two families.** Products for untrusted agents shut the agent in and let a proxy outside decide and add the keys; the user's design is of this kind. Companies with many agents give each a cryptographic identity, which needs an identity provider or a cloud.
-- **Nothing found replaces the design at a cost that fits one machine.** But OpenShell on Docker and GitHub give **each sandbox a proxy of its own**.
-- **Recommended:** stay, and try a gateway for each session plus one for the trusted side (ASM-137, `untested`); else two. The container alone as the caller, no token. A unix socket for the host. The services keep their lists of callers, as the guidance for agents asks too.
+- **Nothing found replaces the design at a cost that fits one machine.** E2B has the same form, one proxy for many sandboxes known by address; OpenShell on Docker and GitHub give each sandbox a proxy of its own.
+- **Recommended:** stay, with two gateways as page 11 says; one for each session is the stronger form and gives up "one central component" (ASM-137, `untested`). The container alone as the caller, no token. A unix socket for the host. The services keep their lists of callers and, for now, the handshake; [where this goes against the user's decisions](findings/13-zero-trust-for-agents.md#departures).
 
-[Four decisions](findings/13-zero-trust-for-agents.md#decisions) are the user's; three of them sharpen page 11's or the design's open ones.
+[Five decisions](findings/13-zero-trust-for-agents.md#decisions) are the user's; they sharpen page 11's and the design's open ones.
 
 ## Across the tiers
 
@@ -116,7 +116,7 @@ The first two can go side by side; the second is the one that keeps what the use
 <a id="questions-only-the-user-can-answer"></a>
 ## Questions only the user can answer
 
-Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [two on agentgateway](findings/10-agentgateway-policy-point.md#open) [six on the design around it](findings/11-central-gateway-design.md#decisions) and [four on its mechanism](findings/13-zero-trust-for-agents.md#decisions):
+Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [two on agentgateway](findings/10-agentgateway-policy-point.md#open) [six on the design around it](findings/11-central-gateway-design.md#decisions) and [five on its mechanism](findings/13-zero-trust-for-agents.md#decisions):
 
 | # | Question | What it decides |
 |---|---|---|

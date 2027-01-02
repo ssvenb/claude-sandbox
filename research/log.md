@@ -440,3 +440,10 @@ The user's question, before they settle the open decisions of the central gatewa
 Found: two families, agents shut in behind a proxy that decides and adds keys (the design's kind), and a cryptographic identity for each agent (clouds and large companies). OpenShell on Docker and GitHub's firewall give each sandbox a proxy of its own. agentgateway v1.9.0 has no listener on a unix socket.
 Page 11 had not recommended a gateway for each session; page 13 does, if it proves light, and both pages say so. Anthropic's zero trust guide and OWASP's on agents are against the address as identity and against services that check nothing.
 Recommended, not decided: stay with the design, try a gateway for each session. Added ASM-137, `untested`. The six agencies' guidance could not be read in the original and is cited by two reports.
+
+## [2027-01-02] lint | alternatives: zero trust for agents, review round 1 of pull request #622
+
+Four findings and seven points from the lead, each checked at its source, all right. The entry above is superseded where it differs.
+E2B, which the page had listed, runs one proxy for many sandboxes and finds each by its source address: the design has a shipped precedent, and "shipped tools give each sandbox its own" was true of two. OpenShell keeps a TLS key inside the sandbox and lets the host in by client certificate; sandbox-runtime's sockets lead out, not in.
+**The recommendation changed**: two gateways, as on page 11, and one for each session as the stronger form, since practice goes both ways and thirty gateways give up the user's "one central component". ASM-137 stays for that form. The page now names where it goes against the user's decisions, and says of the handshake: keep it for now, later a certificate, not the address alone; it and rules by op at the gateway exclude each other.
+Also: Uber considered agentgateway and put identity into its SDK; maturity of sandbox-runtime and GitHub's firewall; which products' proxies add keys; the memory figures (v1.4.0, 3 s) and lab/090's, not yet merged; what OWASP's sentence is about; the two reports on the agencies' guidance are vendors'.

@@ -1,0 +1,5 @@
+# No admin interface: nobody gets it (GATE-05). What may change is in files beside this one, each replaced by a rename.
+node: {id: gateway, cluster: gateway}
+dynamic_resources:
+  lds_config: {path_config_source: {path: /etc/envoy/conf/listeners.yaml}}
+  cds_config: {path_config_source: {path: /etc/envoy/conf/clusters.yaml}}

@@ -96,5 +96,6 @@ its own, since the sandbox could not open the machine's (#588). On 2026-12-31, a
 | [074-no-nested-kvm](074-no-nested-kvm/README.md) | – | a guest with `-cpu host,vmx=off` has no usable `/dev/kvm` (Intel; `svm=off` on AMD not tried) | confirmed | 2026-12-31 |
 | [075-main-tag](075-main-tag/README.md) | ASM-81 | with the images under the moving tag `main`, `up -d --pull always` changes only what differs, and nothing where the registry is away | confirmed (`install.sh` needs three small changes; new images on an older compose file fail without a word from the command) | 2026-12-30 |
 | [076-web-server-last](076-web-server-last/README.md) | ASM-80 | started last, the web server's container alone is down without its address, and the command brings it | confirmed | 2026-12-30 |
+| [096-envoy-identity-by-cable](096-envoy-identity-by-cable/README.md) | – | Envoy, choosing by the source subnet, always takes a client for the one whose cable it is on | refuted (only where a removed cable's subnet is given out again at once; a wait of 6 s closed it. Sysbox, other host users and a real host not run) | 2027-01-02 |
 
 [openshell-vm](openshell-vm/README.md) is no experiment but the virtual machine that 050 to 055 ran in: OpenShell does not run inside a Sysbox container. From 050 on the number is no longer the assumption's.

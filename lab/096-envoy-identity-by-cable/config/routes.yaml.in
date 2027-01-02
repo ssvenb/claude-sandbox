@@ -1,0 +1,6 @@
+resources:
+- "@type": type.googleapis.com/envoy.config.route.v3.RouteConfiguration
+  name: "@CALLER@"
+  request_headers_to_add: [{header: {key: x-caller, value: "@CALLER@"}, append_action: OVERWRITE_IF_EXISTS_OR_ADD}]
+  virtual_hosts:
+@HOSTS@

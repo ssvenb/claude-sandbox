@@ -1,0 +1,11 @@
+  - name: "@CALLER@"
+    filter_chain_match: {direct_source_prefix_ranges: [{address_prefix: @SUBNET@, prefix_len: 28}]}
+    filters:
+    - name: http
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+        stat_prefix: "@CALLER@"
+        use_remote_address: true
+        internal_address_config: {unix_sockets: false}   # nobody's x-envoy-* headers are believed
+        rds: {route_config_name: "@CALLER@", config_source: {path_config_source: {path: "/etc/envoy/conf/routes-@CALLER@.yaml"}}}
+        http_filters: [{name: router, typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}}]

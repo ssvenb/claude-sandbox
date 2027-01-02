@@ -2,7 +2,7 @@
 
 # Sources
 
-All accessed **2027-01-01**, page 11's on 2027-01-02. Each claim on the pages has its link beside it; this is the same list, by page, each address once. All answered that day. Licences, releases, commits since 2026-12-01, open issues and advisories are GitHub's API on that day (`repos/O/N`, `/releases/latest`, `/commits`, `/security-advisories`); the advisories counted over all its pages.
+All accessed **2027-01-01**, those of pages 11 and 12 on 2027-01-02. Each claim on the pages has its link beside it; this is the same list, by page, each address once. All answered that day. Licences, releases, commits since 2026-12-01, open issues and advisories are GitHub's API on that day (`repos/O/N`, `/releases/latest`, `/commits`, `/security-advisories`); the advisories counted over all its pages.
 
 **How they were read.** Five helpers read the pages, one for each tier and two for the first, and noted each price and refusal word for word. The prices and the quotes that the recommendation and the cost table rest on were then read a second time: Anthropic's, OpenAI's, GitHub's, Docker's, Amp's, Paradev's, Tembo's, Capy's, Devin's plan, exe.dev's, smolvm's,
 SlicerVM's, Scion's, agentgateway's, iron-proxy's, and the rates of E2B, Northflank, Modal, Fly, Vercel, Daytona, Cloudflare and microsandbox. The rest was read once.
@@ -185,6 +185,16 @@ All accessed 2027-01-02.
 - **agentgateway, repository**: [source at v1.9.0](https://github.com/agentgateway/agentgateway/tree/v1.9.0) · [advisories](https://github.com/agentgateway/agentgateway/security/advisories) · [releases](https://github.com/agentgateway/agentgateway/releases) · [security policy](https://github.com/agentgateway/agentgateway/blob/v1.9.0/SECURITY.md) · issues [3204](https://github.com/agentgateway/agentgateway/issues/3204), [4583](https://github.com/agentgateway/agentgateway/issues/4583), [4605](https://github.com/agentgateway/agentgateway/issues/4605) · [its foundation](https://aaif.io/blog/agentgateway-joins-aaif-as-an-open-gateway-for-agentic-ai-infrastructure)
 - **Docker**: [port publishing](https://docs.docker.com/engine/network/port-publishing/) · [CVE-2024-29018](https://github.com/moby/moby/security/advisories/GHSA-mq39-4gv4-mvpx) · [CVE-2025-54410](https://github.com/moby/moby/security/advisories/GHSA-4vq8-7jfc-9cvp)
 - **Ours**, at `e052d4ce`: `spec/`, `src/services/*/spec`, `src/broker/`, lab/026 to 031 and 077 to 086, [compose-stack on identity](../compose-stack/findings/03-identity.md)
+
+<a id="mesh-for-docker"></a>
+### [A mesh for Docker?](findings/12-mesh-for-docker.md)
+
+All accessed 2027-01-02. Releases and stars by GitHub's API. Three web searches served to find candidates and the common practice; of their results only what is linked was used. OpenZiti's Docker guide could not be read (403), so its row rests on its repository.
+
+- **Meshes**: Consul, [proxies](https://developer.hashicorp.com/consul/docs/connect/proxy), [intentions](https://developer.hashicorp.com/consul/docs/secure-mesh/intention), [on Docker](https://developer.hashicorp.com/consul/docs/deploy/server/docker), [licence](https://github.com/hashicorp/consul/blob/main/LICENSE), [demo of 2019](https://github.com/nicholasjackson/demo-consul-service-mesh) · Kuma, [Docker guide](https://kuma.io/docs/3.0.x/quickstart/universal-docker-demo/), [architecture](https://kuma.io/docs/3.0.x/introduction/architecture/), [permissions](https://kuma.io/docs/3.0.x/policies/meshtrafficpermission/) · [Istio outside Kubernetes](https://istio.io/latest/docs/ops/deployment/vm-architecture/) · [Linkerd](https://linkerd.io/docs/features/non-kubernetes-workloads/) · [Cilium's requirements](https://docs.cilium.io/en/stable/operations/system_requirements/) · [Traefik Mesh](https://github.com/traefik/mesh)
+- **By hand**: [Envoy's example](https://www.envoyproxy.io/docs/envoy/latest/start/sandboxes/double-proxy) · [ghostunnel](https://github.com/ghostunnel/ghostunnel) · [SPIRE on Docker](https://github.com/spiffe/spire/blob/main/doc/plugin_agent_workloadattestor_docker.md)
+- **Overlays**: [Tailscale on Docker](https://tailscale.com/docs/features/containers/docker) · [NetBird on Docker](https://docs.netbird.io/get-started/install/docker) · [Nebula](https://github.com/slackhq/nebula) · [OpenZiti](https://github.com/openziti/ziti) · Docker, [Swarm's networks](https://docs.docker.com/engine/swarm/networking/)
+- **The common practice**: [Compose networking](https://docs.docker.com/compose/how-tos/networking/) · [OWASP on Docker](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html) · [Traefik's setup](https://doc.traefik.io/traefik/setup/docker/) · [CNCF survey 2025](https://www.cncf.io/wp-content/uploads/2026/01/CNCF_Annual_Survey_Report_final.pdf)
 
 ### [The user's answers](findings/08-users-answers.md)
 

@@ -423,3 +423,13 @@ Recommended, not decided: sound under five conditions, the handshake to go last.
 ## [2027-01-02] ingest | alternatives: the user's answer on opening another session's server in the tab
 
 Asked on page 10, relayed by the lead: "This concerns only the browser? If so its acceptable". Checked against lab/084's README, script and log: the condition holds. Recorded there with its condition and what it accepts; the point is off the open ones on page 10 and both indexes. No assumption or status changes.
+
+## [2027-01-02] lint | alternatives: everything through agentgateway, review round 1 of pull request #620
+
+Two findings, both right. NIST SP 800-204 was cited against services without checks by a sentence on injection and the like; its MS-SS-2 allows a gateway to spare them, where nothing can go past it. Both sides now stand on page 11, and OWASP and NIST are named as contradicting each other.
+Each warning now says how far it applies here. Two instances do not meet Istio's: the sessions still share one. The recommendation stands, its reason for condition 2 is the silent traps in the rules, not the literature.
+From the lead: GHSA-865q (`h2c`), read in the advisory and v1.9.0's source, named under what is not HTTP; ASM-132, not yet on the default branch, has a probe for it.
+
+## [2027-01-02] query | alternatives: a light service mesh for Docker stacks
+
+The user's question. Wrote findings/12 from the candidates' own documentation. None found that is light and common; common are several networks and a reverse proxy, of which the user's design is the extreme form. No PoC, no new assumption; certificates for each container are the way back should the address fail as identity.

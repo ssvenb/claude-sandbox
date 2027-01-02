@@ -6,6 +6,8 @@ Follow-up of 2026-12-30, item 3. OpenShell at v0.1.14. Names in brackets are row
 
 ## Verdict
 
+**Since 2027-01-01** the user wants a VPN container for each credential; how several fit one gateway: [18](18-vpn-per-credential.md).
+
 **Since the user's later decisions (2026-12-30)** no VPN for each run is needed; it is enough to configure which container may use it. **That is all that is decided.**
 **How** is open. The PoC tries the lead's idea (inference): one upstream proxy for the gateway that holds the VPN, and policies that say who may use it. The stock driver would then suffice, names inside the VPN
 aside: [12](12-poc-openshell.md#vpn-by-policy). **Confirmed** by the PoC with a stand-in for the VPN (ASM-82, [lab/054](../../../lab/054-vpn-by-policy/README.md)): HTTPS, raw TCP **and plain HTTP** go through it, against the table below. Names need
@@ -73,6 +75,8 @@ would write a small relay for declared hosts.
 |---|---|
 | **AnyConnect** | `openconnect` runs in the trusted container as today in the agent's. The cookie never reaches the agent. Without `NET_ADMIN` there is `ocproxy`, a SOCKS server in user space, but it was last changed in 2021 ([ocproxy]) |
 | **NetBird** | The peer is the trusted container. It also runs without `NET_ADMIN` and `tun` and then offers SOCKS5, but **without its DNS**: peers by address only ([netbird-faas]). That proxy asks for no login, and before 0.74.7 it listened on all interfaces ([netbird-6812]). Prefer the ordinary client with `tun` |
+
+**Added on 2027-01-01:** `ocproxy` has had no push since 2021; a maintained container with openconnect, AnyConnect included, and an HTTP and a SOCKS proxy is [wazum/openconnect-proxy](https://github.com/wazum/openconnect-proxy) (GPL-3.0, wants `NET_ADMIN`). See [alternatives](../../alternatives/findings/04-parts.md#private-networks-for-chosen-sandboxes).
 
 **Lost with NetBird:** others in the mesh can no longer connect **to** the agent. No requirement asks for that.
 

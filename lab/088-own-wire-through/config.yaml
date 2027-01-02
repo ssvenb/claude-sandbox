@@ -1,0 +1,24 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+gateways:
+  today:    # our wire as it is, passed on unread: a rule for the connection
+    port: 17810
+    protocol: TCP
+    frontendPolicies: {networkAuthorization: {rules: [{allow: 'source.address in ["@NET@.1.10", "@NET@.2.10"]'}]}}
+  first: {port: 9000, protocol: TCP}      # without the key: what does the service get to know?
+  byport: {port: 9001, protocol: TCP}     # the caller's name as a port of the service
+  connect: {port: 9100, protocol: TCP}    # the caller's name as a header of a CONNECT to the service
+tcpRoutes:
+- {gateways: today, backends: [{host: "@NET@.8.10:17810"}]}
+- {gateways: first, backends: [{host: "@NET@.8.10:9000"}]}
+- gateways: byport
+  backends:
+  - dynamic:
+      target: |
+        {
+          "@NET@.1.10": "@NET@.8.10:9001",
+          "@NET@.2.10": "@NET@.8.10:9002",
+        }[source.address]
+- gateways: connect
+  backends:
+  - host: "@NET@.8.10:1"
+    policies: {backendTunnel: {mode: connect, proxy: {host: "@NET@.8.10:9100"}, policies: {transformations: {request: {set: {x-caller: source.address}}}}}}

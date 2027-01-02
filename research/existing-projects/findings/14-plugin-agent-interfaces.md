@@ -5,6 +5,8 @@
 Of 2026-12-30. **The whole page is the lead's proposal: not decided by the user, not tested.** The user asked for it to be recorded. Adopting OpenShell is not decided either ([options](../options.md)). The containers are on [page 13](13-container-layout.md). Names in
 brackets are rows of [sources.md](../sources.md).
 
+**Since 2027-01-01:** the levels of plugins' containers, `gcp-vm`'s key and the missing root stage are taken further on [page 15](15-levels.md).
+
 **The idea.** Plugins and agents know nothing of OpenShell. They say what a session needs through the `run` helpers. One gateway adapter in the sandbox service is the only code that knows OpenShell, and turns that into sandbox, policy, provider and exec.
 Replacing OpenShell later means rewriting the adapter, not the plugins.
 

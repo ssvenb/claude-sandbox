@@ -1,0 +1,37 @@
+085 restart — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-01T22:56:41Z
+config.yaml: 18 lines without comments
+before: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== docker restart (stop signal, then SIGKILL after 3 s), 2 s after the connections were opened
+docker restart took 3878 ms
+download: 50176 of 61440 in 4.826738 s, exit 18 | tunnel: 50176 of 61440 in 4.891809 s, exit 18 | WebSocket: 4.8 ENDED by the other side code 1006 sent 9 echoed 9
+new requests, 20 a second: 77 failed, between 1.82 and 5.71 s: 3.89 s away
+after, the MCP session of before: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== SIGKILL, then docker start
+docker start took 696 ms
+download: 19456 of 61440 in 1.878415 s, exit 18 | tunnel: 19456 of 61440 in 1.896697 s, exit 18 | WebSocket: 1.9 ENDED by the other side code 1006 sent 3 echoed 3
+new requests, 20 a second: 20 failed, between 1.84 and 2.85 s: 1.00 s away
+after: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== a second gateway takes over, as config.yaml is: started beside the first under the same name, then the first is told to stop
+download: 81920 of 81920 in 7.929315 s, exit 0 | tunnel: 81920 of 81920 in 7.924866 s, exit 0 | WebSocket: 7.9 ENDED by the other side code 1006 sent 15 echoed 15
+new requests, 20 a second: none failed
+the old gateway ended 5 s after its signal
+after, by the new one alone: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== the same whole, with connectionMinTerminationDeadline 15s in the gateway that goes
+the old gateway ended 0 s after its signal
+after, by the new one alone: path 200, egress 200, TCP 200, MCP 200, inwards 200
+download: 81920 of 81920 in 7.916167 s, exit 0 | tunnel: 81920 of 81920 in 7.918278 s, exit 0 | WebSocket: 8.0 closed by us code 1006 sent 15 echoed 15
+new requests, 20 a second: none failed
+the old gateway ended 15 s after its signal
+after, by the new one alone: path 200, egress 200, TCP 200, MCP 200, inwards 200
+
+== one kind of connection alone (8 s long) when the gateway is told to stop after 2 s: does it wait? Without and with connectionMinTerminationDeadline
+websocket, minimum none: 1.9 ENDED by the other side code 1006 sent 3 echoed 3 | the gateway ended 256 ms after its signal
+tunnel, minimum none: 19456 of 81920 bytes, exit 18 | the gateway ended 256 ms after its signal
+download, minimum none: 81920 of 81920 bytes, exit 0 | the gateway ended 6286 ms after its signal
+tunnel, minimum 12s: 81920 of 81920 bytes, exit 0 | the gateway ended 12394 ms after its signal
+websocket, minimum 12s: 8.1 closed by us code 1006 sent 15 echoed 15 | the gateway ended 12436 ms after its signal
+download, minimum 12s: 81920 of 81920 bytes, exit 0 | the gateway ended 12405 ms after its signal

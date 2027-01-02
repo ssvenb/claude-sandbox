@@ -1,0 +1,32 @@
+# Five ways to know a caller, each on a port of its own, in front of one service. What the gateway took the caller for goes on as the header x-caller.
+gateways:
+  address: {port: 3000}                                           # 1. the address alone
+  login: {port: 3001, frontendPolicies: {connect: {mode: route}}, # 2. a login on CONNECT (HTTPS_PROXY=http://a:…@gateway:3001)
+    basicAuth: {mode: strict, htpasswd: {file: /c/htpasswd}, authorizationLocation: {header: {name: proxy-authorization, prefix: "Basic "}}}}
+  mtls: {port: 3002, tls: {cert: /c/gw.pem, key: /c/gw.key, root: /c/ca.pem}}   # 3. a client certificate
+  key: {port: 3003, apiKey: {mode: strict, keys: [{keyHash: "@HASH_A@", metadata: {name: a}}, {keyHash: "@HASH_B@", metadata: {name: b}}]}}  # 4. a bearer token
+binds:
+- {port: 3004, tunnelProtocol: connect, listeners: []}            # 5. the login seen from inside a tunnel that the gateway opens
+- port: 8000
+  mode: internal
+  listeners:
+  - protocol: HTTP
+    routes:
+    - policies:
+        authorization: {rules: [{allow: 'source.connectHeaders["proxy-authorization"] == "Basic " + base64.encode(bytes("a:secret-of-a"))'}]}
+        requestHeaderModifier: {set: {x-caller: a}}
+      backends: [{host: "broker:8000"}]
+routes:
+- gateways: address
+  policies:
+    authorization: {rules: [{allow: 'source.address == "@NET@.1.10"'}]}
+  backends: [{host: "broker:8000"}]
+- gateways: login
+  policies: {authorization: {rules: [{allow: 'basicAuth.username == "a"'}]}}
+  backends: [{host: "broker:8000"}]
+- gateways: mtls
+  policies: {authorization: {rules: [{allow: 'source.subjectCn == "a"'}]}}
+  backends: [{host: "broker:8000"}]
+- gateways: key
+  policies: {authorization: {rules: [{allow: 'apiKey.name == "a"'}]}}
+  backends: [{host: "broker:8000"}]

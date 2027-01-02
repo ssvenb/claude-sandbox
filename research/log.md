@@ -324,3 +324,137 @@ recorded. ASM-91 stays `not doable` on the two failed starts. Also taken in from
 
 `main` has experiments of its own under 050 and 051 (OpenShell's), so this branch's `main-tag` and `web-server-last` have new numbers. Every mention in compose-update/, in assumptions.md (ASM-80, ASM-81) and in the entries above follows; "lab/050 to lab/055" in existing-projects' entry means `main`'s own.
 This log, index.md and assumptions.md have the entries of `main` too, ahead of its merge. No ASM ID was used by both sides, and none is renumbered.
+
+## [2027-01-01] query | existing-projects: the user's design, a container for each part, all access by OpenShell
+
+Recorded the user's seven decisions of 2027-01-01 and checked them against OpenShell v0.1.15 and its Docker driver in source and documentation, pull request #606, QEMU, libslirp, Docker and CDI. Nothing was run. Wrote findings/15 to 18, with pointers on 07, 08, 13 and 14; options and index follow. Adopting OpenShell stays undecided.
+The seventh, that all access goes through OpenShell without tokens or networks of ours, came after a first version (commit 384ed094) and changed it: that one had a secret for each sandbox, unix sockets in a shared volume between sandboxes (ASM-105) and a relay of ours for browsers.
+Found: rules by path tell the callers of a shared service apart; `/dev/kvm` by a CDI name of our own, an exemption that OpenShell calls temporary; no UDP; no way between sandboxes; the gateway's restart ends the local VM. Proposed: QEMU in the agent's sandbox and Docker in it, against the user's Sysbox broker, which OpenShell cannot govern; a router before the VPN containers.
+Corrected: page 13 kept a small GitHub minter of ours; the gateway hands out minted tokens. Added ASM-104 and ASM-106 to ASM-112 (ASM-103 is another branch's; ASM-105 was dropped before it reached the target branch and is not to be reused). Five questions for the user.
+
+## [2027-01-01] lint | existing-projects: the user's design, review round 1
+
+Three findings, all taken; each showed a recommendation as decided. The VM in the agent's own sandbox goes against decisions 1 and 4 too: now said on 15, 16 and the index, and a question of its own, so there are six. Docker in the VM (07) and the end of the credential proxy (13) are marked as proposed, the latter only if ASM-47 holds.
+
+## [2027-01-01] ingest | alternatives: the whole market, from managed products to single parts
+
+A new topic, since its question is another than existing-projects': what could replace the whole or a part, hosted services and prices included. Wrote plan, index, findings/01 to 05 and sources. Nothing was run.
+Found: nothing replaces the whole. Claude Code's cloud with Projects is nearest without a new bill, Scion nearest of the self-hosted. Docker Sandboxes, set aside on 2026-12-29 for its closed source, has what OpenShell lacks or left open. Inference outweighs every platform's price; what a subscription carries is published by nobody.
+Recommended, not decided: a trial by the user, a PoC of Docker Sandboxes before the decision on OpenShell, agentgateway only under option B. Added ASM-113 to ASM-118 and six questions.
+Corrected in existing-projects, 03, 08, 10, index and options: iron-proxy moved and cannot pass single hosts on unread, which weakens ASM-50 as a fallback; Agent Vault has a successor; OpenShell's installer defaults to a version with two critical holes.
+
+## [2027-01-01] lint | alternatives: review round 1 of pull request #613
+
+Two findings, both right. smolvm has 113 published advisories, 6 critical and 44 high, not 30: that was the first page of GitHub's API. All counts on the pages were taken again over every page; the others hold. It is now named in the recommendation's trade-off.
+The light month of OpenAI's Agents API was priced with 4 GB, less than the profile: now 16 GB, $230. Looking for the same elsewhere: Claude Managed Agents has at most 8 GB, less than the heavy profile, now said.
+
+## [2027-01-01] query | alternatives: Claude Code's cloud in depth, and roles with an orchestrator there
+
+The user's four questions on the nearest managed candidate: what it lacks, whether it is extensible, our own MCP servers, roles and an orchestrator. Wrote findings/06 and 07; plan, index, sources and page 01's pointer follow. From Anthropic's documentation of the day alone, nothing was run.
+Found: every hosted session acts at GitHub as the user, so a reviewer there cannot approve a coder's pull request, and a session might approve in the user's name. A project's threads ignore a repository's MCP servers, hooks and permission rules. A server of ours can be reached over public HTTPS and can tell the environment that calls, not the session.
+Scripts may start scheduled tasks by HTTP and message sessions by the CLI, as documented, with a sign-in of 30 days at most. No documented way to read or end a session from outside.
+Recommended, not decided: a plain project first (ASM-118); then, only if rights by role are missed, a project for each role with one gateway of ours; threads in our containers by Remote Control where VPN and Docker must stay. Added ASM-119 to ASM-124 and two questions.
+Corrected in the index: the trial's reviewer can comment, not approve.
+
+## [2027-01-01] lint | alternatives: Claude Code's cloud, review round 1 of pull request #614
+
+Three findings, all right. The entry above says there is no documented way to read a session from outside: wrong. `claude --teleport` copies the conversation into a terminal, and `/schedule` has Claude read a run's log. Page 07 now says what each gives and what a program still lacks; way d is no longer priced as blind, and stays behind for its driver and its sign-in. Ending a session: still not found. ASM-123 tests the first.
+Keeping the repository out of the Claude GitHub App is not enough: connected by `/web-setup`, sessions reach all that the user's `gh` token does. Both conditions are now on page 06 and in ways c′ and d, and in ASM-122.
+Way g needs a proxy of ours that holds the Claude login, which Anthropic's terms may bar. Now said where it is recommended, in the table of the terms and in the index, where question 6 comes before its PoC.
+
+## [2027-01-01] ingest | alternatives: the user's answers to its six questions
+
+Recorded on findings/08. What counts is the granularity of rights, roles and orchestration; a vendor holding the data and closed source are fine, VPNs and other agents not mandatory, the sandbox is given to nobody for now, Anthropic is not asked.
+Page 07 has a new table that weighs the ways item by item against what ours enforces: on Ultra none equals it; scheduled tasks under an orchestrator of ours come nearest, and take the place of a project for each role as the way to build, if any. First recommendation now: keep roles and orchestrator, change what lies below (Docker Sandboxes), with the free trial beside it.
+Costs: the rented machine, €30 a month, is in every row that needs one, in place of an owned one and a price list's example; the user's case is heavy, on Ultra, with an estimate of the overrun in the cloud. A tunnel for AnyConnect through MCP answered on page 06: single calls, no ports, not worth it alone; added ASM-125. Questions 1 to 6 closed, 7 to 9 open.
+
+## [2027-01-01] lint | alternatives: review round 2 of pull request #614
+
+One finding, right. Page 06 offered, as the way to a VPN that needs no code, a project's thread on the rented machine. That machine runs claude-sandbox: an agent there is on the host, and can export the secrets of all authentications (SEC-01, SEC-09, SEC-125, SEC-136, SEC-137). The page now says so, and limits the way to another machine or a container of its own.
+
+## [2027-01-01] query | microvm: microVMs under our own stack, and OpenShell's MicroVM driver
+
+New topic on the user's questions: could we just use microVMs, what would it make simpler, and would OpenShell's be better for us. Read: our specs and code, Kata 4.5.0, crun and libkrun, Firecracker, gVisor, Sysbox, Docker Sandboxes' pages, OpenShell v0.1.15 and its VM driver. Nothing was run.
+Found: only projects with Docker on run under Sysbox, so the runtime touches little of ours. Kata with QEMU is the one microVM runtime that Docker starts with `exec`; Docker's name server does not reach its guest, and an inner Docker needs a disk of its own. About as many lines come as go. OpenShell's VM gives the agent neither root nor Docker.
+Recommended, not decided: stay on Sysbox; for a stronger wall Docker Sandboxes first, Kata second. Added ASM-126 to ASM-128.
+
+## [2027-01-01] lint | existing-projects, alternatives: pointers to microvm
+
+Page 16's sentence on OpenShell's MicroVM driver checked again: both halves hold. Page 07 called a Docker sidecar in a small VM "the same sidecar": with Kata not by a shared network namespace, corrected. alternatives' substitute for Docker Sandboxes, smolvm, now stands behind Kata.
+
+## [2027-01-01] lint | microvm: review round 1 of pull request #615
+
+One finding, right: OpenShell's #5932 is reviewed, not approved, and a user has run Docker in it on x86-64, where no container started. Its comments had been read cut off. Page 03 now gives the test's result; the condition to look again, and ASM-128, is a release in which Docker runs in the guest, not the closing of #5925.
+Two more points: Kata has two runtimes. Meant is the Rust one, the default; the page cited for Docker was the Go one's. Each claim now says which it is about, and ASM-126 names the runtime and its configuration. That Kata needs no restart of Docker was said too firmly: its own pages differ, Docker's reference speaks for a reload, ASM-126 tries it.
+Found while rereading: nested VMs in Docker Sandboxes are missing on Linux, not everywhere.
+
+## [2027-01-01] query | alternatives: how Scion works, and whether it could make ours simpler
+
+The user's question on the survey's nearest self-hosted project. Wrote findings/09 from Scion's source, documentation, issues and roadmap at commit ec47c7cb of the day; plan, index, sources and pages 02 and 03 follow. Nothing was run.
+Found: one App and one set of GitHub permissions for a project, none by role; a lead may start any role; events of its own App are dropped, so a review by an agent wakes nobody; Claude's login in the container; with Docker and a Hub on loopback the agents are on the host's network. A credential proxy is accepted there, without a design yet.
+Corrected: the survey said Scion would take roles, orchestration and UI off us together. The UI yes, the other two not as finely as ours; its mark in the index goes from ● to ◐. The survey had also not named its experimental runtime on Docker Sandboxes, whose authors' notes now stand beside ASM-113 and ASM-114.
+Recommended, not decided: leave it, no PoC, no new assumption; look again on three conditions.
+
+## [2027-01-01] lint | alternatives: Scion, review round 1 of pull request #616
+
+Three findings, all right, and two smaller points. The web UI's lines had the lock file, specs and models in them: 12,200, not 18,000. Every row counted again by one rule, now on the page; the total is 53,462, and what Scion could replace 29,000 to 36,000, with its sum shown.
+Docker inside is under way: the main author agreed to a runtime set by the operator, Sysbox among them, in a contributor's fork that had not been looked at. Which roles a lead may start, and how many, stands in an early design, not in the code.
+Branch names differ between clones and worktrees; the pace is now counted from the tag and from the publication. The recommendation stands.
+
+## [2027-01-01] ingest | alternatives: the PoC of agentgateway as the one policy point (lab/077 to 086, pull request #618)
+
+Read the shared stand, the ten READMEs and their results, and #618's reviews. Wrote findings/10, which answers the user's question and holds agentgateway against OpenShell in the levels design; the plan names the question and the criteria, written together with the page, as the PoC had its own beforehand. No new sources, no new assumption.
+ASM-117: `untested` to `inconclusive` (lab/077). Page 04, its flag still `open`, the index, sources, existing-projects' pages 10 and 15 and its index follow. Corrected on page 04: rules inside an opened tunnel do know the caller. ASM-47 and ASM-104 to ASM-112 name OpenShell and keep their status.
+Recorded as the user's: the run with a real Claude token, "Leave it open"; connections that outlive a rule taken away, "Accept it". Nothing is decided. Open for the user: the tab opening of 084, the real login, whether the levels design goes on with agentgateway.
+
+## [2027-01-01] lint | alternatives: agentgateway as the policy point, review round 1 of pull request #619
+
+Two findings, both right. What the page itself called first steps had no ID: added ASM-129 (Claude's real login added by agentgateway) and ASM-130 (no way round on a real host), both `untested`, so the entry above's "no new assumption" no longer holds; page 10's flag is `open`.
+The gateway can also know its callers by a secret of ours (lab/078), which the comparison had left out; the question to the user on decision 7 is now that choice, with networks needed either way for "no way round".
+Three more points, from the lead: what of ours lab/054 needed for one VPN; a row on "no way round"; the two architectural proposals come from the reviewer's report, relayed by the lead, not from #618 itself.
+
+## [2027-01-02] query | alternatives: everything through agentgateway, on the trusted side too
+
+The user decided to try it as the centre of the system and asked whether the pattern is common and what might go wrong. Wrote findings/11 from standards, the projects' documentation, agentgateway's source and advisories at v1.9.0, and our own specs; plan first, then index, sources and pointers on page 04, page 10, existing-projects' page 15 and compose-stack's page 03. Nothing was run; a second PoC runs beside it.
+Found: its parts are textbook, the whole is not. agentgateway's `allow` rules widen each other, a `deny` rule that fails denies nothing, its log holds query strings. By SVC-34 an outage of the gateway of over 8 s closes every open run.
+Page 10 named five settings; now seven, with strict `rp_filter` and the log's fields. compose-stack's C4 ("never by the peer address") is gone back on by the design, and named as such on both pages.
+Recommended, not decided: sound under five conditions, the handshake to go last. Added ASM-131 to ASM-136, all `untested`. Six decisions are the user's.
+
+## [2027-01-02] ingest | alternatives: the user's answer on opening another session's server in the tab
+
+Asked on page 10, relayed by the lead: "This concerns only the browser? If so its acceptable". Checked against lab/084's README, script and log: the condition holds. Recorded there with its condition and what it accepts; the point is off the open ones on page 10 and both indexes. No assumption or status changes.
+
+## [2027-01-02] lint | alternatives: everything through agentgateway, review round 1 of pull request #620
+
+Two findings, both right. NIST SP 800-204 was cited against services without checks by a sentence on injection and the like; its MS-SS-2 allows a gateway to spare them, where nothing can go past it. Both sides now stand on page 11, and OWASP and NIST are named as contradicting each other.
+Each warning now says how far it applies here. Two instances do not meet Istio's: the sessions still share one. The recommendation stands, its reason for condition 2 is the silent traps in the rules, not the literature.
+From the lead: GHSA-865q (`h2c`), read in the advisory and v1.9.0's source, named under what is not HTTP; ASM-132, not yet on the default branch, has a probe for it.
+
+## [2027-01-02] query | alternatives: a light service mesh for Docker stacks
+
+The user's question. Wrote findings/12 from the candidates' own documentation. None found that is light and common; common are several networks and a reverse proxy, of which the user's design is the extreme form. No PoC, no new assumption; certificates for each container are the way back should the address fail as identity.
+
+## [2027-01-02] query | alternatives: what else enforces zero trust for agents
+
+The user's question, before they settle the open decisions of the central gateway. Plan first, then findings/13 from standards, drafts, product documentation and source; index, sources and pointers on pages 10, 11 and 12. Nothing was run.
+Found: two families, agents shut in behind a proxy that decides and adds keys (the design's kind), and a cryptographic identity for each agent (clouds and large companies). OpenShell on Docker and GitHub's firewall give each sandbox a proxy of its own. agentgateway v1.9.0 has no listener on a unix socket.
+Page 11 had not recommended a gateway for each session; page 13 does, if it proves light, and both pages say so. Anthropic's zero trust guide and OWASP's on agents are against the address as identity and against services that check nothing.
+Recommended, not decided: stay with the design, try a gateway for each session. Added ASM-137, `untested`. The six agencies' guidance could not be read in the original and is cited by two reports.
+
+## [2027-01-02] lint | alternatives: zero trust for agents, review round 1 of pull request #622
+
+Four findings and seven points from the lead, each checked at its source, all right. The entry above is superseded where it differs.
+E2B, which the page had listed, runs one proxy for many sandboxes and finds each by its source address: the design has a shipped precedent, and "shipped tools give each sandbox its own" was true of two. OpenShell keeps a TLS key inside the sandbox and lets the host in by client certificate; sandbox-runtime's sockets lead out, not in.
+**The recommendation changed**: two gateways, as on page 11, and one for each session as the stronger form, since practice goes both ways and thirty gateways give up the user's "one central component". ASM-137 stays for that form. The page now names where it goes against the user's decisions, and says of the handshake: keep it for now, later a certificate, not the address alone; it and rules by op at the gateway exclude each other.
+Also: Uber considered agentgateway and put identity into its SDK; maturity of sandbox-runtime and GitHub's firewall; which products' proxies add keys; the memory figures (v1.4.0, 3 s) and lab/090's, not yet merged; what OWASP's sentence is about; the two reports on the agencies' guidance are vendors'.
+
+## [2027-01-02] ingest | alternatives: the second PoC, all security at the gateway (lab/087 to 095, pull request #621)
+
+Read the stand, the nine READMEs, their scripts and logs, and #621's reviews. Wrote findings/14; plan first, then index, sources and pages 10 to 13. No new sources, no new assumption, nothing run.
+ASM-130: `untested` to `doable` (lab/095), on a virtual machine and not bare metal. Page 10 stays `open` for ASM-129. ASM-129 and ASM-131 to ASM-137 keep their status; page 14 says what the PoC adds to each, parts of ASM-132 and ASM-133 and one figure for ASM-137.
+Corrected on page 11: a crash of the gateway does not pass safely (8.7 s at 62 networks, not lab/085's 1.0 s with one session), and the way in from the host needs no secret (lab/093). The settings are now nine: seven from the PoCs, two of page 11's; the "seven" of the earlier entry counted otherwise. On page 13 lab/090 is merged.
+Recorded as open decisions of the user's, with the PoC's recommendations beside pages 11's and 13's. They differ on "two gateways": identical ones against a crash, one for each side against a takeover.
+
+## [2027-01-02] lint | alternatives: the second PoC, three points after the review of pull request #623
+
+From the lead, each checked against lab/ and page 13. ASM-130's row names the host it was shown on, a virtual machine inside the sandbox. Page 14 names `networkAuthorization` on the gateway's ports, which the stand's table of settings leaves out, and gives page 13's view on two gateways in full: the second one comes only when the trusted side moves. No status changes.

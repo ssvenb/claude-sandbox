@@ -1,0 +1,36 @@
+094 the web edge — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T11:12:14Z
+config.yaml: 30 lines without comments
+
+== who is on which network
+  front: webserver 
+  web: webdriver webserver 
+  webserver: gw webserver 
+  webdriver: webdriver gw 
+  demo-a: demo-a gw 
+  editor-a: gw editor-a 
+  demo-b: demo-b gw 
+  service: gw service 
+
+== the user's browser
+  the web UI: web UI | its /api: basic 200 {"ok": "list", "path": "/list", "caller": ["driver"], "bytes | its /events: basic 200 {"event": 1, "at": 1798888338.
+  editor-a: page "editor-a", WebSocket "hello from editor-a"
+  demo-b: page "demo-b", WebSocket "hello from demo-b"
+  demo-a: page "demo-a", WebSocket "hello from demo-a"
+  from demo-a's page:
+    demo-b: fetch refused, no-cors opaque 0 , WebSocket refused
+    editor-a: fetch refused, no-cors opaque 0 , WebSocket refused
+    the web UI (its own business: the web driver's checks, not the gateway's): fetch refused
+  what reached demo-b and editor-a from demo-a's page: 0 0 
+
+== the boundary: who reaches what beside that
+  webserver → the services' ops, by the gateway: 403
+  webserver → … as x-caller: driver: 403
+  webserver → the service's address: 000
+  webserver → demo-a's address: 000
+  webdriver → the services' ops (control): 200
+  webdriver → demo-a, by the browser's port of the gateway: 000
+  webdriver → demo-a's address: 000
+  demo-a → demo-b, by the browser's port: 000
+  demo-a → the web server: 000
+  demo-a → the web driver: 000
+  demo-a → the services' ops: 403

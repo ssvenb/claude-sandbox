@@ -7,6 +7,8 @@ Docker daemon runs; the agent has the client. We ran nothing.
 
 ## Verdict
 
+**Since 2027-01-01**, if OpenShell is adopted: the user decided that there is no sidecar, and that a Sysbox broker takes its place. **Recommended against that, and not decided:** [Docker in the agent's VM](17-docker-broker.md).
+
 **The idea holds, and is worth doing without OpenShell.** The agent's container then needs no Sysbox, no root and no `docker` group. In our own architecture it is
 simple. Through OpenShell it should work too, but published ports need a list, and the daemon needs a guarded way out that OpenShell does not give it.
 **One condition: the agent's container must run with `no-new-privileges`**, or the change makes things worse ([why](#a-trap)).
@@ -116,7 +118,7 @@ and `localhost` needs a forwarder of ten lines in the sandbox. A set-uid file of
 | **OpenShell's VM driver** | **Does not help.** The agent in the VM has no root and no capability either ([os-vm]); one gateway has one driver ([os-runtimes]) |
 | **Rootless Docker or Podman in the sandbox** | Not under OpenShell, which blocks mounts and new namespaces ([os-security]) |
 | **BuildKit alone** | **Inference:** it builds images ([buildkit]) and has no API of Docker's to run test containers |
-| **The daemon in a small VM** in place of Sysbox | The same sidecar with a kernel of its own. Later, if Sysbox is no longer enough; needs `/dev/kvm` |
+| **The daemon in a small VM** in place of Sysbox | The same sidecar with a kernel of its own. Later, if Sysbox is no longer enough; needs `/dev/kvm`. **Corrected 2027-01-01:** with Kata only by way A, as it [cannot share a network namespace](../../microvm/findings/02-what-it-changes.md#item-by-item) |
 
 ## Requirements that would change
 

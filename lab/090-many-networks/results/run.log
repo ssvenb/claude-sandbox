@@ -1,0 +1,17 @@
+090 many networks — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:52:04Z
+config.yaml: 1 lines without comments
+the generator: 20 lines
+the gateway alone with the services and the driver: 2 networks, 12.29MiB
+session 1, its three containers one after another: networks, containers, connects 1.76 s, then the rule 0.28 s
+  each: network create 0.07 s, container create and start 0.41 s, gateway connect 0.11 s
+session 2, its three side by side: 0.84 s, then the rule 0.34 s
+op latency with 2 sessions: 0.32 ms median, 0.42 at 95 %
+sessions 3 to 19 in 20.8 s
+session 20, one after another: 2.07 s, then the rule 0.36 s; each: network create 0.08 s, container create and start 0.50 s, gateway connect 0.12 s
+at 20 sessions: 62 networks, gateway 16.07MiB, config 53153 bytes, 2163 lines as JSON, 61 routes, 61 callers; op latency 0.33 ms median, 0.61 at 95 %
+session 5's executor at its own run, at another's: 200 403 | its demo, another's: 200 403
+ten sessions ended in 6.6 s; gateway disconnect 0.07 s each; now 32 networks, 15.58MiB
+a session in the place of one that ended: 1.89 s, the rule 0.35 s
+the gateway was restarted 0 times, its process is the one of before: True
+open all the while: events: never ended in 36 s, 71 pieces, the longest pause 0.50 s | tunnel: never ended in 35 s, 354 pieces, the longest pause 0.10 s
+and further: 150 networks on the gateway, nothing refused; connect, the first ten 0.12 s, the last ten 0.11 s; gateway 14.71MiB; ops still answered: 200

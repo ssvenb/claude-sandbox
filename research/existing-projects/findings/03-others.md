@@ -2,7 +2,7 @@
 
 # The other candidates
 
-State of 2026-12-29, from the repositories and documentation in [sources.md](../sources.md). **None replaces our stack**, on today's
+State of 2026-12-29, [corrected on 2027-01-01](#corrected), from the repositories and documentation in [sources.md](../sources.md). **None replaces our stack**, on today's
 architecture or on the simpler target. One, `iron-proxy`, fits as a part.
 
 ## Main points
@@ -36,6 +36,16 @@ architecture or on the simpler target. One, `iron-proxy`, fits as a part.
 
 "Not found" means the pages and code we searched do not name it, not that it is impossible. Netclode without a licence may not be reused.
 
+<a id="corrected"></a>
+## Corrected on 2027-01-01
+
+Found by the [survey of the whole market](../../alternatives/index.md), which also covers the hosted services left out here. The tables above and the section below are as they were on 2026-12-29.
+
+- **iron-proxy** is now at [paradigmxyz/iron-proxy](https://github.com/paradigmxyz/iron-proxy), v0.69.0 of 2026-12-31, licence unchanged. **It cannot pass single hosts on unread**: it opens TLS for all or for none ([#296](https://github.com/paradigmxyz/iron-proxy/pull/296), open). With open internet it would read everything, so "fits as a part" holds only where that is accepted, or where only the hosts with a key are sent to it. [Others that can](../../alternatives/findings/04-parts.md).
+- **Docker Sandboxes:** still closed and with a sign-in, but free on one's own machine, for commercial work too, and it has a cloud now. By its documentation it keeps Claude's login outside the sandbox (ASM-113) and takes tokens from a command on the host. [Looked at again](../../alternatives/findings/03-foundations.md#docker-sandboxes): worth a PoC.
+- **Infisical Agent Vault:** the abandoned program has a successor inside Infisical's platform, which can be self-hosted; its docs and its licence differ on the terms.
+- **Netclode** still has no licence and has stood still since August. **nono** had a hole in its network policy ([advisory](https://github.com/nolabs-ai/nono/security/advisories) GHSA-vwvh-p2j9-535r, fixed in 0.83.0).
+
 ## Why iron-proxy stands out
 
 One program with one settings file, between a container and the internet ([iron]). **Facts:**
@@ -55,7 +65,7 @@ traffic by DNS and calls that easy to bypass; a network without another way out 
 - **Infisical Agent Vault**: a credential proxy. Its own README says not to use the open-source version any more ([vault]).
 - **Clawker**: Docker containers with an outside firewall (eBPF, Envoy). The agent's login stays inside its container, so it is weaker than ours on SEC-09 ([clawker]).
 - **Anthropic sandbox-runtime**: sandboxes a command or a process, not a container; "beta research preview" ([srt]).
-- **Left out unread**: hosted-only services, since nothing of ours may depend on them; tools with a handful of stars and one author; plain VM or
-  container runtimes (gVisor, Kata, Firecracker), which would replace Sysbox at most and bring no credentials or rules.
+- **Left out unread**: hosted-only services, since nothing of ours may depend on them (now in [alternatives](../../alternatives/findings/01-managed.md)); tools with a handful of stars and one author; plain VM or
+  container runtimes (gVisor, Kata, Firecracker), which would replace Sysbox at most and bring no credentials or rules: [microvm](../../microvm/index.md) looks at them.
 
 **Confidence:** high on licence, needs and dates; medium on "not found".

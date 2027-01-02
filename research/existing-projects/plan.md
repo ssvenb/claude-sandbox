@@ -53,3 +53,13 @@ v0.1.15, `iron-proxy`'s README, our code and `spec/` at `ada5fc3d`. Nothing was 
 ## Third follow-up of 2026-12-30: preparing the PoC
 
 No new analysis: the user's decisions recorded, two ideas of the lead's checked against OpenShell's source at v0.1.15, the assumptions reworded for the engineer. See [page 12](findings/12-poc-openshell.md).
+
+## Fourth follow-up, of 2027-01-01: a container for each part, and every agent-controlled one a sandbox
+
+**Question.** Does the design that the user worked out on 2027-01-01 ([page 15](findings/15-levels.md#the-decisions)) hold on OpenShell v0.1.15, and what must a PoC show? **Decision it serves.** The layout to build, **if** OpenShell is adopted; that stays open.
+**Order.** First what could sink it: the host's `/dev/kvm` in a sandbox, a guest's network, connections into a sandbox, policies that change while it runs. Then the three levels, the caller's identity, a VPN for each credential, secrets as files, where to test.
+**Criteria.** (1) no agent-controlled container has a network outside a policy; (2) little logic of ours, no patch of OpenShell; (3) programs in the sandbox need no change; (4) what lab/050 to 055 showed can be kept.
+**Method.** OpenShell's documentation and source at v0.1.15 (`8805a42d`), its Docker driver at v0.1.15 (`c56a2d2e`), the issues on 2027-01-01, QEMU's, libslirp's, Docker's and CDI's own documents, pull request #606 at `origin/claude-code/20261231-3ce769`. Nothing was run. Written
+down here after reading the sources and before the pages.
+
+**Changed the same day by the user's rule** that all access goes through OpenShell, without tokens or Docker networks of ours for it ([decision 7](findings/15-levels.md#the-decisions)). It is now the first criterion: what OpenShell offers as shipped comes before a way of ours, and each thing of ours that stays is named as an exception.

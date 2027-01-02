@@ -2,7 +2,7 @@
 
 # Options and recommendation
 
-Of 2026-12-29; last revised 2026-12-30 after [the PoC of OpenShell](findings/12-poc-openshell.md#results). The versions before are in this file's history.
+Of 2026-12-29; last revised 2026-12-30 after [the PoC of OpenShell](findings/12-poc-openshell.md#results), with the user's design of 2027-01-01 added. The versions before are in this file's history.
 
 ## Where A stands: possible, not yet proven, and no clear saving
 
@@ -32,6 +32,17 @@ different work off us ([below](#what-each-takes-off-us)). Which counts for more 
 | 4 | A session's output and input without loss (**ASM-84**) | nothing of the user's | A is out: chats would lose text |
 
 1 and 2 are runs of what is there. 3 puts two finished stands together. 4 is new and small. **3 and 4 can start at once.**
+
+### The user's design of 2027-01-01
+
+It does not change the recommendation or the order above: gaps 1, 2 and 4 come first, whatever the layout. It changes **how A would look** ([15](findings/15-levels.md)) and adds [seven things to show](findings/15-levels.md#poc). Against the table below (inference, medium):
+
+As page 15 proposes it, which the user has not decided:
+
+- **Less:** the credential proxy goes as a whole if ASM-47 holds, and so do the GitHub minter, the secrets for each run, the sidecar with its ports and certificates, and our relays to demo and VS Code.
+- **More:** `/dev/kvm` in the agent's sandbox and Docker in a VM there; containers on three levels in the sandbox service; a router, once there is a second VPN.
+- **Better in A than in B:** what the agent controls has no network but by a policy.
+- **Gap 2 weighs more:** without ASM-47 our credential proxy is an exception to the user's rule.
 
 <a id="what-a-costs"></a>
 ### What A costs
@@ -69,6 +80,12 @@ So **both** serve the aim, each in another way. Which one leaves less to maintai
 | interrupted runs that go on (step 3), shared trusted containers (step 4), the Docker sidecar (step 1), VS Code's address (step 6) | the GitHub token by our own proxy (step 2) and the VPN container for each run (step 5): A replaces both |
 
 **When A is ready to be chosen:** 1 to 4 hold, **and** a driver binary is published (#6705) or we accept building it. **When to give it up:** 3 or 4 fail, or the drivers are still unpublished when the shared steps are done. Then step 2 and step 5 of B.
+
+### A rival to A, found on 2027-01-01
+
+The [survey of the market](../alternatives/index.md) found that **Docker Sandboxes** brings Docker inside, open internet and Claude's login kept outside, for the price of closed source, a sign-in and no rules by path. Recommended, not decided: the same kind of PoC (ASM-113 to ASM-115) before the choice between A and B.
+
+**MicroVMs as the runtime below B**, and OpenShell's MicroVM driver for A, are weighed in [microvm](../microvm/options.md): B stays on Sysbox, and A with that driver is not ready.
 
 ## Option B, the fallback
 
@@ -163,7 +180,7 @@ stronger wall.
 <a id="assumptions-for-a-poc"></a>
 ## Assumptions for a PoC
 
-**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. Before building, not before deciding: ASM-99, GitHub tokens minted by the gateway ([13](findings/13-container-layout.md#github-tokens-g1-to-g5)). [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
+**For A, still to be shown**, in deciding order: ASM-79 and ASM-47 (or ASM-75), each for want of a token; **ASM-83** and **ASM-84**, new. Before building, not before deciding: ASM-99, GitHub tokens minted by the gateway ([13](findings/13-container-layout.md#github-tokens-g1-to-g5)). **For the design of 2027-01-01:** ASM-104, 110, 107, 111, 109, 108 and 112, in that order, and ASM-106 only if Sysbox is kept ([15](findings/15-levels.md#poc)). [Above](#still-to-be-shown-smallest-step-first). **Done:** ASM-71, ASM-72, ASM-73 and ASM-82, all `doable`.
 
 **For both options:**
 

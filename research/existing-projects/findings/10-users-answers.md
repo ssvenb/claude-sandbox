@@ -4,6 +4,7 @@
 
 Of 2026-12-30. Builds on [06](06-broker.md) to [09](09-restarts.md). OpenShell at v0.1.14, the points on open internet at v0.1.15 too; our side at `ada5fc3d`. Names in brackets are
 rows of [sources.md](../sources.md). Verdicts are **inference** unless a source is named. Nothing was run.
+Later answers, of 2027-01-01, are on [alternatives' page](../../alternatives/findings/08-users-answers.md): NetBird, AnyConnect and the other agents are not mandatory, closed source is fine.
 
 ## The answers
 
@@ -79,6 +80,8 @@ unread. That removes the largest risk of option B, programs that break under ins
 | Rules by method and path, a credential from our services | has both (CPX-01, CPX-03) | has both; the token by file |
 | To write | `CONNECT`, a certificate authority with certificates for the few hosts, passing through | A container and its rules for each run, the authority too |
 | New dependence | none (`cryptography` is in use already) | a young program |
+
+**Corrected on 2027-01-01:** `iron-proxy` opens TLS for every host or for none, so as the fallback (ASM-50) it would read all of a run's traffic. [agentgateway](../../alternatives/findings/04-parts.md) can open chosen hosts alone: **ASM-117**, tried the same day: [`inconclusive`](../../../lab/077-gateway-egress/README.md), as all held but a prompt answered by Claude's real API, which was not tried.
 
 **Recommendation: extend ours.** This **reverses** the earlier order. What spoke for `iron-proxy` was egress control for each run, which is no longer wanted. **ASM-76** tests ours; if it fails,
 `iron-proxy` for each run (ASM-50).

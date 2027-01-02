@@ -1,0 +1,26 @@
+# Hosts inside two VPNs, told apart by name; both are 10.50.0.10 there. Only session a may.
+config:
+  customFunctions: |
+    isA() { source.address == "@NET@.1.10" }
+gateways:
+  tcp: {port: 3001, frontendPolicies: {connect: {mode: route}}}    # CONNECT name:port
+  pg-a:                                                            # for a client without a proxy setting: a port for each target
+    port: 15432
+    protocol: TCP
+    frontendPolicies: {networkAuthorization: {rules: [{allow: isA()}]}}
+routes:
+- name: vpn-a
+  gateways: tcp
+  hostnames: ["host.vpn-a"]
+  matches: [{method: CONNECT}]
+  policies: {authorization: {rules: [{allow: 'isA() && request.uri.endsWith(":22")'}, {allow: 'isA() && request.uri.endsWith(":5432")'}]}}
+  backends: [{dynamic: {target: '"10.50.0.10:" + request.uri.split(":")[1]'}, policies: {backendTunnel: {proxy: {host: "vpn-a:3128"}, mode: connect}}}]
+- name: vpn-b
+  gateways: tcp
+  hostnames: ["host.vpn-b"]
+  matches: [{method: CONNECT}]
+  policies: {authorization: {rules: [{allow: isA()}]}}
+  backends: [{dynamic: {target: '"10.50.0.10:" + request.uri.split(":")[1]'}, policies: {backendTunnel: {proxy: {host: "vpn-b:3128"}, mode: connect}}}]
+tcpRoutes:
+- gateways: pg-a
+  backends: [{host: "10.50.0.10:5432", policies: {backendTunnel: {proxy: {host: "vpn-a:3128"}, mode: connect}}}]

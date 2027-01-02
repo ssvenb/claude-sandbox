@@ -35,6 +35,7 @@ relays SSH to it and deletes it; the agent has the actions `gcp_up`, `gcp_status
 ## The VM's end
 
 - **VM-64** When `gcp_down` is asked for or the session ends, the sidecar shall have Google accept the VM's deletion before it ends itself, and not wait until the VM is gone.
-- **VM-79** When no SSH connection to the VM has been open for 15 minutes, the sidecar shall delete the VM and end, whatever runs in it, and the description of `gcp_up` shall tell the agent so.
+- **VM-79** When no SSH connection to the VM has been open for 15 minutes, the sidecar shall delete the VM and end, whatever runs in it.
 - **VM-82** Google shall delete each VM with its disk 5 hours after it started, whatever happens to the host, and the sidecar shall end within 60 s after that.
+- **VM-129** The gcp-vm plugin's briefing and the answer of `gcp_up` shall tell the agent that the VM and its disk are deleted 15 minutes after the last SSH connection to it was closed, that a process left running in it does not count, so that a long job needs a connection that stays open, and that it is deleted in any case 5 hours after its start.
 - **VM-83** When the sidecar starts, it shall delete a VM of the run that an earlier sidecar left behind.

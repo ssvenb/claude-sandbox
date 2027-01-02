@@ -63,6 +63,7 @@ services is in [drivers/web](../../drivers/web/spec/REQUIREMENTS.md).
 - **WEB-54** Each settings form shall have a **JSON** view, in which the user can edit all of it as text.
 - **WEB-55** If a save is refused, then the form shall show at each setting at fault what is wrong with it, and keep what the user has entered.
 - **WEB-67** If a project to be deleted has sessions, or a project group, a role, a profile or an authentication is named by another setting, then the web UI shall not delete it and name these.
+- **WEB-355** When the user deletes a project that has data (DM-01), the web UI shall first say that the data goes too and how large it is, and delete nothing unless the user confirms it.
 - **WEB-187** A role's form shall offer for each project group the models and the efforts that the group's agent lists (AGT-74); if the list cannot be had, then it shall say why and leave the saved choice as it is.
 - **AUTH-07** For a setting that names an authentication, the form shall offer the names of those whose type the setting takes.
 - **AUTH-21** For a field of an authentication that is a file, the form shall take an upload and show whether there is one, its size and when it was put there.

@@ -50,6 +50,7 @@ A plugin, the agent and the project's settings each declare what goes into a run
 
 - **MIR-01** The sessions service shall give each run a volume of its own at `/workspace`, empty at the run's first start, and keep it until the run is deleted for good.
 - **DM-01** Where the project's settings say `data`, the sessions service shall mount the project's data, one volume for all its runs, at `/data`, read-only where they say so.
+- **DM-06** When a project is deleted, the sessions service shall remove the project's data with it.
 - **DM-05** The README and the setting's description shall say that an agent finds in `/data` whatever the agent of an earlier run of the project left there.
 - **AGS-02** The sessions service shall give each run a volume of its own for the agent's home, and keep it until the run is deleted for good.
 

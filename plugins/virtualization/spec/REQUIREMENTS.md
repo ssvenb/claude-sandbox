@@ -29,4 +29,5 @@ ends with it; the agent has the actions `kvm_start`, `kvm_stop` and `kvm_status`
 ## The VM's end
 
 - **VIRT-28** When `kvm_stop` is asked for or the session ends, the VM shall be gone within 30 s, its disk and its copy of an image with it.
-- **VIRT-42** When no SSH connection to the VM has been open for `idleMinutes`, the sidecar shall end the VM and itself, whatever runs in it, and the description of `kvm_start` shall tell the agent so.
+- **VIRT-42** When no SSH connection to the VM has been open for `idleMinutes`, the sidecar shall end the VM and itself, whatever runs in it.
+- **VIRT-44** The virtualization plugin's briefing and the answer of `kvm_start` shall tell the agent after how many minutes without an open SSH connection the VM and its disk are gone, by the `idleMinutes` of this machine, or that it is never where that is 0, and that a process left running in it does not count, so that a long job needs a connection that stays open.

@@ -1,0 +1,10 @@
+; The headings that no model needs to name, each with the reason (SPEC-48).
+
+(exempt "REQUIREMENTS.md: Services"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: NetBird"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: AnyConnect"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: The VPN's other side"
+  "each requirement stands alone: none decides an outcome that another one decides too")

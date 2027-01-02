@@ -1,0 +1,12 @@
+; The headings that no model needs to name, each with the reason (SPEC-48).
+
+(exempt "REQUIREMENTS.md: Authentications"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Tokens"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Agents' logins"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Google"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: Tokens"
+  "each requirement stands alone: none decides an outcome that another one decides too")

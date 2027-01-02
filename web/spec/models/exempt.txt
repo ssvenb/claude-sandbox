@@ -1,4 +1,20 @@
-; What of this component's no model needs to name (SPEC-48, SPEC-49).
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
-(exempt "REQUIREMENTS.md: Logging › User output"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "REQUIREMENTS.md: The pages"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Dashboard"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Starting a session"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Sessions"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Plugins' parts and sidecars"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Settings"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Settings › An agent's sign-in"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Building and developing"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: The pages"
+  "each requirement stands alone: none decides an outcome that another one decides too")

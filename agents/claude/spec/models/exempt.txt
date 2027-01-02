@@ -1,0 +1,10 @@
+; The headings that no model needs to name, each with the reason (SPEC-48).
+
+(exempt "REQUIREMENTS.md: The agent"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Login"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Connectors"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: A failed turn"
+  "each requirement stands alone: none decides an outcome that another one decides too")

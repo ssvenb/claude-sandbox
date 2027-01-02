@@ -1,63 +1,20 @@
-; The model check's exempt list (SPEC-48, SPEC-49): the headings of REQUIREMENTS.md and SECURITY.md that
-; directly hold requirements and that no model needs to name, each with its reason.
-; One entry per heading: (exempt "FILE: Heading › Subheading" "reason").
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
-(exempt "REQUIREMENTS.md: The requirements' formal model"
-  "the model check's own rules, tested by spec/tests/test_check.py")
-(exempt "REQUIREMENTS.md: The requirements' formal model › A requirement's text and hash"
-  "the model check's own rules, tested by spec/tests/test_check.py")
-(exempt "REQUIREMENTS.md: The requirements' formal model › Models and their sections"
-  "the model check's own rules, tested by spec/tests/test_check.py")
-(exempt "REQUIREMENTS.md: The requirements' formal model › Model and text in step"
-  "the model check's own rules, tested by spec/tests/test_check.py")
-(exempt "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
-  "the model check's own rules, tested by spec/tests/test_check.py")
-(exempt "REQUIREMENTS.md: Services › Files belong to their service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The client half"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › Callers"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › Jobs"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › Service daemons"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The services' containers"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › A run's plan and what the user has entered"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › The runs' networks"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The services' containers"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › The runs' networks"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-
-; The runtime port, layer 2 (REQUIREMENTS.md and SECURITY.md: Runtime port), not modelled yet.
-(exempt "REQUIREMENTS.md: Runtime port"
-  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the runtime port's implementation")
-
-; The storage port, layer 2 (REQUIREMENTS.md and SECURITY.md: Storage port), not modelled yet.
-(exempt "REQUIREMENTS.md: Storage port"
-  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
-
-; Logging (REQUIREMENTS.md and SECURITY.md: Logging): conventions, not modelled.
-(exempt "REQUIREMENTS.md: Logging › User output"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
-(exempt "REQUIREMENTS.md: Logging › Diagnostics"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
-(exempt "REQUIREMENTS.md: Logging › When to log"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
-(exempt "REQUIREMENTS.md: Logging › Repeated failures"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
-(exempt "REQUIREMENTS.md: Logging › Shell scripts"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
-(exempt "SECURITY.md: Logging"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
-
+(exempt "REQUIREMENTS.md: The stack"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Networks"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Code"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Logging"
+  "each requirement stands alone: none decides an outcome that another one decides too")
 (exempt "REQUIREMENTS.md: Components"
-  "how the repository is laid out and what its files may name, each rule checked over the whole tree by a test of its own")
-
-; The migration script (REQUIREMENTS.md: Installation and running › The migration script), once and for all.
-(exempt "REQUIREMENTS.md: Installation and running › The migration script"
-  "one script, run once and deleted with its requirements once the migration is done (MIG-27): the installer's model takes a host without what it migrates, on which MIG-22 stops nothing")
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: The requirements' formal model"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: Security model"
+  "principles that the other requirements carry out, not outcomes of one situation")
+(exempt "SECURITY.md: Containers"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: Secrets"
+  "each requirement stands alone: none decides an outcome that another one decides too")

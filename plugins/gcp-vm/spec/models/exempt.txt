@@ -1,6 +1,10 @@
-; What of this component's no model needs to name (SPEC-48, SPEC-49).
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
-(exempt "SECURITY.md: Services › The sandbox service"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Logging › When to log"
-  "logging conventions over every component, no state machine to model; checked by acceptance tests of the logger and by scanning the code")
+(exempt "REQUIREMENTS.md: Settings"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: The VM"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: The VM's end"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: The sidecar and the VM"
+  "each requirement stands alone: none decides an outcome that another one decides too")

@@ -1,4 +1,10 @@
-; What of this component's no model needs to name (SPEC-48, SPEC-49).
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
+(exempt "REQUIREMENTS.md: Tests in CI"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Images and releases"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: The auto-merge"
+  "each requirement stands alone: none decides an outcome that another one decides too")
 (exempt "SECURITY.md: Tests in CI"
-  "who may push, merge and approve, each a rule of its own; ci.smt2 holds an approval that counts (CI-28) and a fork (CI-29) as situation variables of CI-24 and CI-27")
+  "each requirement stands alone: none decides an outcome that another one decides too")

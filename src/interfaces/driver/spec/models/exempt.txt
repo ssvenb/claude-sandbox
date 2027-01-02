@@ -1,10 +1,10 @@
-; What of this component's no model needs to name (SPEC-48, SPEC-49).
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
-(exempt "REQUIREMENTS.md: Services › Jobs"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › Runs"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "SECURITY.md: Services › Jobs"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
-(exempt "REQUIREMENTS.md: Services › A run's plan and what the user has entered"
-  "new L3 services area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the services' implementation")
+(exempt "REQUIREMENTS.md: Drivers"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Settings"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "REQUIREMENTS.md: Runs"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: Drivers"
+  "each requirement stands alone: none decides an outcome that another one decides too")

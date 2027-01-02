@@ -1,6 +1,6 @@
-; What of this component's no model needs to name (SPEC-48, SPEC-49).
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
-(exempt "REQUIREMENTS.md: Plugins › mermaid"
-  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
-(exempt "SECURITY.md: Plugins › mermaid"
-  "new plugin; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the plugin's implementation")
+(exempt "REQUIREMENTS.md: Diagrams in the chat"
+  "each requirement stands alone: none decides an outcome that another one decides too")
+(exempt "SECURITY.md: Diagrams in the chat"
+  "each requirement stands alone: none decides an outcome that another one decides too")

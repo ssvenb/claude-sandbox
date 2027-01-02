@@ -12,7 +12,7 @@ Three kinds of network:
 |---|---|
 | **trusted**, one | the gateway, the services, the job executors, the runs' containers, the sidecars for the gateway |
 | **cable**, one for each driver and each container that runs the agent's code | that container and the gateway |
-| **static**, fixed in the compose file | two neighbours of the way from the browser to the web UI server; the gateway is on none |
+| **static**, fixed in the compose file | two ends each: oauth-proxy and nginx, nginx and UI web server, nginx and web UI's driver; the gateway is on none |
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
@@ -20,12 +20,13 @@ flowchart LR
   BR["<b>Browser</b>"]
   subgraph OPEN["Open to the internet"]
     OA["<b>oauth-proxy</b>,<br/>if configured"]
-    WS["<b>Web server</b><br/>the pages"]
+    NG["<b>nginx</b><br/>splits by path<br/>and name"]
+    WS["<b>UI web server</b><br/>static files alone"]
   end
   subgraph DRV["Drivers"]
-    WD["<b>Web UI server</b><br/>API, demos, editors"]
-    OR["<b>Orchestration</b>"]
     SW["<b>Sweep</b>"]
+    OR["<b>Orchestration</b>"]
+    WD["<b>Web driver</b><br/>API, demos, editors"]
   end
   subgraph RUN["Untrusted: the agent's code, for each run"]
     AG["<b>Agent's container</b><br/>Sysbox, sudo, Docker inside"]
@@ -45,11 +46,12 @@ flowchart LR
   HO["<b>run.sh</b>,<br/>on the host"]
 
   BR -- "published port" --> OA
-  OA -- "static" --> WS
-  WS -- "static" --> WD
-  WD -- "cable" --- GW
-  OR -- "cable" --- GW
+  OA -- "static" --> NG
+  NG -- "static" --> WS
+  NG -- "static" --> WD
   SW -- "cable" --- GW
+  OR -- "cable" --- GW
+  WD -- "cable" --- GW
   AG -- "cable" --- GW
   SU -- "cable" --- GW
   SA -- "cable" --- GW
@@ -71,14 +73,14 @@ flowchart LR
   classDef out fill:#ffffff,stroke:#718096,color:#1a202c
   class GW,SES,ACT,TOK,VIE,BK,HO core
   class EX,RC,VPN run
-  class OA,WS,AG,SU,SA bad
+  class OA,NG,WS,AG,SU,SA bad
   class WD,OR,SW ext
   class BR,UP,DK,PN out
 ```
 
 | | |
 |---|---|
-| Without a sign-in | there is no oauth-proxy, and the web server has the published port |
+| Without a sign-in | there is no oauth-proxy, and nginx has the published port |
 | The internet | the trusted network leads out; the agent's container, and a sidecar that asks for it, have an outbound network of their own, outside the policy |
 | State | each service's in the stack's volume, by the storage port |
 
@@ -193,9 +195,9 @@ That a cable says who calls **rests on an experiment still to be made**; if it i
 
 | The browser asks for | Way |
 |---|---|
-| the pages | oauth-proxy, if configured → web server |
-| the API | oauth-proxy, if configured → web server → web UI server → gateway → service |
-| a demo, an editor | oauth-proxy, if configured → web server → web UI server → gateway → sidecar |
+| the pages | oauth-proxy, if configured → nginx → UI web server |
+| the API, called by the pages | oauth-proxy, if configured → nginx → web UI's driver → gateway → service |
+| a demo, an editor | oauth-proxy, if configured → nginx → web UI's driver → gateway → sidecar |
 
 ### The policy
 

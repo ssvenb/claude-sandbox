@@ -1,0 +1,25 @@
+=== 096 reuse, the client a plain container (2027-01-02T16:51:52Z, kernel 6.8.0-155-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+controls: y at private 200, y at shared 200, x at shared 200, x at private 404, y at the raw port 'ONLY-Y-RAW'
+
+--- y's rules taken out, its cable removed and its subnet given to z at once
+  y has a stream (13 lines so far) and a raw connection open
+  z has y's subnet and address; at private: 000, raw: ended: ConnectionRefusedError(111, 'Connection refused')
+  8 s later: at private: 000, raw: ended: ConnectionRefusedError(111, 'Connection refused')
+  packets with y's data that came to z: 0
+  y's data that the gateway sent, by interface: {'eth2': 17}
+  with z's own rules: at private 404, at shared 200
+
+--- the same, but 6 s between the rules and the cable (--drain-time-s is 5)
+  y has a stream (12 lines so far) and a raw connection open
+  z has y's subnet and address; at private: 000, raw: ended: ConnectionRefusedError(111, 'Connection refused')
+  8 s later: at private: 000, raw: ended: ConnectionRefusedError(111, 'Connection refused')
+  packets with y's data that came to z: 0
+  y's data that the gateway sent, by interface: {'eth2': 55}
+  with z's own rules: at private 404, at shared 200
+
+--- the control: y's rules left in place, its subnet given to z
+  y has a stream (12 lines so far) and a raw connection open
+  z has y's subnet and address; at private: 200, raw: 'ONLY-Y-RAW'
+  8 s later: at private: 200, raw: 'ONLY-Y-RAW'
+  packets with y's data that came to z: 2
+  y's data that the gateway sent, by interface: {'eth2': 10, '?': 1}

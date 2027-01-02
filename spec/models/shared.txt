@@ -1,77 +1,15 @@
 ; The headings of the root's REQUIREMENTS.md and SECURITY.md that directly hold requirements, each with why these concern more than one component (CMP-03).
-; One entry for each: (shared "FILE: Heading › Subheading" "reason").
 
-(shared "REQUIREMENTS.md: Installation and running › Host prerequisites"
-  "what the host needs is asked by the installers, the broker, the services and the plugins alike")
-(shared "REQUIREMENTS.md: Installation and running › install-host.sh"
-  "root's part of the host, which every component of the stack stands on")
-(shared "REQUIREMENTS.md: Installation and running › install.sh"
-  "it brings up the services and the drivers together")
-(shared "REQUIREMENTS.md: Installation and running › Drivers"
-  "what the installers do for any driver, by its manifest")
-(shared "REQUIREMENTS.md: Installation and running › Drivers › Systemd units"
-  "the units that there may be on the host at all")
-(shared "REQUIREMENTS.md: Installation and running › The migration script"
-  "what it moves over is the stack's, every service's and the installer's; the section goes with the script (MIG-27)")
-(shared "REQUIREMENTS.md: Installation and running › The host services' environment"
-  "the environment file is the drivers', the sweep's and the executor's alike")
-(shared "REQUIREMENTS.md: Installation and running › Docker's build cache"
-  "the cache of every image that is built on the machine")
-(shared "REQUIREMENTS.md: Configuration › Project file"
-  "export and import go through run.sh, the broker and the services that keep what is entered")
-(shared "REQUIREMENTS.md: Services › The client half"
-  "rules on the code of every layer, checked by tests/unit/test_architecture.py")
-(shared "REQUIREMENTS.md: Services › The services' containers"
-  "the stack: the installers, root's program and each container of it")
-(shared "REQUIREMENTS.md: Services › A run's plan and what the user has entered"
-  "a rule on all code of the sandbox's, and one that the installer keeps for the executor")
-(shared "REQUIREMENTS.md: Services › The runs' networks"
-  "which containers of the stack and of the runs meet on which network")
-(shared "REQUIREMENTS.md: Services › Files belong to their service"
-  "who may write which file, among all services, plugins and agents")
-(shared "REQUIREMENTS.md: Runtime port"
-  "a rule on the code of every layer: who may use the port and the broker")
-(shared "REQUIREMENTS.md: Storage port"
-  "a rule on the code of every layer: who may use the port and its files")
-(shared "REQUIREMENTS.md: Plugins › Enabling plugins"
-  "which plugins are switched on in which way")
-(shared "REQUIREMENTS.md: Logging › User output"
-  "every program of the sandbox's keeps to it")
-(shared "REQUIREMENTS.md: Logging › Diagnostics"
-  "every program of the sandbox's keeps to it")
-(shared "REQUIREMENTS.md: Logging › When to log"
-  "every program of the sandbox's keeps to it")
-(shared "REQUIREMENTS.md: Logging › Repeated failures"
-  "every program of the sandbox's keeps to it")
-(shared "REQUIREMENTS.md: Logging › Shell scripts"
-  "every shell script of the sandbox's keeps to it")
-(shared "REQUIREMENTS.md: Components"
-  "what holds of each component alike")
-(shared "REQUIREMENTS.md: The requirements' formal model › A requirement's text and hash"
-  "the model check reads every component's documents")
-(shared "REQUIREMENTS.md: The requirements' formal model › Models and their sections"
-  "the model check reads every component's models")
-(shared "REQUIREMENTS.md: The requirements' formal model › Model and text in step"
-  "the model check reads every component's models")
-(shared "REQUIREMENTS.md: The requirements' formal model › What the model check finds"
-  "the model check reads every component's models")
-(shared "SECURITY.md: Security model"
-  "the boundary that every component is held to")
-(shared "SECURITY.md: Installation and running › The host services' environment"
-  "the environment file is the drivers', the sweep's and the executor's alike")
-(shared "SECURITY.md: Installation and running › install-host.sh"
-  "root's part of the host")
-(shared "SECURITY.md: Authentications › The authentication file"
-  "an export goes through run.sh, the broker and two services; what is documented is of all that hold a token")
-(shared "SECURITY.md: Services › Service daemons"
-  "which of the stack's ports is published")
-(shared "SECURITY.md: Services › Callers"
-  "who holds which key and token, among the stack, the services and run.sh")
-(shared "SECURITY.md: Services › Jobs"
-  "where plugin and agent code may run, and what no driver is answered, of all services")
-(shared "SECURITY.md: Services › The services' containers"
-  "what each container of the stack and of a run may do and has mounted")
-(shared "SECURITY.md: Services › The runs' networks"
-  "who can reach what an agent, a demo or an editor listens on")
-(shared "SECURITY.md: Logging"
-  "what no program of the sandbox's writes into its diagnostics")
+(shared "REQUIREMENTS.md: Installation and running › install.sh" "it installs the broker, the services and the drivers together")
+(shared "REQUIREMENTS.md: Installation and running › Export and import" "it goes through the installer and the two services that keep what is entered")
+(shared "REQUIREMENTS.md: Installation and running › The migration script" "what it carries over is several services'")
+(shared "REQUIREMENTS.md: The stack" "every service and driver is a container of it")
+(shared "REQUIREMENTS.md: Networks" "which containers of all components meet on which network")
+(shared "REQUIREMENTS.md: Code" "rules on the code of every layer")
+(shared "REQUIREMENTS.md: Logging" "every program of the sandbox keeps to it")
+(shared "REQUIREMENTS.md: Components" "what holds of each component alike")
+(shared "REQUIREMENTS.md: The requirements' formal model" "the model check reads every component's documents")
+(shared "SECURITY.md: Security model" "the boundary that every component is held to")
+(shared "SECURITY.md: Who may reach what" "the gateway, the services and every caller")
+(shared "SECURITY.md: Containers" "what each container of any component may do")
+(shared "SECURITY.md: Secrets" "how every component handles them")

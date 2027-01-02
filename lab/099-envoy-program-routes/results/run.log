@@ -1,0 +1,26 @@
+=== 099 program routes (TCP passthrough via a VPN-stand-in sidecar) (2027-01-02T17:52:25Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+  names on the CLIENT side resolve to the gateway: 10.99.1.2 10.99.1.2 
+  the client cannot resolve the targets the VPN way (no vpn network): a direct dig has no route; only /etc/hosts points them at Envoy
+
+--- HTTPS to two hosts on 443 (Envoy routes by SNI, never decrypts)
+  https://web1.internal/ -> service=WEB1 path=/whoami
+  https://web2.internal/ -> service=WEB2 path=/whoami
+  TLS is end-to-end (cert CN matches, Envoy has no key): verify=0 http=200
+  wrong SNI for the cert (web1 cert on web2 name) is the client's own TLS check, not Envoy's
+
+--- psql to one host on 5432
+  pg_ok PostgreSQL 17.12 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+
+--- ssh to one host on 22
+  ssh_ok host=9e50514e6062
+
+--- while the sidecar is down, connections fail and none goes another way (GATE-12)
+  https://web1.internal/ -> 000 (exit some-fail if empty)refused
+  psql -> psql: error: connection to server at "db.internal" (10.99.1.2), port 5432 failed: server closed the connection unexpectedly
+  the client reaches the targets no other way (vpn net is only the sidecar's): direct to a target name still goes to Envoy, which has no upstream now
+  sidecar back: https://web1.internal/ -> 200
+done.
+the connection unexpectedly
+  the client reaches the targets no other way (vpn net is only the sidecar's): direct to a target name still goes to Envoy, which has no upstream now
+  sidecar back: https://web1.internal/ -> 200
+done.

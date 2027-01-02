@@ -1,0 +1,13 @@
+resources:
+- "@type": type.googleapis.com/envoy.config.cluster.v3.Cluster
+  name: shared
+  type: STRICT_DNS
+  load_assignment: {cluster_name: shared, endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: shared, port_value: 80}}}}]}]}
+- "@type": type.googleapis.com/envoy.config.cluster.v3.Cluster
+  name: private
+  type: STRICT_DNS
+  load_assignment: {cluster_name: private, endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: private, port_value: 80}}}}]}]}
+- "@type": type.googleapis.com/envoy.config.cluster.v3.Cluster
+  name: private-raw
+  type: STRICT_DNS
+  load_assignment: {cluster_name: private-raw, endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: private, port_value: 5432}}}}]}]}

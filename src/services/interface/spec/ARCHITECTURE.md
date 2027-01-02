@@ -1,39 +1,49 @@
 # Architecture of `src/services/interface`
 
-How `src/services/interface` is built. How the components stand together, and the rules, are in [the root's](../../../../spec/ARCHITECTURE.md).
+What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md). How the components stand together: [the root's](../../../../spec/ARCHITECTURE.md#layers).
 
 ## The service interface
 
-```
- caller (the driver interface · a run's job · a mint or provider job · a polling job ·
-         a process a plugin starts · a page command or server of a plugin · a job executor · a session's
-         holder · a run's agent container · a container beside it)
-   │  the service client (src/interfaces/service, layer 4: standard library only; on the host and in the
-   │  images), each service's typed wrappers on the service interface's client half
-   ▼  TLS 1.3 over TCP, its key made from the caller's token; inside it one JSON line a request
- {"v":2,"op":"put","args":{"name":"vm-key","data":"…"}}
-   → {"ok":…}  |  {"error":{"kind":"refused","message":"plugin:some-plugin@<run> may not call forget_run"}}
-   stream:  {"ok":<snapshot>}  {"event":…}…  {"end":true}            tunnel:  {"ok":…}, then bytes both ways
-   ▼
- server half (src/services/interface/server, layer 3): every service daemon is built on it
-   ├─ its port, on its container's networks · the handshake · hello · ping · ops typed, args validated before the op runs
-   ├─ errors: bad_request · unknown_op · refused · not_found · conflict · too_large · timeout · failed
-   ├─ callers: the identity whose key the connection was made with (HMAC under the user's service key), whatever
-   │  network it comes over; each op declares its callers, a refusal names caller and op
-   ├─ runs: open_run (id, environment, what the service needs) · hold_run (a stream) · close_run · forget_run;
-   │  a run's state goes when it closes or no connection has held it for 8 to 10 s; taken back on restart, where one
-   │  holds it again within 30 s
-   ├─ its state: a namespace of the storage port, its open runs' records among it (SVC-37) · what a run's
-   │  containers get from it: secrets and volumes of the runtime port
-   └─ jobs: a service hands each to the executor connected to it (a stream op of the executor's), and gets back what
-      it printed and how it ended; it starts no plugin or agent code itself
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  callers["callers: drivers, a run's process, jobs,<br/>plugins' processes, executors, holders, containers"] --> client["service client<br/>src/interfaces/service"]
+  client -- "TLS 1.3 over TCP" --> server["server half, server/<br/>port · handshake · hello · ping<br/>ops, their args and callers · errors"]
+  server --> runs["runs: open, held, closed"]
+  server --> jobs["jobs, for the executors<br/>connected to it"]
+  server --> ops["the service's own ops"]
 ```
 
-**Finding a service.** The entry for its name in `CLAUDE_SANDBOX_SERVICES` (`sandbox=127.0.0.1:17810,poll=…`), else `127.0.0.1` and
-its manifest's `port`. There is no discovery service: the names are few and fixed. On the host the default is right for run.sh, since the
-sandbox service's port is published there, and no other service's is; in a container the sandbox sets the variable to the services' names
-(`sandbox=sandbox:17810,…`), which Docker's DNS answers on each of the container's networks. The variable is for callers alone: a daemon listens at its
-manifest's port on every address of its own container, since a name leads to one network of it (SVC-12, SVC-71). run.sh takes the variable from its shell (INST-92).
+```mermaid
+sequenceDiagram
+  participant C as caller
+  participant S as service
+  C->>S: handshake, its key made from its token (10 s, SEC-98, SEC-102)
+  C->>S: hello
+  S-->>C: {service, v, ops: each one's args, stream or tunnel, callers}
+  C->>S: {"v":2, "op", "args"}
+  alt an answer
+    S-->>C: {"ok"} or {"error": {kind, message}}
+  else a stream
+    S-->>C: {"ok": snapshot}, {"event"}…, {"end": true}
+  else a tunnel
+    S-->>C: {"ok"}, then bytes both ways
+  end
+```
+
+| Error kinds |
+|---|
+| `bad_request` · `unknown_op` · `refused` · `not_found` · `conflict` · `too_large` · `timeout` · `failed` |
+
+### Finding a service
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  n["a service's name"] --> q{"in CLAUDE_SANDBOX_SERVICES?"}
+  q -- "yes" --> a["that address: sandbox=sandbox:17810,…"]
+  q -- "no" --> b["127.0.0.1 and its manifest's port"]
+```
 
 | Service | `port` | | Service | `port` |
 |---|---|---|---|---|
@@ -42,16 +52,10 @@ manifest's port on every address of its own container, since a name leads to one
 | `credentials` | 17812 | | `poll` | 17816 |
 | `plugin-data` | 17813 | | | |
 
-This name is `name` in the service's `service.json` (SVC-02); what is called after the service is made from it: its key in the compose file and `claude-sandbox-<name>` in
-the journal (STK-11).
-
-**A connection** begins with the handshake, then `hello`. The answer is `{service, v, ops}`: `ops` gives each op's `args`
-(each with its `type` and whether it is `required`), whether it is a `stream` or a `tunnel`, and its `callers`. One that has not done its handshake 10 s after it was opened is
-ended, by either side, however it spends them (SEC-98, SEC-102); one that has is never ended for being idle.
-
 <a id="the-handshake"></a>
-**The handshake.** TLS 1.3 with an external pre-shared key and an ephemeral key exchange (`psk_dhe_ke`), which Python's `ssl` has
-from 3.13 on (`set_psk_client_callback`, `set_psk_server_callback`), so there is no certificate, no file and no dependency:
+### The handshake
+
+TLS 1.3 with an external pre-shared key and an ephemeral exchange (`psk_dhe_ke`), no certificate:
 
 | | |
 |---|---|
@@ -59,19 +63,24 @@ from 3.13 on (`set_psk_client_callback`, `set_psk_server_callback`), so there is
 | the key | HMAC-SHA256, keyed with the 64 hex digits that end the identity's token (as text), of the service's name: its 32 raw bytes, not their hex digits. The service works it out from its service key; a client from its token. Another service's key is another key, so a connection passed on to the wrong service fails |
 | both halves | TLS 1.3 alone. The client takes no certificate: it asks for one to be verified (`CERT_REQUIRED`) and trusts no authority. Without that, a server with any certificate and no key is accepted: tried, and it was sent the request |
 
-A request is `{"v":2,"op","args"}` and nothing else: a `token` in it is a field like any other the wire does not have, and is refused
-as `bad_request` (SVC-19). A run's containers call as everyone does, with the handshake: no
-service has a unix socket (SVC-12), and what a container sends to a route goes through a tunnel (SVC-87).
+### Runs
 
-It replaces stage 3's `proof` over a nonce, which could be passed on: whoever took a service's port while the service restarted handed a
-client's `hello` to the real one, its proof back, and was sent the token. Two smaller changes were weighed. Binding the proof to
-the connection's addresses stops that relay, but the token still crosses: on a bridge network, a container beside the client with no
-more than Docker's default capabilities drew the traffic to itself and read the token of each connection. It also fails where an address is
-translated: the services' published ports show a daemon the network's gateway in place of the client, and so would
-another runtime's service address. Signing each request instead of sending the token keeps the token, but leaves the
-requests readable, and `open_run` carries the run's secrets.
-
-**Runs.** Every service has these four ops, the driver's alone (the polling service keeps no run, so the driver opens none on it):
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  START(( ))
+  Open(["<b>Open</b><br/>hold_run, a connection<br/>as long as the run"])
+  Unheld(["<b>Unheld</b>"])
+  Closed(["<b>Closed</b>"])
+  END_(("gone"))
+  START -- "open_run" --> Open
+  Open -- "the last connection is<br/>gone, or the service<br/>restarted" --> Unheld
+  Unheld -- "held again in time" --> Open
+  Unheld -- "after 8 to 10 s<br/>(SVC-34), after a<br/>restart 30 s on the<br/>sandbox service and 90 s<br/>elsewhere (SVC-37)" --> Closed
+  Open -- "close_run" --> Closed
+  Closed -- "resumed" --> Open
+  Closed -- "forget_run" --> END_
+```
 
 | Op | Takes → answers |
 |---|---|
@@ -80,7 +89,9 @@ requests readable, and `open_run` carries the run's secrets.
 | `close_run` | `run`, `why?` (the run's start was abandoned, and why: logged once, LOG-18) → nothing |
 | `forget_run` | `run` → nothing; the agent service's: a list of what failed, `<agent>: <why>` each (AGS-12) |
 
-The other ops of the services that have no table of their own here:
+### The services' other ops
+
+Those with no table of their own elsewhere:
 
 | Service | Op, its callers | Takes → answers |
 |---|---|---|
@@ -103,11 +114,14 @@ The other ops of the services that have no table of their own here:
 | | `agent_home`, `agent_home_put`, `agent_home_remove`, `agent_home_prune`, the run's agent | nothing → the volume's name; `path`, `data`; `path`; `keep` → nothing (AGS-02..AGS-04) |
 
 <a id="callers-and-their-tokens"></a>
-**Callers and their tokens.** A token is the caller's identity, a `.`, and the HMAC-SHA256 of the identity under the user's
-service key, which root's program makes and keeps ([the stack's secrets](../../../../spec/ARCHITECTURE.md#the-stacks-secrets), SVC-29).
+### Callers and their tokens
 
-An op declares its callers by the names in the second column; `poll` is any plugin's or agent's code without a run, a polling
-job or not.
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  key["service key, root's (SVC-29)"] -- "HMAC-SHA256<br/>of the identity" --> token["token: &lt;identity&gt;.&lt;hmac&gt;"]
+  token -- "HMAC-SHA256<br/>of the service's name" --> psk["the connection's key"]
+```
 
 | Identity | Caller | Who | Gets its token |
 |---|---|---|---|
@@ -120,12 +134,12 @@ job or not.
 | `container@<run>` | `container` | a run's agent container | from the sandbox service, a secret at `/run/claude-sandbox/token` (SBX-36) |
 | `sibling@<run>` | `sibling` | a container beside it that takes routes | the same |
 
-**What a caller sees.** A service that is not there: tried for 10 s, then an error naming it, its address and where its state and diagnostics are
-(SVC-08). One that goes before it answers: the kind `failed`, saying the op may have been carried out, and no second try
-(SVC-80). One that takes too long: `timeout` (SVC-81). What lasts (a run's hold, an executor, a holder, a driver's
-stream) connects again every second. That the other end is gone without a word must be
-noticed within 10 s on three kinds of connection: a run's hold, an executor's and a holder's (SVC-79). A tunnel must not go by that: its client may leave what it is sent unread for as long as it likes. One setting (`TCP_USER_TIMEOUT`) for every
-connection once cut a tunnel whose client had paused, so a connection that becomes a tunnel gives it up; keepalive stays on.
+### What a caller sees
 
-The wire is language-neutral (JSON values alone, ops described by `hello`), so a service or a client may be
-written in another language without changing its callers.
+| The service | The caller gets |
+|---|---|
+| is not there | an error naming it, its address and where its state and diagnostics are, after 10 s (SVC-08) |
+| goes before it answers | `failed`: the op may have been carried out; no second try (SVC-80) |
+| takes too long | `timeout` (SVC-81) |
+| goes under a hold, an executor, a holder or a driver's stream | connects again every second |
+| is gone without a word | noticed within 10 s by a hold, an executor and a holder (SVC-79); never applied to a tunnel |

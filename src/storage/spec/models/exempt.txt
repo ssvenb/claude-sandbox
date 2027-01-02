@@ -1,6 +1,4 @@
-; What of this component's no model needs to name (SPEC-48, SPEC-49).
+; The headings that no model needs to name, each with the reason (SPEC-48).
 
-(exempt "REQUIREMENTS.md: Storage port"
-  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
 (exempt "SECURITY.md: Storage port"
-  "new layer-2 area; a model needs a test in spec/tests/, which the requirements engineer may not add — to be modelled with the storage port's implementation")
+  "each requirement stands alone: none decides an outcome that another one decides too")

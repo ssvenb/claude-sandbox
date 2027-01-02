@@ -1,0 +1,58 @@
+=== 098 secret routes (2027-01-02T17:20:38Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+
+--- the happy path, and what the upstream saw
+  GET /v1/data: http 200
+  upstream saw: {"t": 1798910440.974, "method": "GET", "path": "/v1/data", "host": "api.internal", "authorization": "Bearer S3CR3T-1798910438", "x-api-key": null, "x-secret": null, "x-caller": null}
+
+--- the client's own Authorization and Host do not get through (GATE-09)
+  upstream Authorization == the route secret: True (client token gone: True ); host= api.internal ; client X-Secret reached upstream: False
+
+--- methods and paths outside the lists give 403 (UPX-16)
+  GET /v1/data -> 200
+  POST /v1/data -> 200
+  PUT /v1/data -> 403
+  DELETE /v1/data -> 403
+  GET /v1/items -> 200
+  GET /v1/secret -> 403
+  GET /other -> 403
+
+--- '.', '..', '//' and escaped slashes cannot get around the paths (UPX-19)
+  /v1/items/../data -> 200
+  /v1/data/../../v1/secret -> 403
+  /v1//data -> 200
+  /v1/./secret -> 403
+  /v1/secret/..%2f..%2fdata -> 400
+  /v1%2Fdata -> 400
+  /v1/data%2f..%2f..%2fsecret -> 400
+
+--- no valid secret gives 503 (UPX-34), and a happy request in between is 200
+  with no secret: GET /v1/data -> 503 (expect 503); a denied path -> 503 (expect 503)
+  secret back: GET /v1/data -> 200
+
+--- an upstream redirect is handed back as it is, not followed (UPX-21)
+  GET /redirect... wait, not in allowPaths; add it
+  GET /redirect -> code 302 location https://other.invalid/next
+
+--- checked TLS: an upstream whose certificate our CA did not sign is refused
+  GET /v1/data to the bad-cert upstream -> 503 (expect 503, TLS refused)
+  bad-cert Envoy's reason: 
+
+--- all of it also works through an outbound HTTP proxy (the gateway in proxy-form)
+  proxy-form GET /v1/data -> 200
+  proxy-form PUT /v1/data -> 403 (expect 403)
+  proxy-form traversal /v1/items/../secret -> 403 (expect 403)
+
+--- the secret is replaced during a streamed answer, without ending it (CPX-11 + AUTH-48)
+  stream lines: 8 before the rotation, 19 just after, 27 later (growing, unbroken = not ended)
+  a fresh request after the rotation carries the NEW secret: True
+
+--- the secret is in no answer to the client and in no log
+  no client answer (body, headers or stream) carried either secret
+  Envoy's log (128 lines) carries neither secret
+done.
+NEW secret: True
+
+--- the secret is in no answer to the client and in no log
+  no client answer (body, headers or stream) carried either secret
+  Envoy's log (128 lines) carries neither secret
+done.

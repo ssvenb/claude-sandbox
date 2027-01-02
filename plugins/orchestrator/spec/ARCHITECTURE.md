@@ -1,9 +1,15 @@
 # Architecture of `plugins/orchestrator`
 
-How `plugins/orchestrator` is built. How the components stand together, and the rules, are in [the root's](../../../spec/ARCHITECTURE.md).
+What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md). How the components stand together: [the root's](../../../spec/ARCHITECTURE.md#layers).
 
-## Feature mechanics
+## The orchestrator's tools
 
-| Feature | Where |
-|---|---|
-| Orchestrator tools | `plugins/orchestrator/bin/orchestrator-mcp` → `src/services/delegation` → `drivers/orchestrator`, which does what they ask (ORC-295); served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223) |
+Served only where the run has `ORCHESTRATES=1` (ORC-222, ORC-223):
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  agent["agent"] --> mcp["bin/orchestrator-mcp,<br/>in its container"]
+  mcp --> svc["delegation service:<br/>passes it on"]
+  svc --> drv["orchestrator driver:<br/>does it (ORC-295)"]
+```

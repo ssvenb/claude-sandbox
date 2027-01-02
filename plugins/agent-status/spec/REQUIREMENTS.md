@@ -1,14 +1,9 @@
 # Requirements of `plugins/agent-status`
 
-What `plugins/agent-status` shall do. What holds of more than one component is in [the root's requirements](../../../spec/REQUIREMENTS.md).
+What the agent-status plugin shall do. What holds of every plugin is in [the plugin interface's requirements](../../../src/interfaces/plugin/spec/REQUIREMENTS.md).
 
-## Plugins
+## Telling of a session's status
 
-### agent-status
-
-- **AST-01** The agent-status plugin shall run only for an agent whose manifest has the feature `settings-hooks`, which the plugin names as its `requiredAgent` (PLG-08).
-- **AST-02** Where the agent-status plugin is enabled, it shall tell the terminal `run.sh` runs in the agent's status as the iTerm2/WezTerm user variable `agent_status`: `working` once a prompt or a tool call other than a question starts, `question` while a question (`AskUserQuestion`, `ExitPlanMode`) or a permission prompt waits on the user, `idle` once the agent stops.
-- **AST-06** If the agent-status plugin cannot tell the terminal the agent's status (no terminal, a failed write), then it shall print nothing and leave the agent undisturbed.
-- **AST-03** Where `webhook` (a URL matching `https?://\S+`) is set, when a session the web UI runs turns idle (nothing left running in the background, as its dot shows) or waits on the user's answer, the agent-status plugin shall send the webhook a JSON POST with a link to the session, except for the idle its start-up ends in.
-- **AST-04** Where `webhookType` is `generic` (the default), the webhook body shall be `{text, content, project, run_id, status, url}`, its `status` `idle` or `question`, and its `text` and `content` naming the project, the RUN_ID and the status, with the link.
-- **AST-05** Where `webhookType` is `google-chat`, the webhook body shall be `{text}` alone.
+- **AST-07** The agent-status plugin shall declare the action `session.status` for drivers, which takes a session's project, run ID, status and address.
+- **AST-03** When that action is asked for with the status `idle` or `question` and the project's settings have a `webhook`, the agent-status plugin shall send it a JSON `POST` with the project, the run ID, the status and the address, in the form that `webhookType` names: `generic` or `google-chat`.
+- **AST-02** Where the agent's program can call a command on its events, the agent-status plugin shall tell the terminal that the session is attached to `working`, `question` or `idle` as its variable `agent_status`.

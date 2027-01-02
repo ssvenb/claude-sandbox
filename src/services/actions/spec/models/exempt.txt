@@ -1,0 +1,4 @@
+; The headings that no model needs to name, each with the reason (SPEC-48).
+
+(exempt "REQUIREMENTS.md: Actions"
+  "each requirement stands alone: none decides an outcome that another one decides too")

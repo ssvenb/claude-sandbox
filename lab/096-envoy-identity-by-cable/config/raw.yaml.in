@@ -1,0 +1,5 @@
+  - name: "@CALLER@"
+    filter_chain_match: {direct_source_prefix_ranges: [{address_prefix: @SUBNET@, prefix_len: 28}]}
+    filters:
+    - name: tcp
+      typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy, stat_prefix: "@CALLER@", cluster: private-raw}

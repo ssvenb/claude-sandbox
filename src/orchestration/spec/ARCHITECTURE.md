@@ -1,35 +1,28 @@
 # Architecture of `src/orchestration`
 
-How `src/orchestration` is built. How the components stand together, and the rules, are in [the root's](../../../spec/ARCHITECTURE.md).
+What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md). How the components stand together: [the root's](../../../spec/ARCHITECTURE.md#layers).
 
 ## The runtime port
 
-What the services ask of whatever runs the containers and builds the images (layer 2, `src/orchestration/host/runtime.py`,
-RTM-01..RTM-19). A caller names no backend. The port checks a request's fields, hands it to the adapter of its one
-backend, Docker, and answers in its own terms.
+RTM-01 to RTM-20, `host/runtime.py`:
 
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  svc["services"] --> port["runtime.py, the port:<br/>terms, checks, error kinds"]
+  port --> ad["docker.py, its Docker adapter"]
+  ad -- "broker.sock" --> broker["Docker broker"]
+  ad -- "without a broker (RTM-02)" --> own["your own docker,<br/>unix socket alone"]
+  broker --> docker[("Docker")]
+  own --> docker
 ```
- L3 services → L2 runtime.py (the port: terms, checks, error kinds)
-                 └─ docker.py (its Docker adapter: the port's terms ↔ the broker's operations)
-                      ├─ /run/claude-sandbox/broker.sock (only NAME) → L1 broker.py (root) → Docker
-                      └─ your own docker (unix socket only), where there is no broker
-```
 
-Which of the two is the service's own environment to say, never a run's (RTM-02): an `env` that comes with a request is no part of the choice.
-
-**A service without the broker.** In the stack the sandbox service alone has the broker's socket (SEC-111). The agent and the credentials service use volumes and secrets
-alone, which are the adapter's own files in the directories they have mounted, and need no Docker; an operation that does need it answers them `failed`. Two things follow:
-
-- **A home copy's last remains.** What a container wrote as another user the agent service cannot remove: that takes [a throwaway container](#removing-a-volume). So it removes what it can and says nothing of the rest, and the
-  sandbox service, which the driver tells next that the run is deleted (`SERVICES` has that order), removes the volume `home/<agent>/<RUN_ID>` with whatever is left (AGS-05, SBX-47). For that, and to
-  see whether a home copy it is asked to mount is there, it has `agent/homes/` mounted too.
-- **Another service's secret in a mount** (the run's credentials). Its directory is not in the sandbox service's container, so the adapter there hands the broker the place without looking or making it, and the
-  broker, which opens it on the host, refuses one that is missing. The credentials service makes the secret, empty, as the run opens (CRED-01).
-
-A **workload** is one program with its own root filesystem, started from an image: a container on Docker, a pod of one
-container on Kubernetes. It is named by its `name`; its `id` is the backend's own and opaque. There is no state between
-made and started, and none of the port's operations needs one. A **network** is a named group of workloads that reach each other
-by name, a **volume** named storage that outlives a workload, a **secret** a set of named values a workload reads as files.
+| Term | Means |
+|---|---|
+| workload | one program with its own root file system, started from an image; known by its `name`, its `id` the backend's own |
+| network | a named group of workloads that reach each other by name |
+| volume | named storage that outlives a workload |
+| secret | named values that a workload reads as files |
 
 | Operation | Takes → answers | On Docker (the broker) | On Kubernetes, later |
 |---|---|---|---|
@@ -65,32 +58,36 @@ by name, a **volume** named storage that outlives a workload, a **secret** a set
 | `cleanup` | gone by itself once it has ended; without it, kept with its exit status and output until it is removed (RTM-17) | `remove` |
 | `host_services` | the host's own services answer at `host.docker.internal` | `host_gateway` |
 
-**How a service uses it**: `Runtime(env)` is the port over the backend RTM-02 chooses, and `.ask(op, args)` carries out one operation. A stream
-operation answers an object that is iterated, gives each item as it comes and is ended by `.close()`, from any thread; an attachment's
-has `.send({…})` too. A watch whose backend goes away raises `failed`. `Runtime.over(backend, env)` is the port over the class
-`Adapter` of `src/orchestration/host/<backend>.py`: for the contract test alone (RTM-18), never for a service.
+| Use | |
+|---|---|
+| `Runtime(env)` | the port over the backend that RTM-02 chooses |
+| `.ask(op, args)` | one operation; fails with `refused`, `not_found` or `failed` (RTM-04) |
+| a stream's answer | iterated, ended by `.close()` from any thread; an attachment's has `.send({…})` |
+| `Runtime.over(backend, env)` | for the contract test alone (RTM-18) |
+
+| A service without the broker's socket | |
+|---|---|
+| agent, credentials | volumes and secrets alone, as files of the directories they have mounted; anything else is `failed` |
+| what another uid wrote in a home copy | left to the sandbox service, which is told next (AGS-05, SBX-47) |
+| a mount of another service's secret | handed on unseen; the broker refuses one that is missing (CRED-01) |
 
 <a id="what-an-attachment-gives"></a>
-**What an attachment gives** (RTM-16). Each output is counted on its own. A workload with a terminal has one output, `out`.
+### What an attachment gives
 
-- **`start`** has this one form, for a terminal too (`{"out": 4096}`), so that the port can check it without asking what the workload
-  is. A key left out is 0, and `start` left out is both. A plain number, a negative count or any other key is `refused` (RTM-03).
-- **A client's counts.** An event holds bytes of one output and no position. A client's count of an output is the count it
-  attached with plus the length of every piece of that output it has got since; it attaches again with those two counts.
-- **Order.** Each output's bytes come once each, in their own order. Between the two outputs none is promised: a piece is passed on
-  as the backend hands it over, so what comes live comes about as it was printed, and what was kept may come in another order,
-  and in another one the next time. No backend can say how two outputs lie to each other where a piece is not whole yet.
-- **Output without a newline** (a prompt, a terminal's redraw) reaches whoever is attached as it is printed within 5 s; it does not wait
-  for its newline. The one exception is a backend that did not see the workload start (it was itself started again since): it may hold
-  such output back, but never lose or double a byte of it, until it knows where in the output it is again. On Docker that is
-  [the next newline](../../broker/spec/ARCHITECTURE.md#an-attachment-on-docker).
-- **A count beyond what the backend has kept so far** is no error: a client may have got a piece live that is not in the log yet.
-  That output goes on once it has passed the count.
+RTM-16:
+
+| | |
+|---|---|
+| `start` | `{out?, err?}`, each a whole number from 0, 0 where left out; anything else is `refused`. A terminal has `out` alone |
+| A client's count | its `start` plus the length of every piece it got since; it attaches again with that |
+| Order | within an output as printed, each byte once; between the two none is promised |
+| Output without a newline | within 5 s; held back only by a backend that was itself restarted, until [the next newline](../../broker/spec/ARCHITECTURE.md#an-attachment-on-docker) |
+| A count beyond what is kept | no error: goes on once it is passed |
 
 <a id="no-end-of-input"></a>
-**No end of input.** The port cannot tell a workload, by an attachment, that its input is over. Docker closes a container's input only with
-its first attachment (`StdinOnce`), and RTM-16 wants the input to outlast each. So `eof` is no part of `workload.attach`. A caller that
-needs an end of input has these:
+### No end of input
+
+`workload.attach` has no `eof`:
 
 | Needs | Does |
 |---|---|
@@ -99,17 +96,10 @@ needs an end of input has these:
 | to end a program on a terminal's input | sends the terminal's end-of-file character (`{"in": b"\x04"}`) |
 | to end a workload that runs | an agreed last line, `{"signal": …}` or `workload.remove` |
 
-A session does not need it: the holder's `eof` closes the input of the run's process, which from part 4.2 on has nothing to pass on for it;
-the hang-up that comes with it is sent on as a signal (SBX-10), and the container is removed.
-
-An operation that does not succeed answers one of the kinds `refused`, `not_found` and `failed` (RTM-04), which are kinds of
-the service interface's too, so the sandbox service hands them on as they are.
-
 <a id="volumes-and-secrets-on-docker"></a>
 ### Volumes and secrets on Docker
 
-The Docker adapter keeps both as directories of [the stack's volume](../../../spec/ARCHITECTURE.md#the-stacks-volume), at the places its container sees them, which are those the sandbox had in the home before it had volumes, and hands the
-broker the directory as a mount's source, which it checks as ever and opens in the volume (RTM-13). The table is the adapter's alone; a service names volumes and secrets.
+Directories of the stack's volume (RTM-13):
 
 | Name | Is | Place |
 |---|---|---|
@@ -119,30 +109,36 @@ broker the directory as a mount's source, which it checks as ever and opens in t
 | volume `plugin/<plugin>/<RUN_ID>/<name>` | a plugin's own (sandbox service, SBX-37) | `~/.local/share/claude-sandbox/plugins/<plugin>/<RUN_ID>/<name>` |
 | secret `<service>/<name>` | a run's credentials (credentials service); tokens, plans and `pass_files` (sandbox service) | `~/.local/state/claude-sandbox/<the service's directory>/secrets/<name>/<key>`, 0600 in 0700, put by a rename; a run's credentials where they were, `credentials/runs/<run>/credentials/` |
 
-A volume's labels lie beside the state, in `~/.local/state/claude-sandbox/volumes/<name>.json`, a `/` of the name as `+`. A directory without
-such a file, one from before stage 4, is a volume without labels. `volume.list` without `labels` answers every directory at these places.
+| | |
+|---|---|
+| A volume's labels | `~/.local/state/claude-sandbox/volumes/<name>.json`, a `/` of the name as `+`; without that file none |
+| `volume.list` without `labels` | every directory at these places |
+| A mount of a secret | the directory, so that a later value shows (RTM-14) |
 
 <a id="a-mirrors-place"></a>
-**A mirror's place.** The name says the run alone, so the sandbox service gives the rest as labels of `volume.create`: `claude-sandbox.repo` and
-`claude-sandbox.date`, MIR-01's `<repo>` and `<date>`, from the run's environment. The adapter
+**A mirror's place**, from the labels `claude-sandbox.repo` and `claude-sandbox.date`:
 
-- takes the directory whose name ends in `-<RUN_ID>` where there is one (the first by name), whatever the labels say, else makes
-  `<repo>-<date>-<RUN_ID>`: `repo` and today (UTC) for a label left out, `refused` for one that holds a `/`, a `:` or a NUL;
-- reads the two labels of a mirror off its directory's name, so that `volume.list` gives them for a mirror of any age;
-- removes with `volume.remove` every directory of that end, and takes one of another form (`the-users-own`) for no volume.
-
-So a mirror left behind is found and removed (MIR-04, MIR-11). To reuse one emptied (MIR-03) the service removes it and
-makes it again with the labels it had, which gives the same directory. The place is no state of the storage port (STO-12).
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  c["volume.create<br/>workspace/&lt;RUN_ID&gt;"] --> q{"a directory that<br/>ends in -&lt;RUN_ID&gt;?"}
+  q -- "yes" --> take["that one, the first by name"]
+  q -- "no" --> make["&lt;repo&gt;-&lt;date&gt;-&lt;RUN_ID&gt;;<br/>left out: repo and today (UTC)"]
+```
 
 <a id="removing-a-volume"></a>
-**Removing a volume.** The adapter first removes the directory as the user. Where something is left, what a container wrote as another user, it runs
-a throwaway container: root, no network, that volume alone mounted, `find <mount> -mindepth 1 -delete`, for 50 s at most. Then it
-removes the directory. Its image is the newest the sandbox's run built that is the user's (`image.list` with `built`: the
-label `claude-sandbox.inputs`); the caller names none, and it pulls none. With no such image, or where something is still left, the
-answer is `failed`, naming the directory, which MIR-05's and MIR-10's messages take from it; what is left stays a volume, to be removed another time.
+**Removing a volume**:
 
-A mount of a secret is the directory, so that a value put later shows (RTM-14); on Kubernetes a changed Secret reaches a pod after up to a minute, so
-that adapter would have to do more to keep the 10 s.
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  a["remove it as the user"] --> q{"anything left?"}
+  q -- "no" --> done["done"]
+  q -- "yes" --> t["throwaway container: root, no network,<br/>the newest image the run built, 50 s"]
+  t --> q2{"anything left?"}
+  q2 -- "no" --> done2["done"]
+  q2 -- "yes" --> f["failed, naming the directory<br/>(MIR-05, MIR-10)"]
+```
 
 <a id="not-neutral-yet"></a>
 ### Not neutral yet
@@ -155,25 +151,15 @@ that adapter would have to do more to keep the 10 s.
 
 ## The storage port
 
-What the services keep their state through (layer 2, `src/orchestration/host/storage.py`, STO-01..STO-14). A caller names
-no backend. The port checks a request, hands it to its one backend, plain files (layer 1, `src/storage/`), and answers in its own terms.
+STO-01 to STO-14, `host/storage.py`:
 
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  svc["a service, its own<br/>namespace alone"] --> port["storage.py, the port:<br/>terms, checks, limits, error kinds"]
+  port --> files["src/storage/files.py,<br/>in the same process"]
+  files --> vol[("the stack's volume, at<br/>$HOME/.local/state/claude-sandbox")]
 ```
- L3 a service: its daemon
-      │  opens its own namespace, naming its collections: each one's shape and how many parts its key has
-      ▼
- L2 storage.py (the port: terms, checks, limits, error kinds)
-      ▼
- L1 files.py (in the caller's own process) → $HOME/.local/state/claude-sandbox, which is the stack's volume there
-```
-
-**How a service uses it**: `Storage(service, collections, env=None)` opens the namespace of `service`, one of `sandbox`, `agent`,
-`credentials`, `plugin-data`, `credproxy`, `delegation` and `poll`. `collections` is `{name: (shape, parts)}`: the shape
-`"record"`, `"log"` or `"blob"`, and how many parts a key has. `env` is the environment whose `HOME` counts, by default the
-process's own. `.ask(op, args)` carries out one operation of the table below, `args` a dict of its fields, and returns its
-answer (`None` for none) or raises an exception with a `kind` and a `message`, as the runtime port does.
-`Storage.over(backend, service, collections, env=None)` is the same over the backend `src/storage/<backend>.py`: for the
-contract test alone (STO-13), never for a service (STO-03, STO-14).
 
 | Term | Means | In a database, later | In an object store, later |
 |---|---|---|---|
@@ -197,17 +183,20 @@ contract test alone (STO-13), never for a service (STO-03, STO-14).
 | `log.list`, `log.remove` | collection, `under` → the keys, in their order; collection, key → `true` or `false` |
 | `blob.put`, `blob.get`, `blob.remove` | collection, key, `data` → nothing; → the bytes, or none; → `true` or `false` |
 
-- **`key`, `under`**: lists of texts. `under` holds the first parts of a key, or is left out for the whole collection. Lists
-  are in the order of their keys, compared part by part.
-- **`data`**: bytes, in a request and in an answer.
-- **`expect`**: a version; or `None`, which says that there is no such record yet. Left out, it sets no condition: `None` and
-  left out are not the same. A version named for a record that is gone is a `conflict`, for a removal too.
-- **An unreadable record in a list**: `{key, error: {kind: "failed", message}}`, in its place among the others (STO-11).
+| Field | |
+|---|---|
+| a part of a key | 1 to 200 letters, digits, `_`, `.`, `-`, `/`; starts with none of `.`, `-`, `/`; no `..`, no `//` |
+| `key`, `under` | lists of texts; `under` the first parts of a key, or left out |
+| `data` | bytes |
+| `expect` | a version; `None`: no such record yet; left out: no condition |
 
-A part of a key is 1 to 200 letters, digits, `_`, `.`, `-` and `/`, starts with none of `.`, `-` and `/`, and holds no `..`
-and no `//`. A `/` in a part means nothing to the port.
+| Use | |
+|---|---|
+| `Storage(service, collections, env=None)` | opens a namespace; `collections` is `{name: (shape, parts)}`, the shape `"record"`, `"log"` or `"blob"` |
+| `.ask(op, args)` | one operation; fails with a `kind` and a `message` |
+| `Storage.over(backend, service, collections, env=None)` | for the contract test alone (STO-13) |
 
-**What the port guarantees**, whichever the backend (each has its case in the contract test, STO-13):
+**What the port guarantees** (STO-13):
 
 | | |
 |---|---|
@@ -220,17 +209,13 @@ and no `//`. A `/` in a part means nothing to the port.
 | Limits (STO-10) | a record's JSON text and one append or `log.put`: 16 MiB; a blob: 1 GiB; a log: its `limit`, else none |
 | Errors | `refused` (not in the vocabulary, STO-04), `conflict`, `too_large`, `failed` (the backend could not, or what is kept cannot be read, STO-11): kinds of the service interface's too. An operation that fails leaves the item as it was. A message names the item by its collection and key, and may name a file or a directory by its name or path (a directory that is a link or not the user's own, always: SEC-94), never a content (SEC-95) |
 
-**What it does not**: no operation spans two items, so a service that keeps several of one thing removes first the one it
-finds the others by. It tells nobody of a change. And it does not promise that the last writes before the machine itself
-goes down (a power cut) are there afterwards, or whole: the file backend leaves that to the kernel, as the services did
-before the port. A caller takes what it then cannot read as `failed`, never as missing.
+| Not promised | |
+|---|---|
+| | an operation over two items; news of a change; the last writes before a power cut |
 
 ### What each service keeps
 
-The file backend keeps each item below the service's directory in [the stack's volume](../../../spec/ARCHITECTURE.md#the-stacks-volume), at the places the services have had since before there was a port, so that no version of the stack has to move what
-the one before it kept (STO-12). This table is the file backend's alone: a service names its collections and
-keys, never a file. A collection it does not list lies at `<the service's directory>/<collection>/<key's parts>`. A `/` in a
-key's part is a `+` in a file's name.
+STO-12. A collection not listed lies at `<the service's directory>/<collection>/<key's parts>`; a `/` in a part is a `+` in a file's name.
 
 | Service | Collection (its key) | Shape | Holds | File, under `$HOME/.local/state/claude-sandbox/` |
 |---|---|---|---|---|
@@ -256,30 +241,24 @@ key's part is a `+` in a file's name.
 | | `entries` (plugin, key) | log | a plugin's own entry | `plugin-data/plugins/<plugin>/<key>` |
 | poll | none | | its views are in memory (POLL-20) | |
 
-- **A conversation is a blob, not a log.** Its events are folded as they come: a streamed word goes into a text already
-  there, a result into its tool call. What only grows is the holder's output, which is the log a daemon catches up from,
-  by position.
-- **A plugin's entry is a log**, since a plugin may both replace an entry (`data.put`: `log.put`) and add to it
-  (`data.append`: `log.append` with the limit of DATA-07).
-- **A run's record is read, changed and written by several processes** (run.sh, the drivers' containers, the sweep). They
-  change it by its version (SBX-18), which takes the place of the lock on the records' directory. Of a resume and a
-  sweep that meet at a kept run the first to change the record wins (SVC-60): the sweep marks it as being deleted before it
-  tells any service, and removes it last, so that a sweep cut short is taken up by the next; a resume that finds it so
-  marked stops with an error (SVC-70), since some service may have removed its part of the run already. That one sweep runs at a time (SVC-62) is no
-  state: the sandbox service holds it for the sweep's connection (SBX-19).
+**A run's record** has several writers (run.sh, the drivers, the sweep), told apart by its version (SBX-18):
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  START(( ))
+  Kept(["<b>Kept</b><br/>a resume changed it<br/>first (SVC-60)"])
+  Deleting(["<b>Deleting</b><br/>a resume stops with an<br/>error (SVC-70), a cut<br/>sweep is taken up by the<br/>next"])
+  END_(("gone"))
+  START --> Kept
+  Kept -- "the sweep marked it<br/>first" --> Deleting
+  Deleting -- "removed last, once every<br/>service has forgotten<br/>the run" --> END_
+```
 
 ### What stays out of the port
 
-| What | Where | Why | Goes |
-|---|---|---|---|
-| volumes, their labels, and secrets: home copies, mirrors, projects' data, plugins' volumes, credentials, tokens, plans | [above](#volumes-and-secrets-on-docker) | file trees and files a container mounts: the runtime port's | stays, in the stack's volume |
-| the environment file, the service key, the driver's and the stack's executor's token, the certificates added to the host | `/var/lib/claude-sandbox/<uid>` | [the stack's secrets](../../../spec/ARCHITECTURE.md#the-stacks-secrets), root's program's | stays |
-
-A run's own sockets, the working copies of `data.path`, the image build's lock, a holder's log and the file with a run's starter's
-environment are gone with stage 4.
-
-What a service keeps in memory alone stays there: the polling service's views, the credentials service's and the credential proxy's reused tokens.
-
-### Not neutral yet: what is kept
-
-None of the port's terms names a file system, and nothing a service keeps names a path of the host any more.
+| What | Where | Why |
+|---|---|---|
+| volumes, their labels, secrets | [above](#volumes-and-secrets-on-docker) | the runtime port's |
+| the environment file, the service key, the tokens of the driver and the stack's executor, the added certificates | `/var/lib/claude-sandbox/<uid>` | root's program's |
+| the polling service's views, reused tokens | a service's memory | not kept |

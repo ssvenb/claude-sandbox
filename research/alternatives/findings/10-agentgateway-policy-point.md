@@ -96,25 +96,27 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 A real VPN · a real browser beyond 084's three engines · a real host (all ran in a Sysbox sandbox) · UDP through the gateway · many sessions at once · `https` and other names than `.localhost` inwards.
 
 <a id="answers"></a>
-## The user's answers, 2027-01-01
+## The user's answers, 2027-01-01 and 2027-01-02
 
 | Asked | Answer |
 |---|---|
 | A run with a real Claude token (077, 086) | "Leave it open" |
 | Tunnels and WebSockets that stay open after a session's rule is taken away (081) | "Accept it": the rule counts for new connections alone, and nothing of ours is written for it |
+| One session's page can open another session's server in the tab (084), answered 2027-01-02 | "This concerns only the browser? If so its acceptable" |
+
+**The condition of the last one holds**, by [084](../../../lab/084-gateway-inwards/README.md) and its log: of eleven ways from a's page to b's server, in three browsers, only opening it in the tab got through, and every way from a's container to b's was refused. What is accepted with it: a's page learns nothing of the answer, but the browser's plain `GET` does arrive at b's server, without a click, so a server that changes something on a `GET` can be made to. Should a way from container to container be found, the answer no longer covers it.
 
 <a id="open"></a>
 ## Open, for the user
 
-1. **May one session's page open another session's server in the tab?** It sees nothing of the answer, but can set off a plain `GET` there without a click. The assumption of 084 was narrowed to allow this after the first run; you have not said whether that is acceptable.
-2. **The real Claude login** stays open by your answer. It is **ASM-129**: one command ([086](../../../lab/086-gateway-claude-login/README.md#how-to-run)) and one short prompt; without it it is not known whether the gateway can keep Claude's token.
-3. **Is the levels design to be taken further with agentgateway?** Then one part of decision 7 has to give, and you would choose which:
+1. **The real Claude login** stays open by your answer. It is **ASM-129**: one command ([086](../../../lab/086-gateway-claude-login/README.md#how-to-run)) and one short prompt; without it it is not known whether the gateway can keep Claude's token.
+2. **Is the levels design to be taken further with agentgateway?** Then one part of decision 7 has to give, and you would choose which:
    - **Docker networks carry the identity**, one for each session, and nothing is minted. Recommended.
    - **A secret of ours for each session**: a login on `CONNECT`, a client certificate or a bearer token. Whoever gets hold of it passes for that session.
 
    The second does not do away with the networks (**inference**, high): without one that leads only to the gateway a session can go round it (079), and on a shared one sessions can reach each other unless something else keeps them apart. So it adds secrets and saves little.
 
-**Recommendation** (inference, medium): **if** the levels design is taken further and Docker networks may carry the identity (question 3), prefer agentgateway to OpenShell as its policy point: most of what the design asks of the network is shown with it and only read with OpenShell, and its restart leaves sessions alone.
+**Recommendation** (inference, medium): **if** the levels design is taken further and Docker networks may carry the identity (question 2), prefer agentgateway to OpenShell as its policy point: most of what the design asks of the network is shown with it and only read with OpenShell, and its restart leaves sessions alone.
 *Trade-off:* networks, minting and the wall around the agent stay ours, the defaults must be held by a test, and it is a large program with [18 advisories](04-parts.md#a-router-that-enforces-a-sandboxs-permissions). First steps then: the two assumptions below. If the networks are to go, OpenShell stays the candidate, with its assumptions to be tested.
 
 ## Assumptions

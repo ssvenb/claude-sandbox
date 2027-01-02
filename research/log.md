@@ -419,3 +419,7 @@ The user decided to try it as the centre of the system and asked whether the pat
 Found: its parts are textbook, the whole is not. agentgateway's `allow` rules widen each other, a `deny` rule that fails denies nothing, its log holds query strings. By SVC-34 an outage of the gateway of over 8 s closes every open run.
 Page 10 named five settings; now seven, with strict `rp_filter` and the log's fields. compose-stack's C4 ("never by the peer address") is gone back on by the design, and named as such on both pages.
 Recommended, not decided: sound under five conditions, the handshake to go last. Added ASM-131 to ASM-136, all `untested`. Six decisions are the user's.
+
+## [2027-01-02] ingest | alternatives: the user's answer on opening another session's server in the tab
+
+Asked on page 10, relayed by the lead: "This concerns only the browser? If so its acceptable". Checked against lab/084's README, script and log: the condition holds. Recorded there with its condition and what it accepts; the point is off the open ones on page 10 and both indexes. No assumption or status changes.

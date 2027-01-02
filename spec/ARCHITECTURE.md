@@ -2,6 +2,73 @@
 
 What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md). How a component is built: the `spec/ARCHITECTURE.md` beside it.
 
+**This is the design to come, not built yet.** The components' documents describe what is built; what becomes of it is in the [last table](#from-todays-services).
+
+## The whole
+
+What is trusted shares one network. What is not has a **cable**: an isolated network of its own with two ends, the gateway and that container.
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  BR["<b>Browser</b>"]
+  subgraph OPEN["Untrusted: open to the internet"]
+    OA["<b>oauth-proxy</b>,<br/>if configured"]
+    WS["<b>Web server</b><br/>the pages"]
+    WD["<b>Web UI server</b><br/>API, demos, editors"]
+  end
+  subgraph RUN["Untrusted: the agent's code, for each run"]
+    AG["<b>Agent's container</b><br/>Sysbox, sudo, Docker inside"]
+    SU["<b>Sidecars with the workspace</b><br/>demo, editor"]
+    SA["<b>Sidecars of the agent's</b><br/>a virtual machine"]
+  end
+  GW["<b>Gateway</b><br/>which cable?<br/>what does the<br/>policy say?"]
+  subgraph TRUST["Trusted: one network"]
+    SES["<b>Sessions</b><br/>runs, settings, policy"]
+    ACT["<b>Actions</b>"]
+    TOK["<b>Tokens</b><br/>keeps the secrets"]
+    VIE["<b>Views</b>"]
+    OD["<b>Other drivers</b><br/>orchestration, sweep"]
+    EX["<b>Job executors</b><br/>one for the stack, one for each run"]
+    RC["<b>Runs' containers</b><br/>each holds a session"]
+    VPN["<b>Sidecars for the gateway</b><br/>a VPN client"]
+  end
+  HO["<b>run.sh</b>,<br/>on the host"]
+
+  BR -- "published port" --> OA
+  OA -- "cable" --- GW
+  WS -- "cable" --- GW
+  WD -- "cable" --- GW
+  AG -- "cable" --- GW
+  SU -- "cable" --- GW
+  SA -- "cable" --- GW
+  GW --> SES
+  GW --> ACT
+  GW --> TOK
+  GW --> VIE
+  GW --> VPN
+  GW -- "secret routes" --> UP(("upstreams that<br/>take a key or login"))
+  SES -- "the broker's socket,<br/>it alone" --> BK["<b>Docker broker</b><br/>root"]
+  BK -- "starts each run's<br/>containers and cables" --> DK[("Docker")]
+  VPN --> PN(("private<br/>networks"))
+  HO -- "port published on<br/>127.0.0.1" --> SES
+
+  classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
+  classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
+  classDef bad fill:#fee2e2,stroke:#c53030,color:#1a202c
+  classDef out fill:#ffffff,stroke:#718096,color:#1a202c
+  class GW,SES,ACT,TOK,VIE,OD,BK,HO core
+  class EX,RC,VPN run
+  class OA,WS,WD,AG,SU,SA bad
+  class BR,UP,DK,PN out
+```
+
+| | |
+|---|---|
+| Without a sign-in | there is no oauth-proxy, and the gateway has the published port |
+| The internet | the trusted network leads out; the agent's container, and a sidecar that asks for it, have an outbound network of their own, outside the policy |
+| State | each service's in the stack's volume, by the storage port |
+
 ## Layers
 
 ```mermaid
@@ -47,7 +114,7 @@ flowchart TB
   AGT --> AI
   DI --> PI & SC & AI
   PI & AI --> SC
-  SC == "TLS 1.3 over TCP" ==> SI
+  SC == "TCP" ==> SI
   SI -. "base of" .-> SV
   SV --> RP & SP
   RP --> BR --> DK
@@ -66,8 +133,6 @@ flowchart TB
 A solid arrow is "uses"; what has none is not allowed (SVC-68, with its one exception). A plugin and an agent may also use what their interface uses, and everything may use `src/common`, which uses nothing. Grey is the base of its layer.
 
 ## Mechanisms
-
-**The design to come, not built yet.** What there is today is in the [last table](#from-todays-services).
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
@@ -93,7 +158,7 @@ flowchart TB
 
 | Mechanism | Service | A plugin or an agent declares | Who uses it |
 |---|---|---|---|
-| session | sessions | nothing: every run has one | drivers |
+| session | sessions | [packages, build and start commands](#the-agents-container) | drivers |
 | sidecar | sessions, which alone starts containers | image, command, mounts (workspace, data), whom it serves (user, agent, gateway, another sidecar), when it starts, features | as declared |
 | action | actions | name, arguments, answer, who may call it, the code that does it | the agent by MCP; drivers directly |
 | token | tokens | type, the code that mints it, how long it lives | the agent's container, other plugins' code |
@@ -102,46 +167,22 @@ flowchart TB
 
 ### The gateway
 
-Every connection between containers goes through it. A container of a run has one **cable**, an isolated network with two ends, itself and the gateway; what the policy does not allow is refused.
-
-```mermaid
-%%{init: {"flowchart": {"curve": "linear"}}}%%
-flowchart LR
-  AG["<b>Agent's container</b>"] -- "cable" --> GW
-  EX["<b>Run's executor</b>"] -- "cable" --> GW
-  SC["<b>Sidecar</b>, calling"] -- "cable" --> GW
-  WEB["<b>Drivers' containers</b>"] -- "cable" --> GW
-  CLI["<b>run.sh</b>, on the host"] -- "published port,<br/>with a key" --> GW
-  GW["<b>Gateway</b><br/>which cable?<br/>what does the policy say?"]
-  GW -- "cable" --> SV["<b>Services</b>"]
-  GW -- "cable" --> S2["<b>Sidecars</b>, serving"]
-  GW -- "secret route" --> UP(("upstreams that<br/>take a key or login"))
-
-  classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
-  classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
-  classDef ext fill:#fde7c7,stroke:#b7791f,color:#1a202c
-  classDef out fill:#ffffff,stroke:#718096,color:#1a202c
-  class GW,SV core
-  class AG,EX,SC,S2 run
-  class WEB,CLI ext
-  class UP out
-```
-
-| Beside the cables | |
-|---|---|
-| The agent's container, a sidecar that asks for it | an outbound network of its own: the internet is outside the policy |
-| A minted token | a file in `/run/credentials`, from the tokens service |
-
-### Who is calling
-
-**Rests on an experiment still to be made**; if it is refuted, each container keeps a key. Until then SEC-103 stands.
+The only way from an untrusted container to anything else of the sandbox; what the policy does not allow is refused.
 
 | Caller | Known by |
 |---|---|
-| a container | the cable its connection arrives on, never its address |
-| a plugin in a run's executor | the executor's cable, and the name that it gives |
-| `run.sh` | its key |
-| for a service, any of these | what the gateway says |
+| an untrusted container | the cable its connection arrives on, never its address |
+| what the gateway passes on | the name that the gateway gives |
+| a trusted container | the name that it gives |
+| the host | a port published on `127.0.0.1`: trusted as a driver |
+
+That a cable says who calls **rests on an experiment still to be made**; if it is refuted, each untrusted container keeps a key. Until then SEC-103 stands.
+
+| The browser asks for | Way |
+|---|---|
+| the pages | oauth-proxy, if configured → gateway → web server |
+| the API | oauth-proxy, if configured → gateway → web UI server → gateway → service |
+| a demo, an editor | oauth-proxy, if configured → gateway → web UI server → gateway → sidecar |
 
 ### The policy
 
@@ -163,10 +204,13 @@ flowchart LR
 |---|---|---|
 | the agent's container | actions | always; each action by its grant |
 | | a route, a sidecar that serves the agent | by its grant |
-| a run's executor | the services | always; each operation by its caller |
-| a sidecar | a route, another sidecar | as declared, by its grant |
-| drivers | the services; sidecars that serve the user | always |
-| any container of a run | a container of another run | never |
+| a sidecar with a cable | a route, another sidecar | as declared, by its grant |
+| the oauth-proxy, else the browser | the web server, the web UI server | always, nothing else |
+| the web server | | nothing |
+| the web UI server | the services; sidecars that serve the user | always |
+| any untrusted container of a run | one of another run | never |
+
+Within the trusted network nothing is checked but [which operation a caller may ask for](../src/services/interface/spec/ARCHITECTURE.md#callers-and-their-tokens).
 
 ### Jobs
 
@@ -188,6 +232,27 @@ flowchart TB
   class SES,ACT,TOK,GW,VIE core
   class RUN,ONE,ALL run
 ```
+
+### The agent's container
+
+Each has Sysbox, `sudo` for every command and a Docker of its own. Plugins, the agent and the project's settings give the sessions service what goes into it:
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  subgraph BUILD["Image build"]
+    PK["<b>Packages</b><br/>names alone:<br/>apt, npm, …"] --> BC["<b>Build commands</b>"]
+  end
+  subgraph START["Start"]
+    SC["<b>Start commands</b><br/>clone, project setup,<br/>dev server"] --> AG["<b>The agent</b>"]
+  end
+  BC --> SC
+
+  classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
+  class PK,BC,SC,AG run
+```
+
+A step that fails stops the run.
 
 ### Token or route
 

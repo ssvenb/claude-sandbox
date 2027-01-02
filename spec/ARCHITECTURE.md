@@ -25,7 +25,7 @@ flowchart TB
   end
 
   subgraph L3["Layer 3: a container each, none calls another"]
-    SV["<b>Services</b><br/>src/services/&lt;name&gt;<br/>sessions · actions · tokens<br/>proxy · views"]
+    SV["<b>Services</b><br/>src/services/&lt;name&gt;<br/>sessions · actions · tokens<br/>gateway · views"]
     SI["<b>Service interface</b><br/>src/services/interface"]
   end
 
@@ -79,7 +79,7 @@ flowchart TB
     SES["<b>Sessions</b><br/>runs, conversations,<br/>settings · sidecars"]
     ACT["<b>Actions</b><br/>operations<br/>on request"]
     TOK["<b>Tokens</b><br/>keeps the secrets,<br/>mints short-lived ones"]
-    PRX["<b>Proxy</b><br/>routes to what<br/>takes a secret"]
+    PRX["<b>Gateway</b><br/>who may connect<br/>to what"]
     VIE["<b>Views</b><br/>what the user<br/>is shown"]
   end
 
@@ -94,36 +94,102 @@ flowchart TB
 | Mechanism | Service | A plugin or an agent declares | Who uses it |
 |---|---|---|---|
 | session | sessions | nothing: every run has one | drivers |
-| sidecar | sessions, which alone starts containers | image, command, mounts (workspace, data), whom it serves (user, agent, proxy, another sidecar), when it starts, features | as declared |
+| sidecar | sessions, which alone starts containers | image, command, mounts (workspace, data), whom it serves (user, agent, gateway, another sidecar), when it starts, features | as declared |
 | action | actions | name, arguments, answer, who may call it, the code that does it | the agent by MCP; drivers directly |
 | token | tokens | type, the code that mints it, how long it lives | the agent's container, other plugins' code |
-| route | proxy | [its kind](#kinds-of-route), allowed methods and paths | the agent's container, sidecars |
+| route | gateway | [its kind](#kinds-of-route), allowed methods and paths | the agent's container, sidecars |
 | view | views | sources, events, entries it keeps | drivers |
 
-### What a run sees
+### The gateway
+
+Every connection between containers goes through it. A container of a run has one **cable**, an isolated network with two ends, itself and the gateway; what the policy does not allow is refused.
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart LR
-  SES["<b>Sessions</b>"] -- "starts it, carries<br/>its conversation" --> AG["<b>Agent's container</b><br/>no long-lived secret"]
-  TOK["<b>Tokens</b>"] -- "files in<br/>/run/credentials" --> AG
-  AG -- "MCP" --> ACT["<b>Actions</b>"]
-  AG -- "its network" --> CON["<b>Sidecars</b>"]
-  AG -- "a local port<br/>for each route" --> PRX["<b>Proxy</b>"]
-  AG -- "everything else,<br/>with a token or without" --> NET(("internet"))
-  PRX -- "secret route" --> UP(("upstreams that<br/>take a key or login"))
-  PRX -- "program route" --> PRG["<b>Sidecar that<br/>serves the proxy</b><br/>a VPN client, say"]
-  PRG --> PRIV(("private<br/>networks"))
+  AG["<b>Agent's container</b>"] -- "cable" --> GW
+  EX["<b>Run's executor</b>"] -- "cable" --> GW
+  SC["<b>Sidecar</b>, calling"] -- "cable" --> GW
+  WEB["<b>Drivers' containers</b>"] -- "cable" --> GW
+  CLI["<b>run.sh</b>, on the host"] -- "published port,<br/>with a key" --> GW
+  GW["<b>Gateway</b><br/>which cable?<br/>what does the policy say?"]
+  GW -- "cable" --> SV["<b>Services</b>"]
+  GW -- "cable" --> S2["<b>Sidecars</b>, serving"]
+  GW -- "secret route" --> UP(("upstreams that<br/>take a key or login"))
 
   classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
   classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
+  classDef ext fill:#fde7c7,stroke:#b7791f,color:#1a202c
   classDef out fill:#ffffff,stroke:#718096,color:#1a202c
-  class SES,TOK,ACT,PRX core
-  class AG,CON,PRG run
-  class NET,UP,PRIV out
+  class GW,SV core
+  class AG,EX,SC,S2 run
+  class WEB,CLI ext
+  class UP out
 ```
 
-### Token or proxy
+| Beside the cables | |
+|---|---|
+| The agent's container, a sidecar that asks for it | an outbound network of its own: the internet is outside the policy |
+| A minted token | a file in `/run/credentials`, from the tokens service |
+
+### Who is calling
+
+**Rests on an experiment still to be made**; if it is refuted, each container keeps a key. Until then SEC-103 stands.
+
+| Caller | Known by |
+|---|---|
+| a container | the cable its connection arrives on, never its address |
+| a plugin in a run's executor | the executor's cable, and the name that it gives |
+| `run.sh` | its key |
+| for a service, any of these | what the gateway says |
+
+### The policy
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  FIX["<b>Fixed rules</b>"] --> POL
+  SET["<b>Settings</b>: project,<br/>group, role"] -- "as a run starts" --> GR["<b>Grants</b><br/>of the run"]
+  DEC["<b>Declared</b> by its plugins<br/>and its agent"] --> GR
+  GR --> POL["<b>Policy</b>,<br/>put together by sessions"]
+  POL -- "who may connect to what" --> GW["<b>Gateway</b>"]
+  POL -- "which operation, action,<br/>token" --> SV["<b>Services</b>"]
+
+  classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
+  class POL,GW,SV core
+```
+
+| From | To | Allowed |
+|---|---|---|
+| the agent's container | actions | always; each action by its grant |
+| | a route, a sidecar that serves the agent | by its grant |
+| a run's executor | the services | always; each operation by its caller |
+| a sidecar | a route, another sidecar | as declared, by its grant |
+| drivers | the services; sidecars that serve the user | always |
+| any container of a run | a container of another run | never |
+
+### Jobs
+
+No service runs a plugin's or an agent's code: it names a job, and a job executor connected to it runs it.
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  SES["<b>Sessions</b><br/>plans, settings,<br/>hooks"] --> RUN
+  ACT["<b>Actions</b><br/>an action's code"] --> RUN
+  TOK["<b>Tokens</b><br/>mints"] --> RUN
+  GW["<b>Gateway</b><br/>a route's secret"] --> RUN
+  VIE["<b>Views</b><br/>sources"] --> RUN
+  RUN["<b>Job executor</b>"] --> ONE["<b>one for each run</b>:<br/>code for that run"]
+  RUN --> ALL["<b>one for the stack</b>:<br/>plans, and what runs<br/>without a run"]
+
+  classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
+  classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
+  class SES,ACT,TOK,GW,VIE core
+  class RUN,ONE,ALL run
+```
+
+### Token or route
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
@@ -141,7 +207,7 @@ flowchart LR
 |---|---|---|
 | For | API keys, agents' logins | VPNs; upstreams whose requests are to be signed or rewritten |
 | The plugin's or agent's code | a job that answers the secret, and refreshes it | a program in a sidecar that the connection passes through |
-| Sees the traffic | the proxy alone | the program too |
+| Sees the traffic | the gateway alone | the program too |
 | Carries | HTTP | HTTP, or TCP to a declared host and port |
 | Lives | for one answer | for the session |
 
@@ -154,6 +220,6 @@ flowchart LR
 | agent: home copies | sessions |
 | agent: logins | tokens |
 | credentials | tokens |
-| credential proxy | proxy |
+| credential proxy | gateway |
 | delegation | actions |
 | polling, plugin data | views |

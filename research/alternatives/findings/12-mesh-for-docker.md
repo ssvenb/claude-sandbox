@@ -2,7 +2,7 @@
 
 # A light service mesh for Docker stacks?
 
-Written 2027-01-02, all sources read that day; [list](../sources.md#mesh-for-docker). Beside [page 11](11-central-gateway-design.md), which weighs the user's design. Nothing was run.
+Written 2027-01-02, all sources read that day; [list](../sources.md#mesh-for-docker). Beside [page 11](11-central-gateway-design.md), which weighs the user's design; what else is used for agents is on [page 13](13-zero-trust-for-agents.md). Nothing was run.
 
 **The user's question:** "Is something like a lightweight service mesh out there which is commonly used for docker stacks?"
 

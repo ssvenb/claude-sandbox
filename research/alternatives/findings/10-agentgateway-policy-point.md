@@ -6,7 +6,7 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 
 **The user's question:** "Could we make the agentgateway our central policy enforcement if we move to the 'containers on different levels' architecture? So everything that is not injected into the container directly goes through the gateway?"
 
-**The next question**, of 2027-01-02, all internal traffic through it on the trusted side too, and no security in the services: [page 11](11-central-gateway-design.md). It adds two settings to the [five](#defaults) below, strict `rp_filter` and the log's fields.
+**The next question**, of 2027-01-02, all internal traffic through it on the trusted side too, and no security in the services: [page 11](11-central-gateway-design.md); what others use for agents: [page 13](13-zero-trust-for-agents.md). It adds two settings to the [five](#defaults) below, strict `rp_filter` and the log's fields.
 
 ## Answer
 

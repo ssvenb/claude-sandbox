@@ -412,3 +412,24 @@ Recorded as the user's: the run with a real Claude token, "Leave it open"; conne
 Two findings, both right. What the page itself called first steps had no ID: added ASM-129 (Claude's real login added by agentgateway) and ASM-130 (no way round on a real host), both `untested`, so the entry above's "no new assumption" no longer holds; page 10's flag is `open`.
 The gateway can also know its callers by a secret of ours (lab/078), which the comparison had left out; the question to the user on decision 7 is now that choice, with networks needed either way for "no way round".
 Three more points, from the lead: what of ours lab/054 needed for one VPN; a row on "no way round"; the two architectural proposals come from the reviewer's report, relayed by the lead, not from #618 itself.
+
+## [2027-01-02] query | alternatives: everything through agentgateway, on the trusted side too
+
+The user decided to try it as the centre of the system and asked whether the pattern is common and what might go wrong. Wrote findings/11 from standards, the projects' documentation, agentgateway's source and advisories at v1.9.0, and our own specs; plan first, then index, sources and pointers on page 04, page 10, existing-projects' page 15 and compose-stack's page 03. Nothing was run; a second PoC runs beside it.
+Found: its parts are textbook, the whole is not. agentgateway's `allow` rules widen each other, a `deny` rule that fails denies nothing, its log holds query strings. By SVC-34 an outage of the gateway of over 8 s closes every open run.
+Page 10 named five settings; now seven, with strict `rp_filter` and the log's fields. compose-stack's C4 ("never by the peer address") is gone back on by the design, and named as such on both pages.
+Recommended, not decided: sound under five conditions, the handshake to go last. Added ASM-131 to ASM-136, all `untested`. Six decisions are the user's.
+
+## [2027-01-02] ingest | alternatives: the user's answer on opening another session's server in the tab
+
+Asked on page 10, relayed by the lead: "This concerns only the browser? If so its acceptable". Checked against lab/084's README, script and log: the condition holds. Recorded there with its condition and what it accepts; the point is off the open ones on page 10 and both indexes. No assumption or status changes.
+
+## [2027-01-02] lint | alternatives: everything through agentgateway, review round 1 of pull request #620
+
+Two findings, both right. NIST SP 800-204 was cited against services without checks by a sentence on injection and the like; its MS-SS-2 allows a gateway to spare them, where nothing can go past it. Both sides now stand on page 11, and OWASP and NIST are named as contradicting each other.
+Each warning now says how far it applies here. Two instances do not meet Istio's: the sessions still share one. The recommendation stands, its reason for condition 2 is the silent traps in the rules, not the literature.
+From the lead: GHSA-865q (`h2c`), read in the advisory and v1.9.0's source, named under what is not HTTP; ASM-132, not yet on the default branch, has a probe for it.
+
+## [2027-01-02] query | alternatives: a light service mesh for Docker stacks
+
+The user's question. Wrote findings/12 from the candidates' own documentation. None found that is light and common; common are several networks and a reverse proxy, of which the user's design is the extreme form. No PoC, no new assumption; certificates for each container are the way back should the address fail as identity.

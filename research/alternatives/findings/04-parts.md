@@ -31,7 +31,7 @@ The limit to one repository covers git and REST, **not GraphQL**: there only the
 
 **Recommendation, for option B, not decided: build on agentgateway rather than write the code for `CONNECT` and certificates**, the riskiest of step 2, once the open clause is shown. Until then extending ours stays the default. Minting, by role and repository, stays ours either way. Under OpenShell or Docker Sandboxes their own proxies do it.
 
-**As the one policy point of the design with containers on three levels**, which the user asked about: [page 10](10-agentgateway-policy-point.md).
+**As the one policy point of the design with containers on three levels**, which the user asked about: [page 10](10-agentgateway-policy-point.md); for all internal traffic too: [page 11](11-central-gateway-design.md).
 
 ## Tokens of GitHub Apps
 

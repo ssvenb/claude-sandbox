@@ -7,6 +7,8 @@
 
 # 3. Callers, tokens, and what networks can express
 
+**Taken up again on 2027-01-02:** a design in which agentgateway tells callers by their address goes back on C4 below; what makes that defensible is on [alternatives, page 11](../../alternatives/findings/11-central-gateway-design.md#identity).
+
 Code and spec at commit e6cb91fc. Network facts from [02-networks](02-networks.md) and
 [N1–N2](../experiments/n1-networks.md). Verdicts of lab/025..038 folded in on 2026-12-20
 ([../results.md](../results.md)).

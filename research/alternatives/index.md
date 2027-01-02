@@ -2,7 +2,7 @@
 
 # What else is out there: managed products, self-hosted projects, foundations, parts
 
-Survey of 2027-01-01, prices of that day. [Plan](plan.md) · [1 Managed](findings/01-managed.md) · [2 Self-hosted, orchestrators and UIs](findings/02-self-hosted.md) · [3 Foundations](findings/03-foundations.md) · [4 Parts](findings/04-parts.md) · [Costs](findings/05-costs.md) · [6 Claude Code's cloud](findings/06-claude-cloud.md) · [7 Roles there](findings/07-claude-cloud-roles.md) · [8 The user's answers](findings/08-users-answers.md) · [9 Scion](findings/09-scion.md) · [10 agentgateway as the policy point](findings/10-agentgateway-policy-point.md) · [Sources](sources.md)
+Survey of 2027-01-01, prices of that day. [Plan](plan.md) · [1 Managed](findings/01-managed.md) · [2 Self-hosted, orchestrators and UIs](findings/02-self-hosted.md) · [3 Foundations](findings/03-foundations.md) · [4 Parts](findings/04-parts.md) · [Costs](findings/05-costs.md) · [6 Claude Code's cloud](findings/06-claude-cloud.md) · [7 Roles there](findings/07-claude-cloud-roles.md) · [8 The user's answers](findings/08-users-answers.md) · [9 Scion](findings/09-scion.md) · [10 agentgateway as the policy point](findings/10-agentgateway-policy-point.md) · [11 Everything through it](findings/11-central-gateway-design.md) · [12 A mesh for Docker?](findings/12-mesh-for-docker.md) · [Sources](sources.md)
 
 It goes on from [existing-projects](../existing-projects/index.md), which looked only at isolation, credentials and access control and left hosted services out. OpenShell is treated there; adopting it stays undecided. Nothing was run but agentgateway, in a [PoC of the same day](#agentgateway).
 
@@ -55,7 +55,19 @@ The user's question, [planned](plan.md#follow-up-scion) and answered on 2027-01-
 The user's question, answered on 2027-01-01 from a PoC (lab/077 to 086): [page 10](findings/10-agentgateway-policy-point.md).
 
 **Could all access go through it in the design with containers on three levels? Yes for what was tried**: eight experiments `confirmed` within their limits, two `inconclusive` for want of a real Claude login (ASM-117 is one). It needs a Docker network for each session, or else a secret of ours for each, both against a part of the user's decision 7, and five settings that are not its defaults. To be shown first: the real Claude login (ASM-129) and a real host (ASM-130). Minting tokens, writing the rules, `maxSessions` and ownership stay ours.
-Nothing is decided; [three points](findings/10-agentgateway-policy-point.md#open) are open for the user.
+Nothing is decided; [two points](findings/10-agentgateway-policy-point.md#open) are open for the user.
+
+<a id="central-gateway"></a>
+## Follow-up: everything through agentgateway, on the trusted side too
+
+The user decided on 2027-01-02 to try it, and asked: "Is this a common pattern? What problems might arise with it?" [Planned](plan.md#follow-up-central-gateway), answered from standards, documentation and source, nothing run: [page 11](findings/11-central-gateway-design.md).
+
+- **Common?** Its parts are (one enforcement point, micro-segmentation, an egress gateway with the keys). One shared proxy for all internal traffic, the address as the only identity and services without checks are not. Each has its critics, [not all of whom apply here](findings/11-central-gateway-design.md#against); on services without checks OWASP is against and NIST allows it where nothing can go round the gateway.
+- **A light mesh for Docker stacks instead?** None found that is light and common. Common there are several networks and a reverse proxy, which the design takes to its end. No mesh recommended: [page 12](findings/12-mesh-for-docker.md).
+- **Problems?** One wrong rule opens everything, and its rules fail open without a word; the gateway is the prize and the bottleneck, and an outage of over 8 s would close every open run; security fixes come with a new minor version about once a month.
+- **Sound here, under [five conditions](findings/11-central-gateway-design.md#recommendation)**: two instances, the services keep their lists of callers, generated and probed rules, no long-lived secret in the gateway, runs that outlast its absence. The handshake goes last.
+
+Adopting it is not decided. Assumptions ASM-131 to ASM-136, all `untested`; [six decisions](findings/11-central-gateway-design.md#decisions) are the user's.
 
 ## Across the tiers
 
@@ -93,7 +105,7 @@ The first two can go side by side; the second is the one that keeps what the use
 <a id="questions-only-the-user-can-answer"></a>
 ## Questions only the user can answer
 
-Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [three on agentgateway](findings/10-agentgateway-policy-point.md#open):
+Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [two on agentgateway](findings/10-agentgateway-policy-point.md#open) and [six on the design around it](findings/11-central-gateway-design.md#decisions):
 
 | # | Question | What it decides |
 |---|---|---|

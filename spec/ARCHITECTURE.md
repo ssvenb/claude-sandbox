@@ -6,16 +6,26 @@ What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md).
 
 ## The whole
 
-What is trusted shares one network. What is not has a **cable**: an isolated network of its own with two ends, the gateway and that container.
+Three kinds of network:
+
+| Network | Members |
+|---|---|
+| **trusted**, one | the gateway, the services, the job executors, the runs' containers, the sidecars for the gateway |
+| **cable**, one for each driver and each container that runs the agent's code | that container and the gateway |
+| **static**, fixed in the compose file | two neighbours of the way from the browser to the web UI server; the gateway is on none |
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart LR
   BR["<b>Browser</b>"]
-  subgraph OPEN["Untrusted: open to the internet"]
+  subgraph OPEN["Open to the internet"]
     OA["<b>oauth-proxy</b>,<br/>if configured"]
     WS["<b>Web server</b><br/>the pages"]
+  end
+  subgraph DRV["Drivers"]
     WD["<b>Web UI server</b><br/>API, demos, editors"]
+    OR["<b>Orchestration</b>"]
+    SW["<b>Sweep</b>"]
   end
   subgraph RUN["Untrusted: the agent's code, for each run"]
     AG["<b>Agent's container</b><br/>Sysbox, sudo, Docker inside"]
@@ -28,7 +38,6 @@ flowchart LR
     ACT["<b>Actions</b>"]
     TOK["<b>Tokens</b><br/>keeps the secrets"]
     VIE["<b>Views</b>"]
-    OD["<b>Other drivers</b><br/>orchestration, sweep"]
     EX["<b>Job executors</b><br/>one for the stack, one for each run"]
     RC["<b>Runs' containers</b><br/>each holds a session"]
     VPN["<b>Sidecars for the gateway</b><br/>a VPN client"]
@@ -36,9 +45,11 @@ flowchart LR
   HO["<b>run.sh</b>,<br/>on the host"]
 
   BR -- "published port" --> OA
-  OA -- "cable" --- GW
-  WS -- "cable" --- GW
+  OA -- "static" --> WS
+  WS -- "static" --> WD
   WD -- "cable" --- GW
+  OR -- "cable" --- GW
+  SW -- "cable" --- GW
   AG -- "cable" --- GW
   SU -- "cable" --- GW
   SA -- "cable" --- GW
@@ -55,17 +66,19 @@ flowchart LR
 
   classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
   classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
+  classDef ext fill:#fde7c7,stroke:#b7791f,color:#1a202c
   classDef bad fill:#fee2e2,stroke:#c53030,color:#1a202c
   classDef out fill:#ffffff,stroke:#718096,color:#1a202c
-  class GW,SES,ACT,TOK,VIE,OD,BK,HO core
+  class GW,SES,ACT,TOK,VIE,BK,HO core
   class EX,RC,VPN run
-  class OA,WS,WD,AG,SU,SA bad
+  class OA,WS,AG,SU,SA bad
+  class WD,OR,SW ext
   class BR,UP,DK,PN out
 ```
 
 | | |
 |---|---|
-| Without a sign-in | there is no oauth-proxy, and the gateway has the published port |
+| Without a sign-in | there is no oauth-proxy, and the web server has the published port |
 | The internet | the trusted network leads out; the agent's container, and a sidecar that asks for it, have an outbound network of their own, outside the policy |
 | State | each service's in the stack's volume, by the storage port |
 
@@ -167,22 +180,22 @@ flowchart TB
 
 ### The gateway
 
-The only way from an untrusted container to anything else of the sandbox; what the policy does not allow is refused.
+The only way from a cable to anything else of the sandbox; what the policy does not allow is refused.
 
 | Caller | Known by |
 |---|---|
-| an untrusted container | the cable its connection arrives on, never its address |
+| a driver, a container that runs the agent's code | the cable its connection arrives on, never its address |
 | what the gateway passes on | the name that the gateway gives |
 | a trusted container | the name that it gives |
-| the host | a port published on `127.0.0.1`: trusted as a driver |
+| `run.sh`, the one driver without a cable | a port published on `127.0.0.1`: trusted |
 
-That a cable says who calls **rests on an experiment still to be made**; if it is refuted, each untrusted container keeps a key. Until then SEC-103 stands.
+That a cable says who calls **rests on an experiment still to be made**; if it is refuted, each container with a cable keeps a key. Until then SEC-103 stands.
 
 | The browser asks for | Way |
 |---|---|
-| the pages | oauth-proxy, if configured → gateway → web server |
-| the API | oauth-proxy, if configured → gateway → web UI server → gateway → service |
-| a demo, an editor | oauth-proxy, if configured → gateway → web UI server → gateway → sidecar |
+| the pages | oauth-proxy, if configured → web server |
+| the API | oauth-proxy, if configured → web server → web UI server → gateway → service |
+| a demo, an editor | oauth-proxy, if configured → web server → web UI server → gateway → sidecar |
 
 ### The policy
 
@@ -205,10 +218,8 @@ flowchart LR
 | the agent's container | actions | always; each action by its grant |
 | | a route, a sidecar that serves the agent | by its grant |
 | a sidecar with a cable | a route, another sidecar | as declared, by its grant |
-| the oauth-proxy, else the browser | the web server, the web UI server | always, nothing else |
-| the web server | | nothing |
-| the web UI server | the services; sidecars that serve the user | always |
-| any untrusted container of a run | one of another run | never |
+| a driver | the services and the sidecars that its own rule names | always |
+| a container of a run | one of another run | never |
 
 Within the trusted network nothing is checked but [which operation a caller may ask for](../src/services/interface/spec/ARCHITECTURE.md#callers-and-their-tokens).
 

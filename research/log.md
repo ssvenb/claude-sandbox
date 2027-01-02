@@ -454,3 +454,7 @@ Read the stand, the nine READMEs, their scripts and logs, and #621's reviews. Wr
 ASM-130: `untested` to `doable` (lab/095), on a virtual machine and not bare metal. Page 10 stays `open` for ASM-129. ASM-129 and ASM-131 to ASM-137 keep their status; page 14 says what the PoC adds to each, parts of ASM-132 and ASM-133 and one figure for ASM-137.
 Corrected on page 11: a crash of the gateway does not pass safely (8.7 s at 62 networks, not lab/085's 1.0 s with one session), and the way in from the host needs no secret (lab/093). The settings are now nine: seven from the PoCs, two of page 11's; the "seven" of the earlier entry counted otherwise. On page 13 lab/090 is merged.
 Recorded as open decisions of the user's, with the PoC's recommendations beside pages 11's and 13's. They differ on "two gateways": identical ones against a crash, one for each side against a takeover.
+
+## [2027-01-02] lint | alternatives: the second PoC, three points after the review of pull request #623
+
+From the lead, each checked against lab/ and page 13. ASM-130's row names the host it was shown on, a virtual machine inside the sandbox. Page 14 names `networkAuthorization` on the gateway's ports, which the stand's table of settings leaves out, and gives page 13's view on two gateways in full: the second one comes only when the trusted side moves. No status changes.

@@ -64,11 +64,14 @@ SEC-103 (no caller by its address) says the opposite of the design and would hav
 | **Keepalives of 3 s, 2 s, 2 tries** | 087 |
 | **HTTP/1.1 towards a service that speaks no HTTP/2**, else a caller with HTTP/2 gets no answer | 087 |
 
-**Page 11 adds two that the PoC did not set**: strict `rp_filter` (ASM-131) and the log's fields (ASM-134). With both it is nine. Where an earlier entry of the log says "seven", it means the five and these two.
+**And one rule besides, which [the stand's table](../../../lab/agentgateway/README.md) does not list**: `networkAuthorization` with the callers' addresses, on the gateway's port. Every local user of the host reaches each of the gateway's ports at its address on its way out, published or not. By the rules on routes alone such a user is answered 403 ([093](../../../lab/093-from-the-host/README.md)); with this rule the connection is cut before a request is read ([095](../../../lab/095-real-host/README.md)). In 095 it stood on the port for ops; the port for the open internet had a rule on its route alone.
+
+**Page 11 adds two that the PoC did not set**: strict `rp_filter` (ASM-131) and the log's fields (ASM-134). With both it is nine, and the rule. Where an earlier entry of the log says "seven", it means the five and these two.
 
 ## What to watch
 
 - **A caller that is gone without a word.** With the default keepalive the service did not notice within 15 s, with the setting after about 5 s. Closing a run hangs on it (SVC-34), and SVC-79 asks for 10 s.
+- **Other local users at the gateway's ports.** They reach them at its outward address, so each port needs `networkAuthorization` ([above](#settings)); without it only the rules on the routes stand between them and the services.
 - **A provider that fails.** The gateway goes on sending the old token, and a deleted key file goes on being used. So our writer has to put a fixed 502 in the route's place, and to take a credential away the route has to go.
 - **`--validate-only` accepts a rule that names a field that does not exist**; that rule then refuses everybody.
 - **One run's mistake holds up all.** A missing secret file makes the gateway refuse the whole new file; started anew with it, it does not start.
@@ -102,7 +105,7 @@ The PoC asked the first three on 2027-01-02. The user put them aside for researc
 |---|---|---|---|
 | **1. The way in from the host**: unix socket, client certificate, token | Unix socket: no secret; one relay container more | None; it held a secret to be needed there, which 093 shows is not so | Unix socket |
 | **2. Who is a caller**: the container, a container for each plugin, a token for each plugin | The container | A container for each caller that must differ | The container, and one of its own for a plugin whose rights must differ. No token |
-| **3. One gateway or two** | **Two identical ones standing**, against a **crash**. On separate ones: "as page 11 says", weighed together with this | **One for the sessions, one for the trusted side**, against a **takeover** | As page 11; one for each session as the stronger form |
+| **3. One gateway or two** | **Two identical ones standing**, against a **crash**. On separate ones: "as page 11 says", weighed together with this | **One for the sessions, one for the trusted side**, against a **takeover** | Two as on page 11, **but not both at once: only the sessions' gateway runs until the trusted side moves over**, and the second comes with that move. One for each session, with one for the trusted side, as the stronger form |
 | 4. Do services keep their lists of callers? | Yes | Yes, a condition | Yes |
 | 5. The handshake | Can go, by 087; when is not said. Reword SEC-103 with the design | Goes last | Keep for now, later a client certificate, not the address alone |
 | 6. Ops over HTTP, or today's wire | Left open; by 088 the wire replaces nothing in the services | Left open | Left open; rules by op and today's handshake exclude each other |

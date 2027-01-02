@@ -12,4 +12,3 @@ What the deepseek agent shall do. What holds of every agent is in [the agent int
 ## Login
 
 - **AGT-60** The deepseek agent shall reach DeepSeek's API, at the profile's `apiUrl` or `https://api.deepseek.com`, by a secret route with the `api-key` that the profile names, which lets through `/anthropic/`, `/models` and `/v1/tools/` alone; if the profile names none, then the run shall be refused.
-- **AGT-99** The deepseek agent shall declare the authentication type `api-key` with the field `key`, a secret.

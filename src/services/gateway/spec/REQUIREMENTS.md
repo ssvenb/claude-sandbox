@@ -41,5 +41,6 @@ No experiment confirms yet that it does GATE-02, GATE-03, GATE-06 and GATE-09 so
 A project, a project group and a role can have secret routes of their own, without a plugin.
 
 - **UPX-03** Where the settings have `routes`, each with a `name`, an `upstream`, and, optional, `authentication`, `header`, `allowMethods`, `allowPaths`, `stream` and `variables`, the run shall have these secret routes.
+- **UPX-43** A route's secret shall go to the upstream as `Authorization: Bearer <secret>`, or, where the route names a `header`, as it is in that header.
 - **UPX-05** The agent's container shall have each variable of a route's `variables`, `{url}` in its value replaced by the route's address.
 - **CPX-10** If a route's upstream or `--proxy` is an address of the host's loopback, then the sandbox shall refuse it, saying to let that program listen on an address of Docker's bridge and to name it `host.docker.internal`, which shall lead to the host in the gateway's and the job executor's container.

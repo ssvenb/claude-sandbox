@@ -56,5 +56,5 @@
 (clause CFG-30@e09c9c5f9586 (and (= mode import) called-well import-ok) (host changed) (status s0))
 (clause CFG-32@0851e7133511 (and (= mode import) called-well (not import-ok)) (host unchanged) (status s1))
 
-(not-modelled MIG-28@8ad1842bd32e "another program")
+(not-modelled MIG-28@b2e1ffef2609 "another program")
 (clause MIG-29@019f166ba0f6 (and (= mode install) called-well old-version) (host unchanged) (status s1))

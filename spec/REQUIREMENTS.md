@@ -58,7 +58,7 @@ the Docker broker, the compose file's template and the manifests. Another bugfix
 
 ### The migration script
 
-- **MIG-28** The repository shall hold at its root one migration script, named after the version it migrates to, which, run as root on the version before this design, stops its stack, carries over the settings, the authentications with their files and the agents' logins, naming each setting that there is no more, and removes its units, containers and networks; run twice it shall do no harm.
+- **MIG-28** The repository shall hold at its root one migration script, named after the version it migrates to, which, run as root on the version before this design, stops its stack, carries over the settings, the authentications with their files, the agents' logins and each project's data, naming each setting that there is no more, and removes its units, containers and networks; run twice it shall do no harm.
 - **MIG-29** If install.sh finds an installation of the version before, then it shall stop with an error message naming the migration script and exit status 1, before it changes anything.
 
 ## The stack

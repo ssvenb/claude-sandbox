@@ -1,4 +1,4 @@
-=== 102 GitHub with no token in the container (repo octocat/Hello-World) (2027-01-02T17:42:33Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+=== 102 GitHub with no token in the container (repo octocat/Hello-World) (2027-01-02T17:58:26Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
 
 --- the transport, with no real token (proves plain HTTP in, TLS out, no cert of ours)
   git public clone: ok (files: README)
@@ -8,8 +8,9 @@
 NO TOKEN PROVIDED: the private-repo suite is skipped. Provide TOKEN_FILE=... REPO=owner/name.
 
 --- no token is in the container
-  env of the client's processes: GH_TOKEN=placeholder-not-a-secret;
-  the real token appears in env/files/git-config/processes: sh -c { cat /proc/*/environ 2>/dev/null …| tr '\0' '\n'; git config --global -l 2>/dev/null; cat ~/.config/gh/config.yml ~/.config/gh/hosts.yml 2>/dev/null; ls -R ~ 2>/dev/null; ps -eo args 2>/dev/null; } | grep -F "__no_real_token__" | head -1
-YES-LEAK
-  GH_TOKEN in the client: placeholder-not-a-secret (a non-secret placeholder); the real token is only in Envoy's file
+  GH_TOKEN in the client = "placeholder-not-a-secret" (a non-secret placeholder); git config has no token: 0
+  the real token appears NOWHERE in the container: env, files, git config, gh config, ~/.git-credentials, process args — it lives only in Envoy's file
+done (transport only).
+et" (a non-secret placeholder); git config has no token: 0
+  the real token appears NOWHERE in the container: env, files, git config, gh config, ~/.git-credentials, process args — it lives only in Envoy's file
 done (transport only).

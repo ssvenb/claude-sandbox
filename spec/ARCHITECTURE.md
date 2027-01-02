@@ -10,8 +10,8 @@ Three kinds of network:
 
 | Network | Members |
 |---|---|
-| **trusted**, one | the gateway, the services, the job executors, the runs' containers, the sidecars for the gateway |
-| **cable**, one for each driver and each container that runs the agent's code | that container and the gateway |
+| **trusted**, one | the gateway, the services, the job executors, the runs' containers |
+| **cable**, one for each driver, each container that runs the agent's code and each sidecar for the gateway | that container and the gateway |
 | **static**, fixed in the compose file | two ends each: oauth-proxy and nginx, nginx and UI web server, nginx and web UI's driver; the gateway is on none |
 
 ```mermaid
@@ -23,7 +23,11 @@ flowchart LR
     NG["<b>nginx</b><br/>splits by path<br/>and name"]
     WS["<b>UI web server</b><br/>static files alone"]
   end
+  subgraph FOR["Faces another network, for each run"]
+    VPN["<b>Sidecars for the gateway</b><br/>a VPN client"]
+  end
   subgraph DRV["Drivers"]
+    CLI["<b>CLI</b>"]
     SW["<b>Sweep</b>"]
     OR["<b>Orchestration</b>"]
     WD["<b>Web driver</b><br/>API, demos, editors"]
@@ -41,9 +45,9 @@ flowchart LR
     VIE["<b>Views</b>"]
     EX["<b>Job executors</b><br/>one for the stack, one for each run"]
     RC["<b>Runs' containers</b><br/>each holds a session"]
-    VPN["<b>Sidecars for the gateway</b><br/>a VPN client"]
   end
   HO["<b>run.sh</b>,<br/>on the host"]
+  PN(("private<br/>networks"))
 
   BR -- "published port" --> OA
   OA -- "static" --> NG
@@ -59,23 +63,24 @@ flowchart LR
   GW --> ACT
   GW --> TOK
   GW --> VIE
-  GW --> VPN
   GW -- "secret routes" --> UP(("upstreams that<br/>take a key or login"))
   SES -- "the broker's socket,<br/>it alone" --> BK["<b>Docker broker</b><br/>root"]
   BK -- "starts each run's<br/>containers and cables" --> DK[("Docker")]
-  VPN --> PN(("private<br/>networks"))
-  HO -- "port published on<br/>127.0.0.1" --> SES
+  HO -- "its terminal, by the<br/>broker's host socket" --> CLI
+  CLI -- "cable" --- GW
+  PN --- VPN
+  VPN -- "cable" --- GW
 
   classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
   classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
   classDef ext fill:#fde7c7,stroke:#b7791f,color:#1a202c
   classDef bad fill:#fee2e2,stroke:#c53030,color:#1a202c
   classDef out fill:#ffffff,stroke:#718096,color:#1a202c
-  class GW,SES,ACT,TOK,VIE,BK,HO core
-  class EX,RC,VPN run
-  class OA,NG,WS,AG,SU,SA bad
-  class WD,OR,SW ext
-  class BR,UP,DK,PN out
+  class GW,SES,ACT,TOK,VIE,BK core
+  class EX,RC run
+  class OA,NG,WS,AG,SU,SA,VPN bad
+  class WD,OR,SW,CLI ext
+  class BR,HO,UP,DK,PN out
 ```
 
 | | |
@@ -173,7 +178,7 @@ flowchart TB
 
 | Mechanism | Service | A plugin or an agent declares | Who uses it |
 |---|---|---|---|
-| session | sessions | [packages, build and start commands](#the-agents-container) | drivers |
+| session | sessions | [packages, commands, variables, briefing](#the-agents-container) | drivers |
 | sidecar | sessions, which alone starts containers | image, command, mounts (workspace, data), whom it serves (user, agent, gateway, another sidecar), when it starts, features | as declared |
 | action | actions | name, arguments, answer, who may call it, the code that does it | the agent by MCP; drivers directly |
 | token | tokens | type, the code that mints it, how long it lives | the agent's container, other plugins' code |
@@ -186,10 +191,10 @@ The only way from a cable to anything else of the sandbox; what the policy does 
 
 | Caller | Known by |
 |---|---|
-| a driver, a container that runs the agent's code | the cable its connection arrives on, never its address |
+| a driver, a container that runs the agent's code, a sidecar for the gateway | the cable its connection arrives on, never its address |
 | what the gateway passes on | the name that the gateway gives |
 | a trusted container | the name that it gives |
-| `run.sh`, the one driver without a cable | a port published on `127.0.0.1`: trusted |
+| who uses the CLI | the broker's host socket, which the installation's user alone opens |
 
 That a cable says who calls **rests on an experiment still to be made**; if it is refuted, each container with a cable keeps a key. Until then SEC-103 stands.
 
@@ -220,7 +225,8 @@ flowchart LR
 | the agent's container | actions | always; each action by its grant |
 | | a route, a sidecar that serves the agent | by its grant |
 | a sidecar with a cable | a route, another sidecar | as declared, by its grant |
-| a driver | the services and the sidecars that its own rule names | always |
+| a driver | the operations and sidecars that its `driver.json` names | always, nothing else |
+| a sidecar for the gateway | | nothing: the gateway connects to it |
 | a container of a run | one of another run | never |
 
 Within the trusted network nothing is checked but [which operation a caller may ask for](../src/services/interface/spec/ARCHITECTURE.md#callers-and-their-tokens).
@@ -265,7 +271,10 @@ flowchart LR
   class PK,BC,SC,AG run
 ```
 
-A step that fails stops the run.
+| | |
+|---|---|
+| A step that fails | stops the run; a start command that is declared so only warns |
+| Variables, briefing | declared beside the commands |
 
 ### Token or route
 

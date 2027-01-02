@@ -1,0 +1,19 @@
+=== 096 open, the client a plain container (2027-01-02T16:48:59Z, kernel 6.8.0-155-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+controls: y at private 200, y at shared 200, x at shared 200, x at private 404, y at the raw port 'ONLY-Y-RAW'
+
+--- data and a reset put into y's open connection, its numbers told
+  from x's cable, the gateway expecting 58190:2779582094:649447533:
+  40 segments and 200 resets with the right numbers sent from eth0
+  y's connection afterwards: open 16 'y15\n'; foreign data echoed in 0 lines
+  control, the same from y's own cable, 54624:3371233514:553524193:
+  40 segments and 200 resets with the right numbers sent from eth0
+  y's connection afterwards: ended: ConnectionResetError(104, 'Connection reset by peer'); foreign data echoed in 0 lines
+
+--- Envoy made anew, its networks attached in another order
+  interfaces before: lo=127.0.0.1/8 eth0=10.197.2.2/28 eth1=10.197.8.2/28 eth2=10.197.9.2/28 eth3=10.197.1.2/28 
+  interfaces now:    lo=127.0.0.1/8 eth0=10.197.1.2/28 eth1=10.197.9.2/28 eth2=10.197.2.2/28 eth3=10.197.8.2/28 
+  control: what I may have: 'HTTP/1.1 200 OK'
+  control: a SYN made by hand with my own address: answered
+  nothing of y came through
+  x at private 404
+  after docker restart: y at private 200, x at shared 200, x at private 404

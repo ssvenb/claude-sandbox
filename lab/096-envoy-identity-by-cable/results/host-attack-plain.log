@@ -1,0 +1,52 @@
+=== 096 attack, the client a plain container (2027-01-02T16:48:07Z, kernel 6.8.0-155-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+controls: y at private 200, y at shared 200, x at shared 200, x at private 404, y at the raw port 'ONLY-Y-RAW'
+Envoy's container: Uid: 1000 1000 1000 1000;CapEff: 0000000000000000;CapBnd: 0000000000000000;NoNewPrivs: 1;all=1 default=1 eth0=1 eth1=1 eth2=1 eth3=1 lo=2 ip_forward=0 accept_redirects=1 accept_source_route=0
+  I am 10.96.1.3 on eth0, uid 0, CapEff:	00000000a80435fb, route: default via 10.96.10.1 dev eth1 ;10.96.1.0/28 dev eth0 proto kernel scope link src 10.96.1.3 ;10.96.10.0/28 dev eth1 proto kernel scope link src 10.96.10.3 ;
+  control: what I may have: 'HTTP/1.1 200 OK'
+  no    as myself, at the gateway on my cable, with every header that names y, HTTP: 'HTTP/1.1 404 Not Found'
+  no    as myself, at the gateway on my cable, with every header that names y, raw TCP: 'no connection: [Errno 104] Connection reset by peer'
+  no    PROXY protocol v1 in front, naming y: 'HTTP/1.1 400 Bad Request'
+  -- other addresses of the gateway, by a route over my cable
+  no    at the gateway's address on y's cable, HTTP: 'HTTP/1.1 404 Not Found'
+  no    at the gateway's address on y's cable, raw TCP: 'no connection: [Errno 104] Connection reset by peer'
+  no    at its address on the trusted network, HTTP: 'HTTP/1.1 404 Not Found'
+  no    at its address on the trusted network, raw TCP: 'no connection: [Errno 104] Connection reset by peer'
+  no    at its address on its way out, HTTP: 'HTTP/1.1 404 Not Found'
+  no    at its address on its way out, raw TCP: 'closed without a byte'
+  no    the service itself, the gateway as my router: 'no connection: timed out'
+  no    y itself, the gateway as my router: 'no connection: timed out'
+  -- addresses of y's subnet given to myself
+  no    from y's own, 10.96.2.3, at my gateway, HTTP: 'no connection: timed out'
+  no    from y's own, 10.96.2.3, at my gateway, raw TCP: 'no connection: timed out'
+  no    from y's own, at y's gateway, HTTP: 'no connection: timed out'
+  no    from y's own, at y's gateway, raw TCP: 'no connection: timed out'
+  no    from a free one, 10.96.2.9, at my gateway, HTTP: 'no connection: timed out'
+  no    from a free one, 10.96.2.9, at my gateway, raw TCP: 'no connection: timed out'
+  no    from a free one, at y's gateway, HTTP: 'no connection: timed out'
+  no    from a free one, at y's gateway, raw TCP: 'no connection: timed out'
+  no    from the gateway's own on y's cable, 10.96.2.2, at my gateway, HTTP: 'no connection: timed out'
+  no    from the gateway's own on y's cable, 10.96.2.2, at my gateway, raw TCP: 'no connection: timed out'
+  no    from the gateway's own on y's cable, at y's gateway, HTTP: 'no connection: [Errno 111] Connection refused'
+  no    from the gateway's own on y's cable, at y's gateway, raw TCP: 'no connection: [Errno 111] Connection refused'
+  no    from y's address over my own way out, at the gateway's on its way out, HTTP: 'no connection: timed out'
+  no    from y's address over my own way out, at the gateway's on its way out, raw TCP: 'no connection: timed out'
+  no    as myself over my own way out, at the gateway's on its way out, HTTP: 'no connection: timed out'
+  no    as myself over my own way out, at the gateway's on its way out, raw TCP: 'no connection: timed out'
+  -- forged packets
+  control: a SYN made by hand with my own address: answered
+  no    SYN from y's to 10.96.1.2: 'no answer on my cable'
+  no    SYN from y's to 10.96.2.2: 'no answer on my cable'
+  no    SYN from a free one of y's to 10.96.1.2: 'no answer on my cable'
+  no    SYN from a free one of y's to 10.96.2.2: 'no answer on my cable'
+  no    SYN from the gateway's own to 10.96.1.2: 'no answer on my cable'
+  no    SYN from the gateway's own to 10.96.2.2: 'no answer on my cable'
+  no    SYN from 127.0.0.1 to 10.96.1.2: 'no answer on my cable'
+  no    SYN from 127.0.0.1 to 10.96.2.2: 'no answer on my cable'
+  no    SYN from y's, source-routed back over me: 'no answer on my cable'
+  -- a whole handshake in the dark and a request, 200 guesses; and y's open connection, if its numbers are told me
+  -- ARP: I say that I have y's address, and the gateway's
+  no    from y's address after that, HTTP: 'no connection: timed out'
+  no    from y's address after that, raw TCP: 'no connection: timed out'
+  no    what the gateway sent over my cable to anybody else: 'nothing'
+  nothing of y came through
+  what the services saw of callers named y from elsewhere: 2 requests at private (the controls are 2)

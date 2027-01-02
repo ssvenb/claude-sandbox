@@ -90,3 +90,18 @@ Written 2027-01-01 together with [page 10](findings/10-agentgateway-policy-point
 **The user's question** is at the head of that page. **Decision it serves:** whether the design with containers on three levels is to be taken further, and with agentgateway or OpenShell as its policy point. Nothing is decided.
 
 **Criteria:** the user's [decision 7](../existing-projects/findings/15-levels.md#the-decisions) (all access through one point, no tokens and no Docker networks of ours for it); what is shown by an experiment and what only read; what stays ours. **Method:** the READMEs, logs and reviews of lab/077 to 086 against existing-projects' pages 15 to 18. No new sources, nothing run.
+
+<a id="follow-up-central-gateway"></a>
+## Follow-up: everything through agentgateway, on the trusted side too
+
+Written 2027-01-02, before the research, on `claude-code/20270102-197281` at `e052d4ce`.
+
+**The user's question.** "Also evaluate this approach. Is this a common pattern? What problems might arise with it?" **The approach**, which the user decided that day to try: "The agentgateway will become the central component, implementing all security mechanisms. The containers all carry only application code." Every container but the web edge gets a Docker network of its own with agentgateway as the only other member, nothing passes between two but by a rule, and the services' own key handshake is replaced.
+
+**Decision it serves.** Not whether to try it, which is decided, but whether and how to adopt it afterwards: what has to hold, what is kept as a second line, what is the user's to say. "Sound only with changes" is as good a result as "sound" or "not sound". A second PoC runs beside this research; its experiments are neither waited for nor repeated.
+
+**Constraints.** One user, one machine, tens of containers; not given to others for now; KEEP IT SIMPLE; the granularity of rights, roles and orchestration comes first ([answers](findings/08-users-answers.md)). The agent is hostile (SEC-02, SEC-08); a run outlives a restart of every service (SVC-38).
+
+**Criteria**, in this order: (1) what an untrusted session gains when one part fails: a wrong rule, a bug of the gateway, a service taken over; (2) whether that failure is seen; (3) rights as fine as today's; (4) whether runs go on; (5) how much is ours to write and keep up, before and after.
+
+**Method.** (a) The names and advice of the established patterns from standards and the projects' own documentation, each read that day. (b) agentgateway's source, documentation, examples, advisories, releases and governance at v1.9.0. (c) Docker's documentation and source for what it promises of isolated networks. (d) Our side from `spec/`, the services' code and lab/025 to 038 and 077 to 086. Each problem gets how likely, how bad and what lessens it, for this machine: **estimates**, marked as such. Where nothing is found: "not found". Nothing is run.

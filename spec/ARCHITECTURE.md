@@ -5,11 +5,12 @@ What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md).
 ## Layers
 
 ```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart TB
   subgraph EXT["Extensions: one folder each, adding one changes nothing below"]
     direction LR
-    DRV["<b>Drivers</b> · drivers/&lt;name&gt;<br/>driver.json<br/>starts and shows runs"]
     PLG["<b>Plugins</b> · plugins/&lt;name&gt;<br/>plugin.json · plugin.py<br/>what a run can do"]
+    DRV["<b>Drivers</b> · drivers/&lt;name&gt;<br/>driver.json<br/>starts and shows runs"]
     AGT["<b>Agents</b> · agents/&lt;name&gt;<br/>agent.json · agent.py<br/>works in a run"]
   end
 
@@ -41,10 +42,10 @@ flowchart TB
   DK[("Docker")]
   VOL[("the stack's volume")]
 
-  DRV --> DI
   PLG --> PI
+  DRV --> DI
   AGT --> AI
-  DI --> PI & AI & SC
+  DI --> PI & SC & AI
   PI & AI --> SC
   SC == "TLS 1.3 over TCP" ==> SI
   SI -. "base of" .-> SV

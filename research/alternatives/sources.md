@@ -25,6 +25,8 @@ Read in full or nearly so: cloud sessions, Projects, cloud environments, schedul
 
 **Page 10** has no web sources: it rests on [lab/agentgateway](../../lab/agentgateway/README.md), lab/077 to 086 with their results, and the reviews of pull request #618. That agentgateway opens chosen hosts and passes the rest on, until then inferred from its examples, was seen in [lab/077](../../lab/077-gateway-egress/README.md).
 
+**Page 14** has none either: it rests on [the same stand](../../lab/agentgateway/README.md#087-to-095), lab/087 to 095 with their scripts and results, and the reviews of pull request #621.
+
 **Page 11** was read on **2027-01-02**, by one agent, without helpers. The NIST papers, Istio's, Docker's and OWASP's pages were searched for the points in question and the passages around them read, each quote checked against the text. agentgateway: cloned at v1.9.0 (`c6589dd8`); its rules, the merging of policies, the reload and the log read in code; all 18 advisories read; the release notes searched for breaking changes and removals; issues searched by title. Commits counted with git.
 
 ## By page

@@ -2,7 +2,7 @@
 
 # What else enforces zero trust for agents?
 
-Written 2027-01-02, all sources read that day; [list](../sources.md#zero-trust-agents) · [plan](../plan.md#follow-up-zero-trust-agents). It goes on from [page 11](11-central-gateway-design.md) (the user's design) and [page 12](12-mesh-for-docker.md) (meshes). Nothing was run, nothing is decided.
+Written 2027-01-02, all sources read that day; [list](../sources.md#zero-trust-agents) · [plan](../plan.md#follow-up-zero-trust-agents). It goes on from [page 11](11-central-gateway-design.md) (the user's design) and [page 12](12-mesh-for-docker.md) (meshes). Nothing was run, nothing is decided. The PoC of the design, finished the same day: [page 14](14-central-gateway-poc.md).
 
 **The user's question:** "Research first if there are any other mechanisms commonly used to enforce some kind of zero trust like architecture in the era of agents."
 
@@ -131,7 +131,7 @@ Macaroons are in production at [Fly.io](https://docs.fly.io/security/tokens), fo
 | Question | Does a common mechanism settle it? |
 |---|---|
 | **What proves who calls, with several plugins in one container?** | **In part: it rules out the token.** The common unit is one identity for each workload. A run's plugins share one process (SEC-29), so a token that one holds all can read. Only OpenShell tells programs apart, and not inside one process. So: **the container alone, and a container of its own for the plugin whose rights must differ.** OWASP's [AISVS 9.3.1](https://github.com/OWASP/AISVS/blob/main/1.0/en/0x10-C09-Orchestration-and-Agentic-Action.md) asks for each tool to be isolated, too |
-| **How does a program on the host get in?** | **No, practice goes both ways.** Docker's own way in is a unix socket, and [MCP's security advice](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices) names a token or a unix socket for local servers. **OpenShell uses a client certificate**, by default, over `https://127.0.0.1:17670` ([its page](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/authentication.md)). **Recommended here: the socket** [I], for two reasons of our own: one user, whom the kernel names, so there is no secret to keep or renew; and we do it already (SEC-125). *Trade-off:* agentgateway v1.9.0 listens on IP addresses only, so a small relay stands before it, while it checks client certificates itself ([lab/078](../../../lab/078-gateway-who-calls/README.md)) |
+| **How does a program on the host get in?** | **No, practice goes both ways.** Docker's own way in is a unix socket, and [MCP's security advice](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices) names a token or a unix socket for local servers. **OpenShell uses a client certificate**, by default, over `https://127.0.0.1:17670` ([its page](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/authentication.md)). **Recommended here: the socket** [I], for two reasons of our own: one user, whom the kernel names, so there is no secret to keep or renew; and we do it already (SEC-125). *Trade-off:* agentgateway v1.9.0 listens on IP addresses only, so a small relay stands before it, while it checks client certificates itself ([lab/078](../../../lab/078-gateway-who-calls/README.md)). Since then **both were run from the host** and each refused another local user; the relay is one container ([lab/093](../../../lab/093-from-the-host/README.md)) |
 | **One gateway or two?** | **No.** E2B has one for many, OpenShell on Docker and GitHub one for each. None was found that puts its own trusted services behind the same proxy as the sandboxes, which speaks for **at least two** [I, medium] |
 | *Unusual:* **one shared proxy** | **No.** For sandboxes it is less unusual than page 11 said, by E2B. For all internal traffic no example was found still. Istio's warning ([page 11](11-central-gateway-design.md#against)) stands, and OpenShell on Docker heeds it |
 | *Unusual:* **the address as identity** | **For sessions: it has a precedent**, where the address is checked outside the sandbox. **For the trusted side: no.** Common there is a certificate or a token, a secret in each container, as today's handshake is. None does it cheaper |
@@ -157,7 +157,7 @@ Macaroons are in production at [Fly.io](https://docs.fly.io/security/tokens), fo
 **Take the second form if** ASM-131 or ASM-135 is refuted, or if you hold it unacceptable that one broken gateway gives up all sessions' keys.
 
 <a id="memory"></a>
-**Its memory is not what speaks against it** [F, figures; E, sum]. The maker's figures are for v1.4.0: 26 MiB on average and 34 at the peak in a 3-second run at full load with three samples, 13 and 17 MiB in 30 seconds at 900 requests a second ([benchmark](https://agentgateway.dev/blog/2026-08-13-benchmarking-agentgateway-vs-litellm-rust-mode.md)). Our second PoC measured 16 MiB for one v1.9.0 gateway on 62 networks (`lab/090`, pull request #621, **not yet merged**). So thirty would take about 0.5 GiB, 1 GiB at full load. None of these measured thirty side by side.
+**Its memory is not what speaks against it** [F, figures; E, sum]. The maker's figures are for v1.4.0: 26 MiB on average and 34 at the peak in a 3-second run at full load with three samples, 13 and 17 MiB in 30 seconds at 900 requests a second ([benchmark](https://agentgateway.dev/blog/2026-08-13-benchmarking-agentgateway-vs-litellm-rust-mode.md)). Our second PoC measured 16 MiB for one v1.9.0 gateway on 62 networks ([lab/090](../../../lab/090-many-networks/README.md)). So thirty would take about 0.5 GiB, 1 GiB at full load. None of these measured thirty side by side.
 
 <a id="departures"></a>
 ### Where this goes against what you decided
@@ -170,7 +170,7 @@ Macaroons are in production at [Fly.io](https://docs.fly.io/security/tokens), fo
 
 **The handshake, in full** [I, medium]. Page 11 says it goes last; this page says what should take its place.
 
-- **Keeping it costs** about 240 lines of our own security code and a key in each container. And it costs the design's aim there: the handshake runs from end to end, so a gateway between sees who connects and **not which op**. Rules by op at the gateway and today's handshake exclude each other.
+- **Keeping it costs** about 240 lines of our own security code and a key in each container. And it costs the design's aim there: the handshake runs from end to end, so a gateway between sees who connects and **not which op** (shown since in [lab/088](../../../lab/088-own-wire-through/README.md)). Rules by op at the gateway and today's handshake exclude each other.
 - **Replacing it by the address** is the simplest and meets "only application code". The guidance for agents is against it, and it is weaker than what runs today.
 - **Replacing it by a client certificate that the gateway checks** gives rules by op and a proof. It leaves a key in each container, but no code of ours for it.
 
@@ -178,13 +178,15 @@ Macaroons are in production at [Fly.io](https://docs.fly.io/security/tokens), fo
 
 ### To be shown first
 
-For the two gateways: what page 11 lists, ASM-131 to ASM-136. For the stronger form alone: **ASM-137**, thirty gateways beside thirty sessions stay light, start fast and keep apart ([row](../../assumptions.md)). It need not be tested unless you want that form. The relay for the host belongs to the second PoC's "way in from the host".
+For the two gateways: what page 11 lists, ASM-131 to ASM-136. For the stronger form alone: **ASM-137**, thirty gateways beside thirty sessions stay light, start fast and keep apart ([row](../../assumptions.md)). It need not be tested unless you want that form. The relay for the host has been shown by the second PoC (lab/093). That PoC decided none of ASM-131 to ASM-137 ([what it adds to each](14-central-gateway-poc.md#assumptions-touched)).
 
 **Not recommended:** OAuth or SPIRE between our own containers, a policy engine, narrowing tokens, eBPF. Each solves a problem of many teams, machines or companies. Look again when the sandbox spans several machines or serves several people.
 
 ### Decisions for the user
 
-1. **One gateway, two, or one for each session?** Recommended: two. One for each session is safer and gives up "one central component".
+All open; beside the PoC's and page 11's recommendations in [one table](14-central-gateway-poc.md#decisions).
+
+1. **One gateway, two, or one for each session?** Recommended: two, one for the sessions and one for the trusted side. That answers a takeover; the PoC's two identical ones standing answer a crash. One for each session is safer and gives up "one central component".
 2. **The container alone as the caller, with a container of its own where a plugin's rights must differ?** Recommended. No token.
 3. **The way in from the host: a unix socket or a client certificate?** Recommended: the socket. Both are in use.
 4. **Do the services keep their lists of callers?** Recommended: yes, against "only application code".

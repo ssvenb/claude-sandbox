@@ -6,7 +6,7 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 
 **The user's question:** "Could we make the agentgateway our central policy enforcement if we move to the 'containers on different levels' architecture? So everything that is not injected into the container directly goes through the gateway?"
 
-**The next question**, of 2027-01-02, all internal traffic through it on the trusted side too, and no security in the services: [page 11](11-central-gateway-design.md); what others use for agents: [page 13](13-zero-trust-for-agents.md). It adds two settings to the [five](#defaults) below, strict `rp_filter` and the log's fields.
+**The next question**, of 2027-01-02, all internal traffic through it on the trusted side too, and no security in the services: [page 11](11-central-gateway-design.md); what others use for agents: [page 13](13-zero-trust-for-agents.md); **the second PoC, which tried it: [page 14](14-central-gateway-poc.md)**. The [five settings](#defaults) below have grown since: two more from that PoC, two from page 11 ([all of them](14-central-gateway-poc.md#settings)).
 
 ## Answer
 
@@ -25,7 +25,7 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 |---|---|---|---|
 | [077 egress](../../../lab/077-gateway-egress/README.md) ([ASM-117](../../assumptions.md)) | On the real GitHub, with a placeholder in the container: one session pushed and opened a pull request, the other was refused at the gateway. A replaced token file counted after about 1.1 s. Other hosts pass unread | **`inconclusive`** | That Claude Code answers a prompt through it is not shown. The limit to one repository does not cover GraphQL |
 | [078 who calls](../../../lab/078-gateway-who-calls/README.md) | The address is enough with a Docker network for each session; nothing is minted. A login on `CONNECT`, a client certificate and a bearer token work too, each a secret of ours | `confirmed` | On a shared network, root with `NET_ADMIN` takes the other's address |
-| [079 no way round](../../../lab/079-gateway-no-way-round/README.md) | Sessions reach only the gateway, and nothing when it is stopped | `confirmed` | Only with three settings that are not the default. In a sandbox, not on a real host |
+| [079 no way round](../../../lab/079-gateway-no-way-round/README.md) | Sessions reach only the gateway, and nothing when it is stopped | `confirmed` | Only with three settings that are not the default. In a sandbox; since then on a virtual machine with plain `dockerd` ([lab/095](../../../lab/095-real-host/README.md)) |
 | [080 a path for each session](../../../lab/080-gateway-path-per-session/README.md) | One shared service; the other session's path is refused in 20 spellings | `confirmed` | Only with `normalize`. The service must not decode paths twice |
 | [081 rules change](../../../lab/081-gateway-rules-change/README.md) | A changed file counts after about 0.3 s; the other sessions' connections go on | `confirmed` | What is open under a rule taken away goes on too |
 | [082 TCP](../../../lab/082-gateway-tcp/README.md) | `ssh` and `psql` into two VPNs with the same private address, told apart by name, allowed by session | `confirmed` | The VPNs are stand-ins |
@@ -51,7 +51,7 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 | By default | Setting |
 |---|---|
 | Docker lets the gateway's container forward packets: root with `NET_ADMIN` in a session gets out past every rule | `--sysctl net.ipv4.ip_forward=0` |
-| "Open internet" includes our own services and the other sessions | `AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS` with the private ranges |
+| "Open internet" includes our own services and the other sessions, and the host's services at its public addresses ([lab/095](../../../lab/095-real-host/README.md)) | `AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS` with the private ranges **and the host's own public addresses** |
 | Every session reads the gateway's metrics | `statsAddr`, `readinessAddr` on loopback |
 | `/sessions/a/../b` passes as a's | `normalize` with four rules |
 | A stop cuts WebSockets and tunnels at once | `connectionMinTerminationDeadline`; for an `ssh` session of hours it must be hours |
@@ -75,7 +75,7 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 | A TCP rule added and taken away while the session runs (ASM-111) | Shown with a raw tunnel (081), **but what is open goes on** | Read; it closes connections whose rule changed | **agentgateway**, but for the closing |
 | Two VPNs with the same address (ASM-108) | Shown with stand-ins (082), without a router or name server of ours; programs must be told the way | Read: needs a router and a name server of ours; programs need no setting | **agentgateway**; ASM-108 asks more (HTTPS, no proxy setting, one VPN stopped, a third added) |
 | One VPN | By the same way (082), with a `CONNECT` proxy in the VPN's container | Shown with a stand-in (ASM-82, [054](../../../lab/054-vpn-by-policy/README.md)): HTTPS, HTTP and raw TCP, no proxy setting in the programs, **but with a proxy, a name server and a supervisor image of ours** | both |
-| No way round | Shown (079): TCP, UDP, DNS, other containers, also as root with `NET_ADMIN` and with the gateway stopped; in a sandbox, with three settings that are not the default | In part (050): two public addresses refused without our proxy, private ones refused by our proxy; UDP not tried, nor with the gateway stopped | **agentgateway** more fully |
+| No way round | Shown (079): TCP, UDP, DNS, other containers, also as root with `NET_ADMIN` and with the gateway stopped; in a sandbox and on a virtual machine with plain `dockerd` (095), with three settings that are not the default | In part (050): two public addresses refused without our proxy, private ones refused by our proxy; UDP not tried, nor with the gateway stopped | **agentgateway** more fully |
 | Browser to a session's server (ASM-109) | Shown for a page and a WebSocket (084); VS Code not tried | Read | **agentgateway**, in part |
 | MCP by tool and argument | Shown (083) | By tool: read | **agentgateway** |
 | `git push` and a pull request with a placeholder | Shown (077) | Shown for `GET` alone ([050](../../../lab/050-open-internet-proxy/README.md)); push is ASM-99, `untested` | **agentgateway** |
@@ -93,7 +93,9 @@ Of 2027-01-01, from the PoC of pull request #618: [the shared stand](../../../la
 
 ## Not tested
 
-A real VPN · a real browser beyond 084's three engines · a real host (all ran in a Sysbox sandbox) · UDP through the gateway · many sessions at once · `https` and other names than `.localhost` inwards.
+A real VPN · a real browser beyond 084's three engines · bare metal · UDP through the gateway · `https` and other names than `.localhost` inwards.
+
+**Tried since**, by the second PoC ([page 14](14-central-gateway-poc.md)): plain `dockerd` on a virtual machine (095), and 20 sessions of three containers on 62 networks at once (090).
 
 <a id="answers"></a>
 ## The user's answers, 2027-01-01 and 2027-01-02
@@ -117,15 +119,15 @@ A real VPN · a real browser beyond 084's three engines · a real host (all ran 
    The second does not do away with the networks (**inference**, high): without one that leads only to the gateway a session can go round it (079), and on a shared one sessions can reach each other unless something else keeps them apart. So it adds secrets and saves little.
 
 **Recommendation** (inference, medium): **if** the levels design is taken further and Docker networks may carry the identity (question 2), prefer agentgateway to OpenShell as its policy point: most of what the design asks of the network is shown with it and only read with OpenShell, and its restart leaves sessions alone.
-*Trade-off:* networks, minting and the wall around the agent stay ours, the defaults must be held by a test, and it is a large program with [18 advisories](04-parts.md#a-router-that-enforces-a-sandboxs-permissions). First steps then: the two assumptions below. If the networks are to go, OpenShell stays the candidate, with its assumptions to be tested.
+*Trade-off:* networks, minting and the wall around the agent stay ours, the defaults must be held by a test, and it is a large program with [18 advisories](04-parts.md#a-router-that-enforces-a-sandboxs-permissions). First step then: ASM-129 below; ASM-130 has been shown since. If the networks are to go, OpenShell stays the candidate, with its assumptions to be tested.
 
 ## Assumptions
 
 | ID | In short | Shown so far |
 |---|---|---|
 | **ASM-129** | Claude Code answers on a subscription token that agentgateway adds, at the real API | all but the real API (086) |
-| **ASM-130** | No way round the gateway on a real host | the same in a Sysbox sandbox (079) |
+| **ASM-130** | No way round the gateway on a real host | **`doable`**, by [lab/095](../../../lab/095-real-host/README.md): on a virtual machine with plain `dockerd`, not bare metal, with the host's public addresses blocked too; ping and IPv6 against the host's own addresses |
 
-ASM-117 is [page 04's](04-parts.md): there the gateway passes Anthropic's host on unread and adds no token for it.
+The page stays `open` for ASM-129. ASM-117 is [page 04's](04-parts.md): there the gateway passes Anthropic's host on unread and adds no token for it.
 
 **Confidence:** high on what the experiments show, as their logs were reviewed; medium on the whole together: 085 alone had five of the ways in one gateway.

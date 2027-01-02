@@ -2,7 +2,7 @@
 
 # Everything through agentgateway, on the trusted side too
 
-Written 2027-01-02, all web sources read that day; ours at `e052d4ce`. [Plan](../plan.md#follow-up-central-gateway) · [sources](../sources.md#central-gateway). It goes on from [page 10](10-agentgateway-policy-point.md), which looked at sessions against the rest only. **Nothing was run for this page.** A second PoC tests the design at the same time; what it covers is [named below](#assumptions) and not judged here.
+Written 2027-01-02, all web sources read that day; ours at `e052d4ce`. [Plan](../plan.md#follow-up-central-gateway) · [sources](../sources.md#central-gateway). It goes on from [page 10](10-agentgateway-policy-point.md), which looked at sessions against the rest only. **Nothing was run for this page.** A second PoC tested the design at the same time. Its results are on [page 14](14-central-gateway-poc.md); **where they answer or correct something here, the place says so** ("PoC:").
 
 **The user's question:** "Also evaluate this approach. Is this a common pattern? What problems might arise with it?" **The approach**, decided by the user to be tried: "The agentgateway will become the central component, implementing all security mechanisms. The containers all carry only application code."
 
@@ -46,7 +46,7 @@ Marks: **[F]** read in the source linked; **[I]** our inference; **[E]** our est
 - **The network as identity.** "Network location alone does not imply trust" (800-207, 2.1, tenet 2). Google's production relies on service identity "rather than the location in the production network, such as IP address" ([BeyondProd](https://cloud.google.com/docs/security/beyondprod)). An address "should not be the single factor" ([CWE-291](https://cwe.mitre.org/data/definitions/291.html)) [F].
   *How far it applies* [I, medium]: these warn of networks that many share, where being inside is the proof. Here each network has one client, and root's broker decides which. That is nearer to a name given by whoever starts the container. It holds only as long as nobody can send with another's address, and a strict reading of "zero trust" is still not met. **So "zero trust" describes the rules of the design, not its way of knowing who calls.**
 - **Services without checks of their own.** "Each service must enforce access to its protected operations, including internal calls"; gateway checks "complement these controls" ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Microservices_Security_Cheat_Sheet.html)). **NIST differs**: the gateway "can be leveraged to centralize enforcement of authentication and access control for all downstream microservices, eliminating the need to provide authentication and access control for each of the individual services". Its condition: as anything well placed on the network could then connect past the gateway, "mitigating controls such as mutual authentication should be leveraged". It puts the coarse "Permit to Call" at the gateway and finer, business-related decisions nearer to the service ([SP 800-204](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-204.pdf), 4.1, MS-SS-2) [F]. **The two sources contradict each other here.**
-  *How far it applies* [I, medium]: NIST's condition is what a network for each container is meant to meet, by another means than the one it names; shown in a sandbox (079), on a real host still open (ASM-130). So **by NIST the design is permissible**, with who owns which session left to the service. OWASP's reason carries over as far as a gateway's yes does not prove that the op is allowed, which matters where a rule is wrong; its concern with objects, tenants and business rules is small here, with one user, but for sessions among each other.
+  *How far it applies* [I, medium]: NIST's condition is what a network for each container is meant to meet, by another means than the one it names; shown in a sandbox (079) and, by the PoC, on a virtual machine with plain `dockerd` (ASM-130, `doable`, 095). So **by NIST the design is permissible**, with who owns which session left to the service. OWASP's reason carries over as far as a gateway's yes does not prove that the op is allowed, which matters where a rule is wrong; its concern with objects, tenants and business rules is small here, with one user, but for sessions among each other.
   Checks of another kind stay with the services in any case: injection, encoding and the like are not done by a gateway (the same paper, 3.2) [F].
 - **Logic in the middle.** "Smart endpoints and dumb pipes" ([Fowler and Lewis](https://martinfowler.com/articles/microservices.html)) and Thoughtworks' "[overambitious API gateways](https://www.thoughtworks.com/radar/platforms/overambitious-api-gateways)" warn of **business** logic there; the latter grants gateways "authentication and rate limiting" [F]. Who may call which op is fine by that. Who owns which session, and `maxSessions`, is not, and the gateway [cannot do it anyway](10-agentgateway-policy-point.md#ours).
 
@@ -82,7 +82,7 @@ Between an agent and the sandbox service stand three things today: no network jo
 | **`allow` rules attached at the same phase widen each other**: "allow rules are OR'd across both". A general `allow` beside a strict one opens the strict one. Only `require` narrows | the same file, [`binds.rs`](https://github.com/agentgateway/agentgateway/blob/v1.9.0/crates/agentgateway/src/store/binds.rs) |
 | **Validation finds wrong syntax, not rules that fail** when a request comes: "Test a new rule against real traffic before you rely on it" | [Network authorization](https://agentgateway.dev/docs/standalone/latest/documentation/configuration/security/authorization/network-authz.md) |
 | **Nothing counts such failures**; a metric is only asked for | [#4583](https://github.com/agentgateway/agentgateway/issues/4583) |
-| A policy whose target matches nothing is ignored; five settings are open by default | [page 10](10-agentgateway-policy-point.md#defaults) |
+| A policy whose target matches nothing is ignored; seven settings have to differ from the default | [page 10](10-agentgateway-policy-point.md#defaults), [page 14](14-central-gateway-poc.md#settings) |
 | **A mistake in a rule is the user's own**, not a vulnerability; so is a documented dangerous default | [its security policy](https://github.com/agentgateway/agentgateway/blob/v1.9.0/SECURITY.md) |
 
 *Lessens it:* `allow` rules on every route, `require` for what must always hold, never `deny`; one generator for all rules; a program that asks for every pair of caller and op and expects a refusal by default (ASM-132); and the services' own lists kept (ASM-133).
@@ -100,9 +100,9 @@ It would give an attacker every key it adds, every caller's name, and a path to 
 <a id="outage"></a>
 ### 3. The gateway down · likely now and then, bad
 
-Everything stands still, as meant. **But a run dies of it** [I, high, from our requirements]: a service closes a run 8 to 10 s after the last connection that held it has ended (SVC-34). The long grace, 30 to 90 s, counts from a restart of **the service** (SVC-37), and the service would not have restarted. Today one service's outage is one service's; here all connections end at once. In lab/085 a crash took 1.0 s and a restart 3.9 s, so a plain one passes; a wrong setting, a full disk or a slow start does not. That breaks SVC-38 in spirit.
+Everything stands still, as meant. **But a run dies of it** [I, high, from our requirements]: a service closes a run 8 to 10 s after the last connection that held it has ended (SVC-34). The long grace, 30 to 90 s, counts from a restart of **the service** (SVC-37), and the service would not have restarted. Today one service's outage is one service's; here all connections end at once. In lab/085 a crash took 1.0 s and a restart 3.9 s, measured with one session. **PoC: at 62 networks a crash took about 8.7 s** ([lab/091](../../../lab/091-all-depends-on-it/README.md)), since Docker puts the restarted container on its networks one by one. So not even a plain crash passes safely, and a wrong setting, a full disk or a slow start does not. That breaks SVC-38 in spirit.
 
-*Lessens it:* a longer grace, or one that counts from the gateway's return; always a handover, never a restart; the last good configuration kept to start from. A broken file leaves the old rules in force while it runs (081), but at a start there are no old ones [I].
+*Lessens it:* a longer grace, or one that counts from the gateway's return; always a handover, never a restart (PoC: no new call failed, nor with two identical ones standing and one killed); the last good configuration kept to start from. A broken file leaves the old rules in force while it runs (081), but at a start there are no old ones [I].
 
 ### 4. One session hurts the others · possible, moderate
 
@@ -111,7 +111,7 @@ All share its memory and processor. Three of the latest advisories are about exh
 <a id="identity"></a>
 ### 5. Identity by network · unlikely if set up right, very bad
 
-- **Another's address.** agentgateway's rules know `source.address`; that it can tell the **interface** a connection came by was not found in its documentation or source [F]. On isolated networks lab/028 showed a client with `NET_ADMIN` completing connections under an address of another network, against a listener bound to one interface. Against a plain listener, which agentgateway's is by default, all attempts failed, as did the one in 078. **Strict `rp_filter` stopped all of them.** Our services have it today (SEC-107); the PoC's stand does not. **It belongs on the list as a sixth setting** (ASM-131).
+- **Another's address.** agentgateway's rules know `source.address`; that it can tell the **interface** a connection came by was not found in its documentation or source [F]. On isolated networks lab/028 showed a client with `NET_ADMIN` completing connections under an address of another network, against a listener bound to one interface. Against a plain listener, which agentgateway's is by default, all attempts failed, as did the one in 078. **Strict `rp_filter` stopped all of them.** Our services have it today (SEC-107); the PoC's stand does not. **It belongs on the list of settings** (ASM-131). PoC: not tried, its stand leaves `rp_filter` as Docker sets it.
   [Earlier research](../../compose-stack/findings/03-identity.md#can-the-users-condition-be-met) had concluded "never by the peer address", only by interface (its C4). The design goes back on that; strict `rp_filter` is what makes it defensible.
 - **An address used again.** A session ends, its block goes to another, and the old rule still stands: the new one has the old one's rights. *Lessens it:* take the rule away before the network; blocks given out in turn (ASM-136).
 - **More than one caller in a container.** A run's container is `driver` and `holder`; its executor's holds the names of all its plugins and its agent; `jobs` likewise. A network gives all of them one name. Little is lost: among plugins of a run the names are a guardrail already (SVC-33). But a service can no longer tell, and the log no longer says, which plugin asked. Needed is a container for each caller that must differ.
@@ -119,11 +119,11 @@ All share its memory and processor. Three of the latest advisories are about exh
 
 ### 6. The confused deputy · possible, bad
 
-A trusted part is allowed somewhere and an untrusted one tells it where to go ([CWE-441](https://cwe.mitre.org/data/definitions/441.html)). **The gateway itself is the first candidate**: with a `dynamic` backend it connects where the client says, from a place on every network. Its defaults bar loopback and link-local addresses only [F]. Then the web driver, which fetches from demos, and the jobs that fetch what a project names. The gateway sees the trusted caller, never the one behind it. *Lessens it:* private ranges blocked, `dynamic` on the sessions' instance alone, services that take a session's ID and not an address. The second PoC tests this.
+A trusted part is allowed somewhere and an untrusted one tells it where to go ([CWE-441](https://cwe.mitre.org/data/definitions/441.html)). **The gateway itself is the first candidate**: with a `dynamic` backend it connects where the client says, from a place on every network. Its defaults bar loopback and link-local addresses only [F]. Then the web driver, which fetches from demos, and the jobs that fetch what a project names. The gateway sees the trusted caller, never the one behind it. *Lessens it:* private ranges blocked, `dynamic` on the sessions' instance alone, services that take a session's ID and not an address. **PoC:** a misled broker was refused at the gateway, as long as it belongs to one run; one broker for all runs reached the other run ([lab/089](../../../lab/089-into-a-session/README.md)). The web driver and the jobs were not tried so.
 
 ### 7. What is not HTTP · certain, moderate
 
-- **Our services.** 95 ops, about 15 of them streams or tunnels [F, counted in `src/services` without tests], would move to HTTP. Requests are easy; what lasts is not: `hold_run`, executors, holders and tunnels need their own check that the other end is alive (SVC-79), through a hop that can stay up while the far side is gone. **The largest piece of work in the design** [E]. Passing today's wire through as TCP saves it, but then the gateway sees only who connects, not which op.
+- **Our services.** 95 ops, about 15 of them streams or tunnels [F, counted in `src/services` without tests], would move to HTTP. Requests are easy; what lasts is not: `hold_run`, executors, holders and tunnels need their own check that the other end is alive (SVC-79), through a hop that can stay up while the far side is gone. PoC: with the gateway's default the service did not notice a silent end within 15 s, with a keepalive set after about 5 s ([lab/087](../../../lab/087-service-without-security/README.md)). **The largest piece of work in the design** [E]. Passing today's wire through as TCP saves it, but then the gateway sees only who connects, not which op (PoC: so it is, [lab/088](../../../lab/088-own-wire-through/README.md)).
 - **A request that turns into a tunnel leaves the rules behind.** After an accepted `Upgrade` the gateway passes bytes and sees no further request. In [GHSA-865q](https://github.com/agentgateway/agentgateway/security/advisories/GHSA-865q-jmwq-g7g3) (low, fixed in v1.8.0) it passed `Upgrade: h2c` on, so that a backend which wrongly accepted it could be sent any number of requests past the rules. Most servers refuse; the advisory lists those found to, gunicorn and uvicorn among them, **Python's own `http.server` and a server of our making not** [F]. v1.9.0 strips `h2c` and lets other upgrades through ([source](https://github.com/agentgateway/agentgateway/blob/v1.9.0/crates/agentgateway/src/proxy/httpproxy.rs)) [F]. So our services must accept no upgrade but on the ops that are tunnels, and each tunnel must be good for that one op alone [I]. ASM-132 probes it.
 - **Programs that know no proxy**: `psql` needed help (082). `git` over `ssh` goes by `ProxyCommand`.
 - **UDP** has been there since v1.9.0, released three days before this page: one route for a port, no policies on routes, and only the network rules to say who ([docs](https://agentgateway.dev/docs/standalone/latest/documentation/configuration/udp-routes.md)) [F]. A sender's address is easier to forge there than with TCP [I]. Leave it out.
@@ -140,12 +140,12 @@ A trusted part is allowed somewhere and an untrusted one tells it where to go ([
 ### 9. Operations · certain, mild
 
 - **A refused call is hard to explain.** The log says that authorization refused, not which rule ([#4605](https://github.com/agentgateway/agentgateway/issues/4605), for MCP). A tracing tool exists and is "experimental" ([docs](https://agentgateway.dev/docs/standalone/latest/documentation/operations/trace-requests.md)) [F]. Our services name the caller and the op today.
-- **Its log breaks SEC-87 as it comes**: a line for each request, with the path **and its query string** ([source](https://github.com/agentgateway/agentgateway/blob/v1.9.0/crates/agentgateway/src/proxy/httpproxy.rs)) [F]. Fields can be removed by a setting, **a seventh to hold** (ASM-134).
+- **Its log breaks SEC-87 as it comes**: a line for each request, with the path **and its query string** ([source](https://github.com/agentgateway/agentgateway/blob/v1.9.0/crates/agentgateway/src/proxy/httpproxy.rs)) [F]. Fields can be removed by a setting, **one more to hold** (ASM-134).
 - **In return there is one place to look**: every call of the system in one log. Today there is none.
 
 ### 10. Speed and many networks · unlikely, mild
 
-The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900 requests a second, its stand-in of a backend included ([benchmark](https://agentgateway.dev/blog/2026-08-13-benchmarking-agentgateway-vs-litellm-rust-mode.md)) [F, the maker's own]. Beside starting a job that is nothing. One container on 150 networks worked (lab/031); the second PoC has the gateway on 60.
+The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900 requests a second, its stand-in of a backend included ([benchmark](https://agentgateway.dev/blog/2026-08-13-benchmarking-agentgateway-vs-litellm-rust-mode.md)) [F, the maker's own]. Beside starting a job that is nothing. One container on 150 networks worked (lab/031); PoC: the gateway on 62 networks took 16 MiB and 0.33 ms for an op, and went on to 150 ([lab/090](../../../lab/090-many-networks/README.md)).
 
 <a id="dependence"></a>
 ### 11. Security in another project's hands · certain, moderate
@@ -167,7 +167,7 @@ The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900
 <a id="not-covered"></a>
 ### 12. What the design does not cover
 
-"All security mechanisms" it cannot be. Outside it stay: the wall of the container (Sysbox, capabilities); **the Docker broker**, whose socket the sandbox service holds and which is still the way to the host; the networks themselves, on which the identity rests and which the sandbox service has made; the way in for `run.sh` from the host, which no isolated network allows and which any local user can reach, so that **a secret is still needed there**; the web edge; secrets on disk; minting; `maxSessions` and who owns what.
+"All security mechanisms" it cannot be. Outside it stay: the wall of the container (Sysbox, capabilities); **the Docker broker**, whose socket the sandbox service holds and which is still the way to the host; the networks themselves, on which the identity rests and which the sandbox service has made; the way in for `run.sh` from the host, which no isolated network allows (**corrected by the PoC**: this page said that a secret is still needed there; a unix socket with a relay container needs none, [lab/093](../../../lab/093-from-the-host/README.md)); the web edge; secrets on disk; minting; `maxSessions` and who owns what.
 
 ## Against what we have
 
@@ -190,13 +190,13 @@ The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900
 <a id="recommendation"></a>
 ## Recommendation
 
-**Sound for this project, if five things hold.** Inference, medium: the parts are shown or well documented; that the whole holds on the trusted side is being tested.
+**Sound for this project, if five things hold.** Inference, medium: the parts are shown or well documented; that the whole holds on the trusted side was shown since with stand-ins, not with a service of ours ([page 14](14-central-gateway-poc.md)).
 
 | | Condition | Why |
 |---|---|---|
 | 1 | **Two instances of the gateway**, same image, one generator: one for the sessions, one for the trusted side. A session's calls into our services go through the first, which is joined to those services alone that a session may call | Gives back a wall between an agent and the driver's rights: [1](#defence-in-depth), 2, 4, 6. About one container more [E]. Between the sessions it gives none ([Istio's point](#against)) |
 | 2 | **Each service keeps its list of callers for each op**, checked against the name that the gateway writes into the request | The list is there and beside the code. A wrong rule then opens nothing by itself. It does not help against a gateway taken over. Advised by OWASP, not demanded by NIST SP 800-204 ([both](#against)) |
-| 3 | **The rules are generated whole and probed**: every caller against every op, before each change of the generator or of the gateway's version. All settings held by the same test, now seven: page 10's five, `rp_filter`, the log | Nearly every trap under [1](#defence-in-depth) is silent |
+| 3 | **The rules are generated whole and probed**: every caller against every op, before each change of the generator or of the gateway's version. All settings held by the same test, now nine: [the PoC's seven](14-central-gateway-poc.md#settings), `rp_filter`, the log | Nearly every trap under [1](#defence-in-depth) is silent |
 | 4 | **Long-lived secrets never reach the gateway**: GitHub's App key, Google's signing key, refresh tokens | Limits what a takeover gives |
 | 5 | **Runs outlast the gateway's absence**, for minutes | Else its first bad start ends all work |
 
@@ -204,12 +204,14 @@ The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900
 
 *Trade-off:* conditions 1 and 2 bend "one central component" and "only application code" a little. Without them it is the simplest form and the one in which a single mistake costs everything. For one user on one machine that may be acceptable, but what runs there is hostile by our own model (SEC-08), and behind it lie the user's GitHub, Google and Claude.
 
-**What would change this:** the second PoC refuting identity by network or the handover; ASM-131 refuted; or an advisory of the kind "code run in the gateway by a request".
+**What would change this:** ASM-131 refuted (the second PoC refuted neither identity by network nor the handover, and did not try another's address); or an advisory of the kind "code run in the gateway by a request".
 
 <a id="decisions"></a>
 ## Decisions for the user
 
-1. **One gateway or two?** Recommended: two. A third choice, one for each session: [page 13](13-zero-trust-for-agents.md#decisions).
+All open. Beside the PoC's and page 13's recommendations: [the table on page 14](14-central-gateway-poc.md#decisions).
+
+1. **One gateway or two?** Recommended: two, one for each side, against a takeover. The PoC's "two" are identical ones standing, against a crash. A third choice, one for each session: [page 13](13-zero-trust-for-agents.md#decisions).
 2. **Do the services keep their list of callers** as a second line? Recommended: yes. It is a few lines of security code in each service, against the letter of "only application code". OWASP asks for it; NIST SP 800-204 holds it unnecessary where nothing can reach a service past the gateway. Our reason is the silent traps in the rules.
 3. **Does the handshake go at once, or last?** Recommended: last. By what it should be replaced: [page 13](13-zero-trust-for-agents.md#departures).
 4. **Ops over HTTP, or today's wire passed through?** HTTP gives rights for each op at the gateway and is the larger work. Passed through, the op's rights stay in the service.
@@ -219,7 +221,7 @@ The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900
 <a id="assumptions"></a>
 ## Assumptions
 
-For a PoC engineer, should the second PoC speak for the design. That one covers: a service without security code behind the gateway with ops over HTTP by caller; our wire passed through as TCP; into a session, and the confused deputy; 60 networks that come and go; fail closed and a handover; the credential proxy's routes as rules; the way in from the host; the web edge; 079 on a real host. Left out there, and here in [the table](../../assumptions.md):
+For a PoC engineer. **All six are still `untested`**; the second PoC, whose nine experiments are all `confirmed`, decided none of them and covers parts of two, [ASM-132 and ASM-133](14-central-gateway-poc.md#assumptions-touched). It covered: a service without security code behind the gateway with ops over HTTP by caller; our wire passed through as TCP; into a session, and the confused deputy; 60 networks that come and go; fail closed and a handover; the credential proxy's routes as rules; the way in from the host; the web edge; 079 on a real host (a virtual machine). Left out there, and here in [the table](../../assumptions.md):
 
 | ID | In short | If refuted |
 |---|---|---|
@@ -232,4 +234,4 @@ For a PoC engineer, should the second PoC speak for the design. That one covers:
 
 **Confidence:** high on what the sources say and on the traps in the rules, which were read in documentation and code; high that an outage of over 8 s closes runs, by our requirements, not run; medium on how likely each problem is; low on the lines of code.
 
-**Open questions:** how long agentgateway takes from a report to a fix; whether anybody else runs such a design; how the services' streams behave through it, which the second PoC will show in part.
+**Open questions:** how long agentgateway takes from a report to a fix; whether anybody else runs such a design; how our services' own streams behave through it: a stand-in's stream and tunnel lasted 20 minutes of silence (087).

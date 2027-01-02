@@ -66,7 +66,7 @@ How sure: that the practice is common rests on those guides and on many write-up
 
 ## Recommendation
 
-**No mesh, and no PoC of one.** Go on with the user's design under [page 11's conditions](11-central-gateway-design.md#recommendation), certificates for each container as the way back should the address fail.
+**No mesh, and no PoC of one.** Go on with the user's design under [page 11's conditions](11-central-gateway-design.md#recommendation) ([tried since](14-central-gateway-poc.md)), certificates for each container as the way back should the address fail.
 
 *Trade-off:* the three unusual points stay, lessened by the conditions and not removed. Look again if the sandbox ever spans several machines: then an overlay, or Kuma, has a job to do.
 

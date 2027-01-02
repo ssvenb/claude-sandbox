@@ -122,3 +122,16 @@ Written 2027-01-02, before the research, on `claude-code/20270102-e19eba` at `8a
 **Criteria**, in this order: (1) which job of the design it does: who calls, what they may do, keys kept from the agent, agents kept apart, telling plugins in one container apart, the way in from the host; (2) code or secrets in the containers; (3) what it needs besides; (4) its weight here; (5) how common it is, by shipped products and documented use. Announcements and drafts are named as such.
 
 **Method.** Six families (identity; credentials; policy outside the agent; below the proxy; at the resource; published architectures), each from standards, drafts at the IETF's tracker, product documentation and repositories, read that day. Search finds candidates; only what was opened is cited. Pages 04, 10, 11 and 12 are gone on from, not repeated. Where nothing is found: "not found". Nothing is run.
+
+<a id="follow-up-central-gateway-poc"></a>
+## Follow-up: the second PoC, all security at the gateway
+
+Written 2027-01-02, before the page, on `claude-code/20270102-aeadcd` at `c3403253`, after the PoC of pull request #621, whose criteria came from its own task.
+
+**The question.** Can agentgateway carry all security mechanisms, so that the containers hold application code alone? It is the user's design decision of 2027-01-02, put as a question.
+
+**Decision it serves.** Whether and how to adopt the design. Nothing is decided by the page, neither the design nor any of its open points.
+
+**Criteria.** For each experiment: its verdict and the limits that its README names, never wider; what stays ours; what would go and what would have to be written; what is not tested. Where the PoC and pages 11 and 13 recommend different things on one point, both stand side by side with the danger each one answers.
+
+**Method.** The READMEs, scripts, logs and reviews of lab/087 to 095 and the shared stand, against ASM-129 to ASM-137 and pages 10, 11 and 13. No new sources, nothing run. A status changes only where an experiment's verdict names the assumption.

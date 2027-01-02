@@ -1,0 +1,37 @@
+=== 101 secrets by asking (ext_authz) (2027-01-02T17:32:36Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+
+--- the caller and route told to the service are Envoy's own, whatever the client sends
+  from cable A (client lied: x-caller callerB, x-route other): service was told caller=callerA route=demo | client x-caller reached service: None; upstream Authorization = Bearer SEC-A-1
+  from cable B (client lied: x-caller callerA): service was told caller=callerB route=demo; upstream Authorization = Bearer SEC-B-1
+
+--- the client never sees the secret nor anything else the service answers
+  the client's answer carries no secret and nothing from the authz service (body: ok GET /v1/data bytes=0)
+
+--- methods and paths are still checked by Envoy, before the service is asked
+  PUT /v1/data -> 403 (403); GET /v1/secret -> 403 (403); escaped slash -> 400 (400)
+  authz-service calls during those 3 denied requests: 0 (expect 0)
+
+--- a changed secret counts for the very next request, while a streamed answer goes on
+  next request after the change used: Bearer SEC-A-2 (expect Bearer SEC-A-2); the ongoing stream grew 7 -> 15 lines, unbroken
+
+--- service down / slow (10 s) / nonsense: refused, never sent on without the secret or with an old one
+  tokens DOWN: -> 503 (expect 503)
+  tokens SLOW(10s): -> 503 after 0.1s (expect 503 at ~2 s, the ext_authz timeout)
+  tokens NONSENSE(200, no secret header): -> 503
+  upstream requests during down/slow/nonsense: 0 (expect 0: never sent on)
+  tokens back: -> 200
+
+--- added latency: 20 clients x 10 req/s for ~5 s, median and p95 (goal median < 5 ms)
+  via the gateway (ext_authz on every request): n=1000 median=2.09ms p95=5.14ms
+  straight to the upstream over TLS, no gateway (baseline): n=1000 median=19.02ms p95=35.73ms
+
+--- the secret is in no log
+  csl101-envoy log carries no secret
+  csl101-tokens log carries no secret
+done.
+raight to the upstream over TLS, no gateway (baseline): n=1000 median=19.02ms p95=35.73ms
+
+--- the secret is in no log
+  csl101-envoy log carries no secret
+  csl101-tokens log carries no secret
+done.

@@ -25,7 +25,7 @@ flowchart TB
   end
 
   subgraph L3["Layer 3: a container each, none calls another"]
-    SV["<b>Services</b><br/>src/services/&lt;name&gt;<br/>one for each mechanism"]
+    SV["<b>Services</b><br/>src/services/&lt;name&gt;<br/>sessions · actions · tokens<br/>proxy · views"]
     SI["<b>Service interface</b><br/>src/services/interface"]
   end
 
@@ -67,60 +67,59 @@ A solid arrow is "uses"; what has none is not allowed (SVC-68, with its one exce
 
 ## Mechanisms
 
-**The design to come, not built yet**: one service for each mechanism. What there is today is in the [last table](#from-todays-services).
+**The design to come, not built yet.** What there is today is in the [last table](#from-todays-services).
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart TB
-  DRV["<b>Drivers</b>"]
   EXT["<b>Plugins and agents</b><br/>declare what a run gets"]
 
   subgraph SVC["Services, each in a container of its own"]
     direction LR
-    SES["<b>Sessions</b><br/>runs and their<br/>conversations"]
-    SID["<b>Sidecars</b><br/>containers beside<br/>the agent's"]
+    SES["<b>Sessions</b><br/>runs, conversations,<br/>settings · sidecars"]
     ACT["<b>Actions</b><br/>operations<br/>on request"]
-    TOK["<b>Tokens</b><br/>short-lived ones,<br/>minted outside"]
-    PRX["<b>Proxy</b><br/>long-lived secrets,<br/>VPN hosts"]
+    TOK["<b>Tokens</b><br/>keeps the secrets,<br/>mints short-lived ones"]
+    PRX["<b>Proxy</b><br/>routes to what<br/>takes a secret"]
+    VIE["<b>Views</b><br/>what the user<br/>is shown"]
   end
 
-  DRV --> SES
-  EXT --> SID & ACT & TOK & PRX
+  EXT --> SES & ACT & TOK & PRX & VIE
 
   classDef ext fill:#fde7c7,stroke:#b7791f,color:#1a202c
   classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
-  class DRV,EXT ext
-  class SES,SID,ACT,TOK,PRX core
+  class EXT ext
+  class SES,ACT,TOK,PRX,VIE core
 ```
 
-| Service | A plugin or an agent declares | Who uses it |
-|---|---|---|
-| sessions | nothing: every run has one | drivers |
-| sidecars | image, command, mounts (workspace, data), whom it serves (user, agent, another sidecar), when it starts, features | the user, the agent |
-| actions | name, arguments, answer, the code that does it | the agent by MCP; drivers directly |
-| tokens | type, the code that mints it, how long it lives | the agent's container, other plugins' code |
-| proxy | routes: upstream, authentication, allowed methods and paths; VPN hosts and ports | the agent's container, sidecars |
+| Mechanism | Service | A plugin or an agent declares | Who uses it |
+|---|---|---|---|
+| session | sessions | nothing: every run has one | drivers |
+| sidecar | sessions, which alone starts containers | image, command, mounts (workspace, data), whom it serves (user, agent, proxy, another sidecar), when it starts, features | as declared |
+| action | actions | name, arguments, answer, who may call it, the code that does it | the agent by MCP; drivers directly |
+| token | tokens | type, the code that mints it, how long it lives | the agent's container, other plugins' code |
+| route | proxy | [its kind](#kinds-of-route), allowed methods and paths | the agent's container, sidecars |
+| view | views | sources, events, entries it keeps | drivers |
 
 ### What a run sees
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart LR
-  SES["<b>Sessions</b>"] -- "starts it, carries<br/>its conversation" --> AG["<b>Agent's container</b><br/>no long-lived credential"]
+  SES["<b>Sessions</b>"] -- "starts it, carries<br/>its conversation" --> AG["<b>Agent's container</b><br/>no long-lived secret"]
   TOK["<b>Tokens</b>"] -- "files in<br/>/run/credentials" --> AG
   AG -- "MCP" --> ACT["<b>Actions</b>"]
-  AG -- "its network" --> CON["<b>Sidecar containers</b>"]
+  AG -- "its network" --> CON["<b>Sidecars</b>"]
   AG -- "a local port<br/>for each route" --> PRX["<b>Proxy</b>"]
   AG -- "everything else,<br/>with a token or without" --> NET(("internet"))
-  PRX --> UP(("upstreams that<br/>take a key"))
-  PRX --> VPN["<b>VPN client</b><br/>one for each run"]
-  VPN --> PRIV(("private<br/>networks"))
+  PRX -- "secret route" --> UP(("upstreams that<br/>take a key or login"))
+  PRX -- "program route" --> PRG["<b>Sidecar that<br/>serves the proxy</b><br/>a VPN client, say"]
+  PRG --> PRIV(("private<br/>networks"))
 
   classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1a202c
   classDef run fill:#dcfce7,stroke:#2f855a,color:#1a202c
   classDef out fill:#ffffff,stroke:#718096,color:#1a202c
   class SES,TOK,ACT,PRX core
-  class AG,CON,VPN run
+  class AG,CON,PRG run
   class NET,UP,PRIV out
 ```
 
@@ -130,19 +129,31 @@ flowchart LR
 %%{init: {"flowchart": {"curve": "linear"}}}%%
 flowchart LR
   Q{"can a short-lived,<br/>limited token be<br/>minted from it?"}
-  Q -- "yes" --> T["<b>Tokens</b>:<br/>the agent holds the token"]
-  Q -- "no" --> P["<b>Proxy</b>:<br/>the agent never holds the secret"]
+  Q -- "yes" --> T["<b>Token</b>:<br/>the agent holds it"]
+  Q -- "no" --> P{"is adding a secret<br/>to each request<br/>enough?"}
+  P -- "yes" --> S["<b>Secret route</b>"]
+  P -- "no" --> R["<b>Program route</b>"]
 ```
+
+### Kinds of route
+
+| | Secret route | Program route |
+|---|---|---|
+| For | API keys, agents' logins | VPNs; upstreams whose requests are to be signed or rewritten |
+| The plugin's or agent's code | a job that answers the secret, and refreshes it | a program in a sidecar that the connection passes through |
+| Sees the traffic | the proxy alone | the program too |
+| Carries | HTTP | HTTP, or TCP to a declared host and port |
+| Lives | for one answer | for the session |
 
 <a id="from-todays-services"></a>
 ### From today's services
 
 | Today | Becomes |
 |---|---|
-| sandbox | sessions; its containers beside the agent's: sidecars |
-| delegation | actions |
+| sandbox: sessions, runs' records, settings, containers beside the agent's | sessions |
+| agent: home copies | sessions |
+| agent: logins | tokens |
 | credentials | tokens |
 | credential proxy | proxy |
-| agent | open |
-| plugin data | open |
-| polling | open |
+| delegation | actions |
+| polling, plugin data | views |

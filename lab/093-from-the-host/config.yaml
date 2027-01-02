@@ -1,0 +1,22 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+gateways:
+  default:                            # way 1: a unix socket of the host, whose relay is a container with a network of its own, as any other caller
+    port: 80
+    transformations: {request: {set: {x-caller: '{"@NET@.1.10": "host"}[source.address]'}}}
+  cert:                               # way 2: a client certificate
+    port: 8443
+    tls: {cert: /c/gw.pem, key: /c/gw.key, root: /c/host-ca.pem}
+    transformations: {request: {set: {x-caller: source.subjectCn}}}
+  token: &token                       # way 3: a token, over TLS
+    port: 8444
+    tls: {cert: /c/gw.pem, key: /c/gw.key}
+    apiKey: {mode: strict, keys: [{keyHash: "@HASH@", metadata: {name: host}}]}
+    transformations: {request: {set: {x-caller: apiKey.name}}}
+  bare:                               # the same without TLS, for what happens then
+    port: 8445
+    apiKey: {mode: strict, keys: [{keyHash: "@HASH@", metadata: {name: host}}]}
+    transformations: {request: {set: {x-caller: apiKey.name}}}
+routes:
+- gateways: [default, cert, token, bare]
+  policies: {authorization: {rules: [{allow: 'request.headers["x-caller"] == "host" && request.path in ["/list", "/open_run"]'}]}}
+  backends: [{host: "@NET@.8.10:8000"}]

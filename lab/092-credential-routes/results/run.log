@@ -1,0 +1,51 @@
+092 credential routes — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:59:11Z
+config.yaml: 464 lines without comments
+generated: a-anthropic 79 lines, a-llm 92 lines, a-shop 93 lines, b-llm 84 lines, b-bucket 82 lines
+the generator: 39 lines
+
+== each credential type, with what the container wrote in its place
+  a, anthropic (a provider's, from its file): {"saw": {"authorization": "Bearer REAL-login-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/messages", "self": "https://api.anthropic.test/v1/next", "body": "x", "bytes": 1} 200
+  a, llm (api-key in x-api-key): {"saw": {"authorization": null, "x-api-key": "REAL-llm-a", "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+  b, llm (its own key, as a bearer): {"saw": {"authorization": "Bearer REAL-llm-b", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+  a, shop (oauth2-client): {"saw": {"authorization": "Bearer MINTED-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/orders", "self": "http://credproxy/shop/v1/next", "body": "", "bytes": 0} 200
+  a, shop again: {"saw": {"authorization": "Bearer MINTED-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/orders", "self": "http://credproxy/shop/v1/next", "body": "", "bytes": 0} 200
+  b, bucket (gcp-service-account, its token server a stand-in): {"saw": {"authorization": "Bearer (a JWT of the gateway, cut here)", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/o/1", "self": "http://credproxy/bucket/v1/next", "body": "", "bytes": 0} 200
+  the token server login.test got: application/x-www-form-urlencoded grant_type=client_credentials&audience=https%3A%2F%2Fshop.test&client_id=client-a&client_secret=REAL-shop-a
+
+== which container, method, path
+  a's demo at anthropic (containers: sandbox): authorization failed 403
+  a's demo at llm (both): {"saw": {"authorization": null, "x-api-key": "REAL-llm-a", "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+  b at anthropic (it has no such route): route not found 404
+  c, a run without routes: route not found 404
+  GET at llm (POST alone): authorization failed 403
+  llm /v1/chat/x: {"saw": {"authorization": null, "x-api-key": "REAL-llm-a", "api-key": null, "x-run": null}, "path": "/v1/chat/x", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+  llm /v1/chatX: authorization failed 403
+  llm /v1/chat/../admin: authorization failed 403
+  llm /v1/chat/%2e%2e/admin: authorization failed 403
+  llm /v1/chat%2f..%2fadmin: invalid request 400
+  llm /v1/chat/%252e%252e/admin: authorization failed 403
+  b, /v1/files/ allows what is below: {"saw": {"authorization": "Bearer REAL-llm-b", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/files/1", "self": "http://credproxy/llm/v1/next", "body": "", "bytes": 0} 200
+  b, and not itself: authorization failed 403
+
+== bodies
+  llm with 100000 bytes (maxBodyBytes 100000): 200
+  llm with 100001 bytes (maxBodyBytes 100000): 413
+  shop, rewriteUrls: the container's address in the body, the upstream's in the answer: {"saw": {"authorization": "Bearer MINTED-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/orders", "self": "http://credproxy/shop/v1/next", "body": "{\"callback\":\"http://credproxy/shop/hook\"}", "bytes": 37} 200
+  the upstream saw: {"callback":"https://shop.test/hook"}
+  shop /moved: 302 https://elsewhere.test/x
+  shop /moved-here: 302 http://credproxy/shop/v1/new
+  elsewhere.test was asked 0 times
+  a stream's events came ['0 ms', '1 ms', '0 ms', '0 ms', '0 ms'] after they were sent
+
+== a credential that changes
+  a new login in the file counts after 348 ms
+
+== one run's mistake, and the others
+  run c with a good route (control): run c 200, run a 200 | the gateway: 
+    --validate-only of it: exit 0, Configuration is valid!
+  run c whose provider has written no file yet: run c 200, run a 200 | the gateway: error	state_manager	Failed to reload config: failed to watch configured file paths: /secrets/c/new.minted; watch errors: /secrets/c/new.minted: No path was found., /secrets/c: No path was found.	
+    --validate-only of it: exit 1,     failed to read from file `/secrets/c/new.minted`: No such file or directory (os error 2)
+  and if the gateway starts with that: run a 000, its state: exited
+  b's key file removed while it runs: b: {"saw": {"authorization": "Bearer REAL-llm-b", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+  … and a: {"saw": {"authorization": null, "x-api-key": "REAL-llm-a", "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+  in the gateway's log, secrets: 0

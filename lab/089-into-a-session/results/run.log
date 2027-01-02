@@ -1,0 +1,52 @@
+089 into a session — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:39:02Z
+config.yaml: 44 lines without comments
+
+== who opens what, by CONNECT (200: open; 403: refused by rule; 404: no such port offered)
+from            agent.a:22   agent.a:8000    demo.a:8000  broker.a:8000  editor.a:8000     agent.b:22   agent.b:8000  broker.b:8000
+executor.a             200            200            200            403            404            403            403            403
+broker.a               200            200            403            403            404            403            403            403
+agent.a                403            403            200            200            404            403            403            403
+demo.a                 403            403            403            403            404            403            403            403
+editor.a               200            403            403            403            404            403            403            403
+executor.b             403            403            403            403            404            200            200            403
+broker.b               403            403            403            403            404            200            200            403
+agent.b                403            403            403            403            404            403            403            200
+
+== the same without the gateway: each container to every address of the others, and (the control) to its own
+agent.a: OPEN 3:8000
+agent.a: OPEN 3:22
+agent.a: done
+executor.a: done
+agent.b: OPEN 8:22
+agent.b: OPEN 8:8000
+agent.b: done
+executor.b: done
+
+== HTTP by name
+executor.a → agent.a: agent.a, asked by executor@a  200
+broker.a → agent.a: agent.a, asked by broker@a  200
+executor.b → agent.a: authorization failed 403
+
+== ssh, as the broker and the executor use it
+broker.a → agent.a: on agent.a as node
+executor.a → agent.a: on agent.a as node
+broker.b → agent.a: nc: Proxy error: "HTTP/1.0 403 Forbidden"
+executor.b → agent.a: nc: Proxy error: "HTTP/1.0 403 Forbidden"
+
+== the confused deputy: a's agent asks a's broker to connect where a may not
+to its own container (control): broker.a, asked by agent@a: HTTP/1.1 200 OK b'SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4\r'
+to b's container: broker.a, asked by agent@a: HTTP/1.1 403 Forbidden b'authorization failed'
+to b's broker: broker.a, asked by agent@a: HTTP/1.1 403 Forbidden b'authorization failed'
+to b's container, by address at the gateway: broker.a, asked by agent@a: HTTP/1.1 404 Not Found b'route not found'
+to b's container, directly: broker.a, asked by agent@a: OSError
+with a name made up of both: broker.a, asked by agent@a: HTTP/1.1 404 Not Found b'route not found'
+with b's name in capitals: broker.a, asked by agent@a: HTTP/1.1 403 Forbidden b'authorization failed'
+with the port told twice: broker.a, asked by agent@a: ValueError
+b's broker asked by a's agent itself: authorization failed403
+
+== the control: were the broker one for all runs, the gateway would know it, not who asked it
+to b's container by a shared broker: broker.a, asked by agent@a: HTTP/1.1 200 OK b'SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4\r'
+
+== the control: targets looked up in a table instead of a line for each port
+with the private ranges closed (the open internet needs that): backend not allowed 403
+error="dynamic backend resolved to a prohibited address" reason=Authorization duration=0ms

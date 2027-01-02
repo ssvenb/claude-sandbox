@@ -1,0 +1,29 @@
+093 from the host — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-155-generic, 2027-01-02T10:58:44Z
+config.yaml: 22 lines without comments
+
+== the user (uid 1000) by each way
+  socket: 200 {"ok": "list", "path": "/list", "caller": ["host"], "bytes": 1}
+  cert: 200 {"ok": "list", "path": "/list", "caller": ["host"], "bytes": 1}
+  token: 200 {"ok": "list", "path": "/list", "caller": ["host"], "bytes": 1}
+  bare: 200 {"ok": "list", "path": "/list", "caller": ["host"], "bytes": 1}
+
+== another local user, with the same program
+  socket: PermissionError: [Errno 13] Permission denied
+  cert: PermissionError: [Errno 13] Permission denied
+  token: PermissionError: [Errno 13] Permission denied: '/tmp/tmp.VCoxx36XaB/own/token'
+  bare: PermissionError: [Errno 13] Permission denied: '/tmp/tmp.VCoxx36XaB/own/token'
+  … without any credential, on the ports: cert 000 (exit 56), token 401, with a made-up token 401, x-caller: host 401
+  … at the gateway's address on its way out, 10.93.9.129:80 (way 1's port, published nowhere): authorization failed 403
+  the files: ls: cannot open directory '/tmp/tmp.VCoxx36XaB/own': Permission denied
+
+== the gateway away, and another local user listening in its place
+  the user, socket: RemoteDisconnected: Remote end closed connection without response
+  the user, cert: SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1001)
+  the user, token: SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1001)
+  the user, bare: RemoteDisconnected: Remote end closed connection without response
+  the other user got:  1 18443 got nothing: SSLError; 1 18444 got nothing: SSLError; 1 18445 GOT the token;
+
+== can the gateway listen on a unix socket itself?
+  bindAddress: unix:/c/x.sock → Error: gateways.default.bindAddress: invalid IP address syntax at line 1 column 45
+  bindAddress: /c/x.sock → Error: gateways.default.bindAddress: invalid IP address syntax at line 1 column 45
+what each way takes of ours in run.sh: socket: 2 lines; a certificate: 3 lines and a CA with two certificates; a token: 1 line more than TLS

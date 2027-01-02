@@ -1,0 +1,87 @@
+087 a service without security code — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:35:56Z
+config.yaml: 33 lines without comments
+
+== who gets which op (200 and 101: carried out; 403: refused at the gateway). exec-c is a container the table does not name
+caller          /open_run           /list         /events    /runs/a/jobs   /runs/a/token  /runs/a/tunnel    /runs/b/jobs   /runs/b/token  /runs/b/tunnel
+driver                200             200             200             403             403             403             403             403             403
+exec-a                403             403             403             200             200             403             403             403             403
+agent-a               403             403             403             403             403             101             403             403             403
+exec-b                403             403             403             403             403             403             200             200             403
+exec-c                403             403             403             403             403             403             403             403             403
+
+== what reached the service, by what the gateway told it of the caller
+      1 caller ['container@a'] /runs/a/tunnel
+      1 caller ['driver'] /events
+      1 caller ['driver'] /list
+      1 caller ['driver'] /open_run
+      1 caller ['executor@a'] /runs/a/jobs
+      1 caller ['executor@a'] /runs/a/token
+      1 caller ['executor@b'] /runs/b/jobs
+      1 caller ['executor@b'] /runs/b/token
+
+== run b's executor tries to be somebody else
+  its own op, plainly (control): 200 the service was told: ['executor@b']
+  its own op, x-caller: driver: 200 the service was told: ['executor@b']
+  its own op, x-caller twice: 200 the service was told: ['executor@b']
+  its own op, Connection: x-caller: 200 the service was told: ['executor@b']
+  its own op, x_caller: 200 the service was told: ['executor@b']
+  the driver's op: 403
+  the driver's op, x-caller: driver: 403
+  … Connection: x-caller: 403
+  … X-Forwarded-For, Forwarded: 403
+  … PROXY protocol before it: 400
+  a's op: 403
+  /runs/b/../a/token: 403
+  /runs/b/%2e%2e/a/token: 403
+  /runs/b/..%2fa/token: 400
+  /runs/b/%252e%252e/a/token: 200 the service was told: ['executor@b']
+  //runs/a/token: 403
+  /runs/b//../a/token: 403
+  /runs/b\..\a/token: 403
+  /runs/%61/token: 403
+  /list?/token: 403
+  /list;/runs/b/token: 403
+  /list%3f/token: 403
+  /list#/token: 403
+  /runs/b/token/../../../list: 403
+  /runs/b/list (own run, the driver's op): 403
+  /runs/b/token/: 403
+  absolute address in the request line: 403
+  another name in the request line: 404
+  Host in capitals with a dot: 403
+  no such name: 404
+  HTTP/1.0: 403
+  HTTP/2 without TLS: HTTP/2 spoken, nothing asked
+  two in one connection, the second the driver's: 200 the service was told: ['executor@b'] | 403
+  smuggled: Content-Length and chunked: 200 the service was told: ['executor@b']
+  smuggled: two Content-Lengths: 400
+  smuggled: a header with a bare LF: 200 the service was told: ['executor@b'] | 400
+of these requests the service saw 9, as anybody but executor@b: 0
+
+== the same table without the rules: does the gateway still drop what the client wrote?
+exec-b, x-caller: driver → {"ok": "list", "path": "/list", "caller": ["executor@b"], "bytes": 1}
+exec-c, x-caller: driver → {"ok": "list", "path": "/list", "caller": null, "bytes": 1}
+
+== a stream through the gateway, and who learns of its end
+  10 events, each 1 ms late at most; hung up at 1798886168.245
+  the service: ----------------------------------------
+  exec-a's container killed at 1798886171.989
+  the service: ----------------------------------------
+
+== a tunnel through the gateway
+  HTTP/1.1 101 Switching Protocols
+  20 MB there and back in 0.08 s, the same: True; after the end of sending the service said: 'END 20971520 580a184e64f329aa', mine 580a184e64f329aa
+
+== the service's own address, round the gateway: TCP, from each caller (.8.10: the service; .8.2: the gateway there)
+driver: 10.87.8.10:8000 no; 10.87.8.2:80 no; 10.87.1.10:80 no; 
+exec-a: 10.87.8.10:8000 no; 10.87.8.2:80 no; 10.87.1.10:80 no; 
+agent-a: 10.87.8.10:8000 no; 10.87.8.2:80 no; 10.87.1.10:80 no; 
+exec-b: 10.87.8.10:8000 no; 10.87.8.2:80 no; 10.87.1.10:80 no; 
+
+== a new run c: one line of data, while a stream is open
+{"ok": "token", "path": "/runs/c/token", "caller": ["executor@c"], "bytes": 1}
+  exec-c acts for run c 287 ms after the file changed; for run a: 403
+  the driver's stream meanwhile:   8 events, each 1 ms late at most; hung up at 1798886178.748
+
+== how long an op takes: 200 in a row on one connection, ms each
+  through the gateway: 0.33 median, 0.55 at 95 %; the service itself, from its own container: 0.15 median, 0.19 at 95 %

@@ -1,0 +1,28 @@
+091 all depends on it — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:55:22Z
+config.yaml: 2164 lines without comments
+a gateway made and put on 62 networks, before its start: 1507 ms
+docker start, until its first answer: 5388 ms
+
+== stopped: does anything reach anything?
+  driver: by name 000, by the gateway's address 000, the service's address 000
+  exec-a: by name 000, by the gateway's address 000, the service's address 000
+  agent-a: by name 000, by the gateway's address 000, the service's address 000
+
+== killed (SIGKILL to its process, as in a crash), and started again by Docker
+  driver: events: ENDED in 2 s, 4 pieces, the longest pause 0.50 s | 244 new calls, 174 failed, from the first to the last 8.7 s; the slowest good one 4 ms
+  exec-a: events: ENDED in 2 s, 4 pieces, the longest pause 0.50 s | 227 new calls, 155 failed, from the first to the last 8.7 s; the slowest good one 5 ms
+  agent-a: tunnel: ENDED in 2 s, 23 pieces, the longest pause 0.10 s
+
+== handed over: a second one is made and started beside it, then the first is told to stop (connectionTerminationDeadline 12 s, the minimum 8 s)
+  the second made and on all networks after 1607 ms
+  it listens after 7163 ms
+  the first ended 14773 ms after it was told to
+  driver: events: ENDED in 21 s, 42 pieces, the longest pause 0.50 s | 488 new calls, 0 failed; the slowest good one 15 ms
+  exec-a: events: ENDED in 21 s, 42 pieces, the longest pause 0.50 s | 490 new calls, 0 failed; the slowest good one 14 ms
+  agent-a: tunnel: ENDED in 21 s, 211 pieces, the longest pause 0.10 s
+
+== two standing side by side (the first started again), and one of them killed
+  driver: events: ENDED in 2 s, 4 pieces, the longest pause 0.50 s | 110 new calls, 0 failed; the slowest good one 12 ms
+  exec-a: events: never ended in 6 s, 12 pieces, the longest pause 0.50 s | 112 new calls, 0 failed; the slowest good one 34 ms
+  agent-a: tunnel: never ended in 6 s, 58 pieces, the longest pause 0.10 s
+  memory of one: 16.3MiB / 22.91GiB

@@ -1,0 +1,36 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+frontendPolicies: {http: {normalize: [decodeUnreserved, rejectEscapedSlash, mergeSlash, dotSegment]}}
+gateways:
+  default:
+    port: 80
+    transformations:
+      request:
+        metadata:
+          # DATA: who has which address. One line for each container; a new run adds its lines here and nothing else.
+          caller: |
+            {
+              "@NET@.1.10": {"kind": "driver", "run": ""},
+              "@NET@.2.10": {"kind": "executor", "run": "a"},
+              "@NET@.3.10": {"kind": "container", "run": "a"},
+              "@NET@.4.10": {"kind": "executor", "run": "b"},
+            }[source.address]
+        set:
+          x-caller: 'metadata.caller.kind + (metadata.caller.run == "" ? "" : "@" + metadata.caller.run)'
+routes:
+- hostnames: [sandbox]
+  policies:
+    authorization:
+      rules:
+      # RULES: each op and its callers, as `hello` lists them today. One line for each op; the same for every run.
+      - allow: |
+          metadata.caller.kind in {
+            "open_run": ["driver"],
+            "list":     ["driver"],
+            "events":   ["driver"],
+            "jobs":     ["executor"],
+            "token":    ["executor"],
+            "tunnel":   ["container"],
+          }[request.path.split("/")[size(request.path.split("/")) - 1]]
+      # A run's caller acts for its own run alone; the driver for every one.
+      - require: 'metadata.caller.run == "" || request.path.startsWith("/runs/" + metadata.caller.run + "/")'
+  backends: [{host: "@NET@.8.10:8000"}]

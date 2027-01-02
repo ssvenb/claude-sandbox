@@ -1,0 +1,4 @@
+087 silence, 20 minutes — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:35:56Z
+config.yaml: 33 lines without comments
+  stream: first b'first' then b'last' after 1200 s
+  tunnel: back b'still there' after 1200 s

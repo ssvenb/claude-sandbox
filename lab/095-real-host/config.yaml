@@ -1,0 +1,11 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+gateways:
+  default:
+    port: 80
+    frontendPolicies: {networkAuthorization: {rules: [{allow: 'source.address in ["@NET@.2.10", "@NET@.3.10"]'}]}}      # who is no caller of ours gets no connection at all
+    transformations: {request: {set: {x-caller: '{"@NET@.2.10": "driver", "@NET@.3.10": "container@a"}[source.address]'}}}
+  egress: {port: 3080}
+routes:
+- policies: {authorization: {rules: [{allow: 'request.headers["x-caller"] == "driver"'}]}}
+  backends: [{host: "@NET@.1.10:8000"}]
+- {gateways: egress, policies: {authorization: {rules: [{allow: 'source.address == "@NET@.3.10"'}]}}, backends: [{dynamic: {}}]}      # the open internet, for the last part

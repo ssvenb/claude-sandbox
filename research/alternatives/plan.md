@@ -107,3 +107,18 @@ Written 2027-01-02, before the research, on `claude-code/20270102-197281` at `e0
 **Method.** (a) The names and advice of the established patterns from standards and the projects' own documentation, each read that day. (b) agentgateway's source, documentation, examples, advisories, releases and governance at v1.9.0. (c) Docker's documentation and source for what it promises of isolated networks. (d) Our side from `spec/`, the services' code and lab/025 to 038 and 077 to 086. Each problem gets how likely, how bad and what lessens it, for this machine: **estimates**, marked as such. Where nothing is found: "not found". Nothing is run.
 
 **A further question of the user's**, of the same day: "Is something like a lightweight service mesh out there which is commonly used for docker stacks?" Asked of each candidate: used on plain Docker or only possible, by its own documentation; what it brings (identity not by address, mTLS, rules by service and path); what it needs; its weight for tens of containers. Then held against the three unusual points of the design. Answered on [page 12](findings/12-mesh-for-docker.md).
+
+<a id="follow-up-zero-trust-agents"></a>
+## Follow-up: what else enforces zero trust for agents?
+
+Written 2027-01-02, before the research, on `claude-code/20270102-e19eba` at `8ad04265`.
+
+**The user's question.** "Research first if there are any other mechanisms commonly used to enforce some kind of zero trust like architecture in the era of agents."
+
+**Decision it serves.** Whether the mechanism of the [central gateway](findings/11-central-gateway-design.md) is the right one, before the user settles three open points: what proves who calls where one container holds several plugins (the container, a container for each, a token); how a program on the host gets in (unix socket, client certificate, token); one gateway or two. "None settles it better" is as good a result as a new mechanism.
+
+**Constraints.** One user, one machine, plain Docker, tens of containers; containers carry application code only; KEEP IT SIMPLE; the agent is hostile (SEC-02, SEC-08); granularity of rights, roles and orchestration first ([answers](findings/08-users-answers.md)).
+
+**Criteria**, in this order: (1) which job of the design it does: who calls, what they may do, keys kept from the agent, agents kept apart, telling plugins in one container apart, the way in from the host; (2) code or secrets in the containers; (3) what it needs besides; (4) its weight here; (5) how common it is, by shipped products and documented use. Announcements and drafts are named as such.
+
+**Method.** Six families (identity; credentials; policy outside the agent; below the proxy; at the resource; published architectures), each from standards, drafts at the IETF's tracker, product documentation and repositories, read that day. Search finds candidates; only what was opened is cited. Pages 04, 10, 11 and 12 are gone on from, not repeated. Where nothing is found: "not found". Nothing is run.

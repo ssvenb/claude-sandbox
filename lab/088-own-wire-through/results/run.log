@@ -1,0 +1,35 @@
+088 our own wire through the gateway — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:59:10Z
+config.yaml: 24 lines without comments
+
+== as today: the handshake, passed on unread
+driver, list with the key of driver: {"ok":"list"}
+exec-a, token with the key of executor@a: {"ok":"token"}
+exec-a, list with the key of executor@a: {"error":{"kind":"refused","message":"executor@a may not call list"}}
+agent-a, token with the key of container@a: no connection: Unsealed it hung up during the handshake
+… exec-a with the driver's key (stolen): the gateway cannot see it
+exec-a, list with the key of driver: {"ok":"list"}
+    the service: 17810: list by driver (its key says), connection from 10.88.8.2
+    the service: 17810: token by executor@a (its key says), connection from 10.88.8.2
+    the service: 17810: list by executor@a (its key says), connection from 10.88.8.2
+    the service: 17810: list by driver (its key says), connection from 10.88.8.2
+
+== without the key: what the service gets from the gateway
+driver, list: {"ok":"?"}
+exec-a, token: {"ok":"?"}
+    the service: 9000: from 10.88.8.2, the first bytes: b'{"v":2,"op":"list","args":{}}\n'
+    the service: 9000: from 10.88.8.2, the first bytes: b'{"v":2,"op":"token","args":{}}\n'
+the gateway's reference names PROXY protocol 12 times, each for what it ACCEPTS from a client (results/schema.txt); no setting sends it to a backend
+
+== the name as a port of the service's
+driver, list: {"ok":"list","caller":"driver"}
+exec-a, token: {"ok":"token","caller":"executor@a"}
+agent-a, token: no connection: ConnectionResetError [Errno 104] Connection reset by peer
+
+== the name as a header of a CONNECT
+driver, list: {"ok":"?","caller":null}
+exec-a, token: {"ok":"?","caller":null}
+    the service: 9100: ['CONNECT 10.88.8.10:1 HTTP/1.1', 'Host: 10.88.8.10:1']
+    the service: 9100: ['CONNECT 10.88.8.10:1 HTTP/1.1', 'Host: 10.88.8.10:1']
+the gateway's log: 2027-01-02T10:59:12.730935Z	warn	config	no session key configured; MCP session IDs are not encrypted. Set SESSION_KEY or config.session.key	
+2027-01-02T10:59:13.563299Z	error	request src.addr=10.88.3.10:42096 protocol=tcp error="authorization failed" duration=0ms
+2027-01-02T10:59:15.069742Z	error	request gateway=default/default listener=byport route=default/tcproute0 src.addr=10.88.3.10:36238 protocol=tcp error="processing failed: dynamic backend target expression eval: execution: No such key: 10.88.3.10" duration=0ms

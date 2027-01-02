@@ -1,0 +1,9 @@
+{
+ "a": {"entries": {"llm-key": {"type": "api-key", "key": "REAL-llm-a"}, "shop": {"type": "oauth2-client", "tokenUrl": "https://login.test/oauth/token", "clientId": "client-a", "clientSecret": "REAL-shop-a", "audience": "https://shop.test"}},
+  "routes": [
+   {"name": "anthropic", "upstream": "https://api.anthropic.test", "containers": "sandbox", "allowPaths": ["/v1/messages", "/v1/models"], "allowMethods": ["GET", "POST"], "auth": {"provider": "agents/claude/host/credentials.py", "options": {"source": "login"}}, "rewriteUrls": false, "stream": true},
+   {"name": "llm", "upstream": "https://llm.test", "auth": {"credential": "llm-key", "header": "x-api-key"}, "allowMethods": ["POST"], "allowPaths": ["/v1/chat"], "maxBodyBytes": 100000},
+   {"name": "shop", "upstream": "https://shop.test", "auth": {"credential": "shop"}}]},
+ "b": {"entries": {"llm-key": {"type": "api-key", "key": "REAL-llm-b"}},
+  "routes": [{"name": "llm", "upstream": "https://llm.test", "auth": {"credential": "llm-key"}, "allowPaths": ["/v1/chat", "/v1/files/"]}]}
+}

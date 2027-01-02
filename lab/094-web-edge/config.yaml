@@ -1,0 +1,30 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+gateways:
+  default:                                    # the containers' ops
+    port: 80
+    transformations:
+      request:
+        metadata:
+          me: |
+            {
+              "@NET@.1.10": {"kind": "webserver", "run": ""},
+              "@NET@.2.10": {"kind": "driver", "run": ""},
+              "@NET@.3.10": {"kind": "demo", "run": "a"},
+              "@NET@.4.10": {"kind": "editor", "run": "a"},
+              "@NET@.5.10": {"kind": "demo", "run": "b"},
+            }[source.address]
+        set: {x-caller: metadata.me.kind}
+  browser:                                    # the user's browser, by way of the web server alone: 084's two rules on what a page may ask
+    port: 8080
+    frontendPolicies: {networkAuthorization: {rules: [{allow: 'source.address == "@NET@.1.10"'}]}}
+    authorization:
+      rules:
+      - require: '!("origin" in request.headers) || request.uri.startsWith(request.headers["origin"] + "/")'
+      - require: '!("sec-fetch-site" in request.headers) || request.headers["sec-fetch-site"] in ["same-origin", "none"] || (request.headers["sec-fetch-mode"] == "navigate" && request.headers["sec-fetch-dest"] == "document")'
+routes:
+- hostnames: [sandbox]
+  policies: {authorization: {rules: [{allow: 'metadata.me.kind in {"list": ["driver"], "open_run": ["driver"], "events": ["driver"]}[request.path.split("/")[1]]'}]}}
+  backends: [{host: "@NET@.8.10:8000"}]
+- {gateways: browser, hostnames: [demo-a.localhost],   backends: [{host: "@NET@.3.10:8000"}]}       # one line for each container with a page
+- {gateways: browser, hostnames: [editor-a.localhost], backends: [{host: "@NET@.4.10:8000"}]}
+- {gateways: browser, hostnames: [demo-b.localhost],   backends: [{host: "@NET@.5.10:8000"}]}

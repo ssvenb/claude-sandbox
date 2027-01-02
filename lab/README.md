@@ -106,7 +106,18 @@ its own, since the sandbox could not open the machine's (#588). On 2026-12-31, a
 | [084-gateway-inwards](084-gateway-inwards/README.md) | the user's concept | browser to each session's server and WebSocket at a name of its own, not from one session to another | confirmed (three browsers; a link may open the other) | 2027-01-01 |
 | [085-gateway-restart](085-gateway-restart/README.md) | the user's concept | sessions outlive the gateway's restart; a second one takes over without a failed request | confirmed (no cut connection only with a minimum deadline) | 2027-01-01 |
 | [086-gateway-claude-login](086-gateway-claude-login/README.md) | the user's concept | Claude Code with a placeholder, its token added by agentgateway | inconclusive (all but the real token works) | 2027-01-01 |
+| [087-service-without-security](087-service-without-security/README.md) | the user's design | a service that checks nothing, behind agentgateway: it names the caller and decides each op; a new run adds data, no rule | confirmed (the caller is the container) | 2027-01-02 |
+| [088-own-wire-through](088-own-wire-through/README.md) | the user's design | our own wire through agentgateway as TCP: it decides on connections alone, and can name the caller only by a port | confirmed (for comparison) | 2027-01-02 |
+| [089-into-a-session](089-into-a-session/README.md) | the user's design | executor and broker into their own run's containers alone, HTTP and `ssh`; a misled broker is refused | confirmed (a broker of one run) | 2027-01-02 |
+| [090-many-networks](090-many-networks/README.md) | the user's design | one gateway on 62 networks, up to 150, sessions coming and going beside it | confirmed | 2027-01-02 |
+| [091-all-depends-on-it](091-all-depends-on-it/README.md) | the user's design | nothing passes with the gateway stopped; a second one takes over without a failed call | confirmed (a crash of a single one: about 9 s) | 2027-01-02 |
+| [092-credential-routes](092-credential-routes/README.md) | the user's design | the credential proxy's routes as agentgateway's rules, for two runs | confirmed (not `accessBoundary`; a login's token stays ours) | 2027-01-02 |
+| [093-from-the-host](093-from-the-host/README.md) | the user's design | from the host to a service without our key, another local user refused: three ways | confirmed (which one is the user's to decide) | 2027-01-02 |
+| [094-web-edge](094-web-edge/README.md) | the user's design | web server and web driver apart; browser to demo and editor by the gateway, no driver on a session's network | confirmed | 2027-01-02 |
+| [095-real-host](095-real-host/README.md) | ASM-130 | no way round the gateway, and nothing for another local user, on a real host (a VM) | confirmed (the host's public addresses must be blocked too) | 2027-01-02 |
 
 [openshell-vm](openshell-vm/README.md) is no experiment but the virtual machine that 050 to 055 ran in: OpenShell does not run inside a Sysbox container. From 050 on the number is no longer the assumption's.
 
 077 to 086 ask whether agentgateway can be the one policy point; what they share, with the settings it needs, is in [agentgateway](agentgateway/README.md), no experiment either.
+
+087 to 095 ask whether it can carry **all** security mechanisms, so that the containers hold application code alone: the answer, what of ours would go and [the decisions that are the user's](agentgateway/README.md#decisions) are on [the same page](agentgateway/README.md#087-to-095).

@@ -1,0 +1,48 @@
+config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
+frontendPolicies: {http: {normalize: [decodeUnreserved, rejectEscapedSlash, mergeSlash, dotSegment]}}
+gateways:
+  default:                                    # HTTP by `Host: agent.a:8000`, and CONNECT agent.a:22 for ssh and everything else
+    port: 80
+    frontendPolicies: {connect: {mode: route}}
+    transformations:
+      request:
+        metadata:
+          # DATA 1: who has which address; one line for each container.
+          me: |
+            {
+              "@NET@.1.10": {"kind": "executor", "run": "a"},
+              "@NET@.2.10": {"kind": "broker",   "run": "a"},
+              "@NET@.3.10": {"kind": "agent",    "run": "a"},
+              "@NET@.4.10": {"kind": "demo",     "run": "a"},
+              "@NET@.5.10": {"kind": "editor",   "run": "a"},
+              "@NET@.6.10": {"kind": "executor", "run": "b"},
+              "@NET@.7.10": {"kind": "broker",   "run": "b"},
+              "@NET@.8.10": {"kind": "agent",    "run": "b"},
+            }[source.address]
+        set:
+          x-caller: 'metadata.me.kind + "@" + metadata.me.run'
+          x-port: 'request.host.contains(":") ? request.host.split(":")[1] : "80"'      # a route cannot be chosen by the port of a name; by a header it can
+routes:
+# DATA 2: one line for each port that a container offers to others. The rules are the first line's, the same for every run.
+- hostnames: [agent.a]
+  matches: [{headers: [&ssh {name: x-port, value: {exact: "22"}}]}]
+  policies: &within
+    authorization:
+      rules:
+      # RULES: which kind of container may open which port of which kind...
+      - allow: |
+          (request.host.split(".")[0] + ":" + request.headers["x-port"]) in {
+            "executor": ["agent:22", "agent:8000", "demo:8000"],
+            "broker":   ["agent:22", "agent:8000"],
+            "agent":    ["broker:8000", "demo:8000"],
+            "editor":   ["agent:22"],
+          }[metadata.me.kind]
+      # ...and always within one run.
+      - require: 'request.host.split(":")[0].split(".")[1] == metadata.me.run'
+  backends: [{host: "@NET@.3.10:22"}]
+- {hostnames: [agent.a],  matches: [{headers: [&web {name: x-port, value: {exact: "8000"}}]}], policies: *within, backends: [{host: "@NET@.3.10:8000"}]}
+- {hostnames: [demo.a],   matches: [{headers: [*web]}], policies: *within, backends: [{host: "@NET@.4.10:8000"}]}
+- {hostnames: [broker.a], matches: [{headers: [*web]}], policies: *within, backends: [{host: "@NET@.2.10:8000"}]}
+- {hostnames: [agent.b],  matches: [{headers: [*ssh]}], policies: *within, backends: [{host: "@NET@.8.10:22"}]}
+- {hostnames: [agent.b],  matches: [{headers: [*web]}], policies: *within, backends: [{host: "@NET@.8.10:8000"}]}
+- {hostnames: [broker.b], matches: [{headers: [*web]}], policies: *within, backends: [{host: "@NET@.7.10:8000"}]}

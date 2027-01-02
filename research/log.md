@@ -412,3 +412,10 @@ Recorded as the user's: the run with a real Claude token, "Leave it open"; conne
 Two findings, both right. What the page itself called first steps had no ID: added ASM-129 (Claude's real login added by agentgateway) and ASM-130 (no way round on a real host), both `untested`, so the entry above's "no new assumption" no longer holds; page 10's flag is `open`.
 The gateway can also know its callers by a secret of ours (lab/078), which the comparison had left out; the question to the user on decision 7 is now that choice, with networks needed either way for "no way round".
 Three more points, from the lead: what of ours lab/054 needed for one VPN; a row on "no way round"; the two architectural proposals come from the reviewer's report, relayed by the lead, not from #618 itself.
+
+## [2027-01-02] query | alternatives: everything through agentgateway, on the trusted side too
+
+The user decided to try it as the centre of the system and asked whether the pattern is common and what might go wrong. Wrote findings/11 from standards, the projects' documentation, agentgateway's source and advisories at v1.9.0, and our own specs; plan first, then index, sources and pointers on page 04, page 10, existing-projects' page 15 and compose-stack's page 03. Nothing was run; a second PoC runs beside it.
+Found: its parts are textbook, the whole is not. agentgateway's `allow` rules widen each other, a `deny` rule that fails denies nothing, its log holds query strings. By SVC-34 an outage of the gateway of over 8 s closes every open run.
+Page 10 named five settings; now seven, with strict `rp_filter` and the log's fields. compose-stack's C4 ("never by the peer address") is gone back on by the design, and named as such on both pages.
+Recommended, not decided: sound under five conditions, the handshake to go last. Added ASM-131 to ASM-136, all `untested`. Six decisions are the user's.

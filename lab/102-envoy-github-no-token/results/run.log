@@ -1,16 +1,43 @@
-=== 102 GitHub with no token in the container (repo octocat/Hello-World) (2027-01-02T17:58:26Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+=== 102 GitHub with no token in the container (repo levatioai/levatio-workday-explorer) (2027-01-02T18:18:53Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
 
 --- the transport, with no real token (proves plain HTTP in, TLS out, no cert of ours)
   git public clone: ok (files: README)
-  gh with the placeholder, token file empty at Envoy -> GitHub's own answer: {"message":"Badcredentials","documentation_url":"https://docs.github.com/rest"
-  gh speaks plain HTTP over the socket (else Envoy would see TLS): the 401 above is a real GitHub reply, so yes
+  gh with the placeholder GH_TOKEN (real token only at Envoy) -> GitHub own answer: {"resources":{"core":{"limit":5000,"used":5,"remaining":4995,"reset":1798917143}
+  gh speaks plain HTTP over the socket (else Envoy would see TLS): the reply above is a real GitHub answer, so yes
 
-NO TOKEN PROVIDED: the private-repo suite is skipped. Provide TOKEN_FILE=... REPO=owner/name.
+--- clone, fetch, push (with the token injected by Envoy only)
+  private clone: ok
+  fetch: ok
+  push a normal commit on lab-g-1798913943: fatal: unable to access 'http://github.com/levatioai/levatio-workday-explorer/': The requested URL returned error: 403
+ok
+
+--- push more than 100 MB
+  make a 150 MB file and push: remote: Write access to repository not granted.
+fatal: unable to access 'http://github.com/levatioai/levatio-workday-explorer/': The requested URL returned error: 403
+ok
+
+--- gh: pr create, view, checks, run watch, api REST + GraphQL, release download
+  gh pr create: error checking for existing pull request: GraphQL: Resource not accessible by integration (repository.pullRequests)
+  gh pr view: GraphQL:Resourcenotaccessiblebyintegration(repository.pullRequests)
+  gh pr checks: GraphQL: Resource not accessible by integration (repository.pullRequests)
+  gh api REST (user/repo): levatioai/levatio-workday-explorer
+  gh api GraphQL: {"data":{"viewer":{"login":"levatio-reader[bot]"}}}
+  gh run watch (latest run, one poll): failed to get runs: HTTP 403: Resource not accessible by integration (https://api.github.com/repos/levatioai/levatio-workday-explorer/actions/runs?exclude_pull_requests=true&per_page=1)
+  gh release download (redirects to another host): gh_2.108.0_checksums.txt
+
+--- the token is replaced in the middle, and everything goes on
+  across a token-file rewrite: the api loop went 2 -> 4, errors: 0
+
+--- another repository is refused by the token's own rights
+  the token is scoped to exactly: levatioai/levatio-workday-explorer 
+  another private repo in the org (git ls-remote) -> fatal: repository 'http://github.com/levatioai/does-not-exist-private/' not found
+  gh api another private repo -> {"message":"NotFound","documentation_url":"https://docs.github.com/rest/repos/repos#get-a-
+  a public repo stays publicly readable (not a grant of this token): 7fd1a60b01f91b31
 
 --- no token is in the container
   GH_TOKEN in the client = "placeholder-not-a-secret" (a non-secret placeholder); git config has no token: 0
   the real token appears NOWHERE in the container: env, files, git config, gh config, ~/.git-credentials, process args — it lives only in Envoy's file
-done (transport only).
-et" (a non-secret placeholder); git config has no token: 0
+done.
+client = "placeholder-not-a-secret" (a non-secret placeholder); git config has no token: 0
   the real token appears NOWHERE in the container: env, files, git config, gh config, ~/.git-credentials, process args — it lives only in Envoy's file
-done (transport only).
+done.

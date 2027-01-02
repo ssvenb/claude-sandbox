@@ -13,7 +13,7 @@ try: TOKEN=open(os.path.join(CONF,"state","token")).read().strip()
 except OSError: TOKEN=""
 # host -> (cluster, auth scheme or None)
 HOSTS=[("github.com","basic"),("api.github.com","bearer"),("codeload.github.com","basic"),
-       ("objects.githubusercontent.com",None),("uploads.github.com","bearer"),("lfs.github.com","basic")]
+       ("objects.githubusercontent.com",None),("release-assets.githubusercontent.com",None),("uploads.github.com","bearer"),("lfs.github.com","basic")]
 def cluster(host):
     return {"@type":"type.googleapis.com/envoy.config.cluster.v3.Cluster",
       "name":host,"type":"STRICT_DNS","connect_timeout":"5s","dns_lookup_family":"V4_ONLY",

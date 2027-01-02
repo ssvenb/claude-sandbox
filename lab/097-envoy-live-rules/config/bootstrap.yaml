@@ -1,0 +1,4 @@
+node: {id: gateway, cluster: gateway}
+dynamic_resources:
+  lds_config: {path_config_source: {path: /etc/envoy/conf/listeners.json}}
+  cds_config: {path_config_source: {path: /etc/envoy/conf/clusters.json}}

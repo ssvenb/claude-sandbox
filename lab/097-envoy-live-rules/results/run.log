@@ -1,0 +1,27 @@
+=== 097 changing rules while it runs: 20 runs x 4 cables (2027-01-02T17:12:26Z, kernel 6.8.0-163-generic, Docker 29.10.2, iptables, Envoy v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb)
+connected Envoy to 80 cables + trusted + out
+idle (no clients): cpu 0.15% mem 19.59MiB / 22.91GiB
+clients: 80 cables, 240 of 240 connections open
+loaded (240 light connections): cpu 3.13% mem 30.46MiB / 22.91GiB
+
+--- change one run's rules 50 times (run 0, its 4 cables: toggle http allow/deny)
+  50 changes: 50 took effect, max lag 0.13s (goal <=2s); unrelated closes meanwhile: 0
+
+--- attach a new cable while Envoy runs, then give it a rule
+  new cable reachable after 0.16s (code 200); its client's connections now open: 3 of 3
+
+--- remove a run (run 1): its connections end within 10 s, others stay
+  run 1's 12 connections: 12 ended; the last ended 11.1s after the removal (goal <=10s)
+  unrelated closes during the removal: 0 (all runs but run 1, and the new cable)
+
+--- a wrong file leaves the old rules in force
+  after a broken listeners.json: the last run still reachable? 200; Envoy update failures: 1; unrelated closes since: 0
+
+--- final memory and idle CPU (after letting it settle)
+  cpu 3.07% mem 32.12MiB / 22.91GiB with 240 connections
+done.
+eners.json: the last run still reachable? 200; Envoy update failures: 1; unrelated closes since: 0
+
+--- final memory and idle CPU (after letting it settle)
+  cpu 3.07% mem 32.12MiB / 22.91GiB with 240 connections
+done.

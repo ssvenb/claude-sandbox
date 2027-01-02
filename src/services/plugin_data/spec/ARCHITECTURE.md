@@ -1,9 +1,15 @@
 # Architecture of `src/services/plugin_data`
 
-How `src/services/plugin_data` is built. How the components stand together, and the rules, are in [the root's](../../../../spec/ARCHITECTURE.md).
+What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md). How the components stand together: [the root's](../../../../spec/ARCHITECTURE.md#layers).
 
-## Feature mechanics
+## A plugin's web UI items
 
-| Feature | Where |
-|---|---|
-| A plugin's web UI items | entries of the run in the plugin data service, read back by their sources (DATA-09) |
+DATA-09:
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  hook["the plugin's hook<br/>or process"] -- "data.put" --> svc["plugin data service:<br/>entries of the run"]
+  svc -- "data.get" --> src["the plugin's source,<br/>in the polling service's job"]
+  src --> view["the project's view"]
+```

@@ -1,8 +1,18 @@
 # Architecture of `src/interfaces/plugin`
 
-How `src/interfaces/plugin` is built. How the components stand together, and the rules, are in [the root's](../../../../spec/ARCHITECTURE.md).
+What it must do: [REQUIREMENTS.md](REQUIREMENTS.md). How the components stand together: [the root's](../../../../spec/ARCHITECTURE.md#layers).
 
 ## The plugin interface
+
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart TB
+  build["image build<br/>install.sh, root"] --> host["host stage, in the run's executor<br/>plugin.py: on_start, after_host_stages"]
+  host --> root["container, root<br/>root-init.sh"]
+  root --> node["container, node<br/>agent-init.sh"]
+  node --> agent["the agent runs"]
+  agent --> exit["the run ends, in the run's executor<br/>plugin.py: on_exit"]
+```
 
 | Path in `plugins/<name>/` | Runs as | When |
 |------|---------|------|
@@ -15,7 +25,22 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
 | `web/`'s `index.tsx` | browser | its part of the web UI, bundled with the pages (left out of the image): what it adds to a session's chat, and pages of its own, each shown for a session in a browser tab of its own (`/page#<id>/<plugin>/<page>`); it is given the session's tool calls with what went in and came back |
 | `web/`'s `package.json`, `package-lock.json` | — | its web part's own JavaScript dependencies: the web build installs them as the lock file pins them and bundles them into the pages, never in the pages' own `package.json`, and the pages load nothing of them from elsewhere |
 
-**Manifest keys:** `name`, `description`, `title`, `priority` (default 50), `enabledBy` (`switch`\|`settings`), `requiredAgent`, `requiredEnv`, `sibling`, `scope`, `section`, `settings` (a setting, or a list's `items` or an object's `fields`, may give `keysFrom`, which the catalog resolves into `keys`: see [Settings](../../driver/spec/ARCHITECTURE.md#declaring-settings)), `demo`, `authTypes`, `suggest`, `hostPackages` (the Debian packages its host code needs, STK-38), `hostCertificates` (`true`: its hooks read the certificates that were added to the host by hand, [in the run's plan](../../driver/spec/ARCHITECTURE.md#a-runs-plan), USR-03), `operations` (the operations the plugin provides, each with what it takes and answers: PLG-68) and `events` (for each source with an events function, the event names it emits: PLG-68).
+| Key of `plugin.json` | |
+|---|---|
+| `name`, `title`, `description` | what it is called |
+| `priority` | its place among the stages, default 50 |
+| `enabledBy` | `switch` or `settings` |
+| `requiredAgent`, `requiredEnv` | what a run must have |
+| `scope`, `section`, `settings`, `authTypes`, `suggest` | its settings: see [Declaring settings](../../driver/spec/ARCHITECTURE.md#declaring-settings) |
+| `sibling`, `demo` | its part in the containers beside the sandbox |
+| `hostPackages` | Debian packages its host code needs (STK-38) |
+| `hostCertificates` | `true`: its hooks read the host's added certificates, in [the run's plan](../../driver/spec/ARCHITECTURE.md#a-runs-plan) (USR-03) |
+| `operations` | what it provides, each with what it takes and answers (PLG-68) |
+| `events` | for each source with an events function, the names it emits (PLG-68) |
+
+| Image build | |
+|---|---|
+| Which plugins are in it | the build arg `ENABLED_PLUGINS` |
 
 ### `plugin.py` — `register(api)`
 
@@ -30,11 +55,19 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
 | `provide_token(type, mint, gives?, answers=…)` | through the token interface: a job of the credentials service per mint, its answer reused for the time it gives (CRED-11, CRED-12) |
 | `provide(name, fn)` | an operation its manifest declares (`forge.create-branch`, `forge.merge`, say; PLG-55, PLG-68), registered as the plugin's action of that name: run by the polling service when the driver asks `views.provided` (see [The provider interface](#the-provider-interface)) |
 
-`run` offers, each a call of the service that owns it on the service interface as `plugin:<name>@<run>`:
+`run`, as `plugin:<name>@<run>`:
 
-| Service | Helpers |
-|---|---|
-| sandbox | `pass_env`, `pass_value`, `pass_files(container_dir, files)` (PLG-70), `pass_volume(volume, container_dir, read_only=False)` (a volume a service handed it, by its name, a text such as `plugin/<plugin>/<RUN_ID>/<name>`, PLG-71), `pass_data_dir` (the project's data directory, a volume the sandbox service names, makes where missing and mounts, SBX-09), `pass_feature`, `pass_build_arg`, `sibling_pass`, `plugin_siblings`, `plugin_spec`, `workspace_mirror` (the mirror, a volume), `plugin_volume(name)` (a volume of the plugin's for the run, SBX-37), `runtime(op, args)` (an operation of the [runtime port](../../../orchestration/spec/ARCHITECTURE.md#the-runtime-port), but [none on networks, volumes or secrets and no stream](../../../services/sandbox/spec/ARCHITECTURE.md#what-a-plugin-may-ask), SBX-11, SBX-12, SBX-40, SBX-41, SBX-43), `register_container(spec)` (a container tied to the run's session, `outbound: True` in it for a way out, SBX-13, SBX-14), `start_process(name, command, serves=port)` (a program of the plugin's that outlives the hook, in a container of its own, which the agent reaches at the plugin's name with the secret under `/run/claude-sandbox`, SBX-38, SBX-39) |
+| Service | Helper | |
+|---|---|---|
+| sandbox | `pass_env`, `pass_value`, `pass_feature`, `pass_build_arg` | to the run's container and image |
+| | `pass_files(container_dir, files)` | PLG-70 |
+| | `pass_volume(volume, container_dir, read_only=False)` | a volume a service handed it, `plugin/<plugin>/<RUN_ID>/<name>` say (PLG-71) |
+| | `pass_data_dir` | the project's data directory (SBX-09) |
+| | `plugin_volume(name)`, `workspace_mirror` | a volume of its own (SBX-37); the mirror |
+| | `sibling_pass`, `plugin_siblings`, `plugin_spec` | for the containers beside the sandbox |
+| | `runtime(op, args)` | the [runtime port](../../../orchestration/spec/ARCHITECTURE.md#the-runtime-port), [within limits](../../../services/sandbox/spec/ARCHITECTURE.md#what-a-plugin-may-ask) |
+| | `register_container(spec)` | a container tied to the run's session (SBX-13, SBX-14) |
+| | `start_process(name, command, serves=port)` | a program that outlives the hook, in a container of its own (SBX-38, SBX-39) |
 | credentials | `put_credential(name, data)`, `remove_credential(name)` (CRED-02, CRED-03), `token`, `has_token` |
 | plugin data | `data.put`, `data.get`, `data.list`, `data.remove`, `data.append` (DATA-02, DATA-03), `data.runs` (which of the plugin's runs are open, DATA-13) |
 | agent | `agent_home_spec`, `agent_auth_provide` |
@@ -42,52 +75,52 @@ How `src/interfaces/plugin` is built. How the components stand together, and the
 | delegation | `delegation_serve` |
 | none (the run job's own) | `config`, `die`, `env`, nothing of the tokens: a process it starts with `start_process` finds its own |
 
-There is no `pass_mount`, no `pass_socket` and no `pass_port`: a hook knows no path or port of the host. There is no `register_credential` and no `credentials_dir`: a plugin puts, removes or declares its credentials, and the credentials service alone writes `/run/credentials`.
-`view` offers `config`, `env`, `repo`, `token`, `data` and `note`, as `plugin:<name>`.
-
-The agent stage adds the agent-service helpers `agent_brief`, `agent_mcp_server`, `agent_mcp_tool_limit`, `agent_launch_wrap` and `agent_identity`.
+| Else | |
+|---|---|
+| `view`, as `plugin:<name>` | `config`, `env`, `repo`, `token`, `data`, `note` |
+| the agent stage's shell | `agent_brief`, `agent_mcp_server`, `agent_mcp_tool_limit`, `agent_launch_wrap`, `agent_identity` |
 
 ### The token interface
 
-```
- consumer plugin                                   provider plugin             
-   run.token(type, which) · run.has_token(type)      api.provide_token(type, mint, gives?, answers=…)
-   view.token(type)                                     │
-          │                                             │
-          ▼                                             ▼
-   credentials service (L3, its daemon)  ── only providers enabled in the request's configuration answer
-          │                                  (a run's: its role · a view's: without a role);
-          │                                  each mint a job, its answer reused for the time it gives,
-          │                                  per configuration (CRED-12, CRED-15)
-          ▼
-   a token, or None + why  →  a timed credential's mint (api.credential) → /run/credentials/<name> (ro)
+```mermaid
+sequenceDiagram
+  participant C as consumer: run.token, view.token
+  participant S as credentials service
+  participant P as provider: provide_token
+  C->>S: token(type, which)
+  S->>S: the providers enabled in the request's configuration
+  alt an earlier answer still counts (CRED-12, CRED-15)
+    S-->>C: that token
+  else
+    S->>P: a job
+    P-->>S: token, how long it may be reused
+    S-->>C: token, or none and why
+  end
 ```
 
 ### The provider interface
 
-A plugin declares the operations it provides in its manifest (`operations`, PLG-68) and provides them,
-so that a driver asks for one by its name alone and uses a plugin's work without naming the plugin
-(rule 1); the core declares none (PLG-55). The forge operations, which a forge's plugin declares, are the first:
+PLG-55, PLG-57, PLG-58, PLG-68:
+
+```mermaid
+sequenceDiagram
+  participant D as driver
+  participant P as polling service
+  participant G as provider: api.provide
+  D->>P: views.provided(project, name, arg)
+  alt one enabled provider
+    P->>G: its action of that name, a job (POLL-18)
+    G-->>P: answer
+    P-->>D: the fields its manifest declares
+  else none, or several
+    P-->>D: "nothing provides it", or an error naming them
+  end
+```
 
 | Operation | Takes | Answers |
 |---|---|---|
 | `forge.create-branch` | `{name}` | `{created, message}` |
 | `forge.merge` | `{number, base}` | `{merge_commit, message}` |
-
-```
- provider plugin                                  driver
-   api.provide(name, fn)                             views.provided(project, name, arg)
-   └─ registers fn as its action `name`                 │ the project's view lists who provides what
-                                                        ▼
-   polling service: the one enabled provider's action, a job (POLL-18), as plugin:<name>
-          │   none → "nothing provides it" · two or more → a configuration error naming them
-          ▼
-   its answer, checked against the shape its manifest declares, the declared fields alone handed on
-```
-
-An operation, or a source given an events function, that the plugin's manifest does not declare is
-refused at `register` (PLG-57). `tests/unit/test_mentions.py`
-holds every file of the core to rule 1, comments and documents included: none names a plugin (CMP-07).
 
 ### The project's view
 
@@ -99,13 +132,9 @@ holds every file of the core to rule 1, comments and documents included: none na
 | `notes` | why there is nothing to list |
 | `on_status` | a status command |
 
-An item is `{title, url, ref?, note?, status?, status_text?, icon?, start?, on_delete?, branch?}`. A source may
-return other keys, and items other fields, beside these: the view keeps all of it, and each client takes what it
-needs (PLG-23).
-An item's `on_delete` is `{action, arg, option?, ask?}`: `option` is the label of a button of its own in the delete dialog (PLG-66); without one, `ask` is the question of a Yes/No notice of its own.
-
-## Feature mechanics
-
-| Feature | Where |
+| Part of an item | |
 |---|---|
-| Plugin build selection | `ENABLED_PLUGINS` build arg |
+| `title`, `url` | always |
+| `ref?`, `note?`, `status?`, `status_text?`, `icon?`, `start?`, `branch?` | as they apply |
+| `on_delete?` | `{action, arg, option?, ask?}`: `option` a button of the delete dialog (PLG-66), else `ask` a Yes/No question |
+| anything else | kept, for the client that knows it (PLG-23) |

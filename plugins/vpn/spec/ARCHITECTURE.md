@@ -1,9 +1,23 @@
 # Architecture of `plugins/vpn`
 
-How `plugins/vpn` is built. How the components stand together, and the rules, are in [the root's](../../../spec/ARCHITECTURE.md).
+What it must do: [REQUIREMENTS.md](REQUIREMENTS.md), [SECURITY.md](SECURITY.md). How the components stand together: [the root's](../../../spec/ARCHITECTURE.md#layers).
 
-## Feature mechanics
+## VPN services
 
-| Feature | Where |
-|---|---|
-| VPN services (NetBird, AnyConnect) | `plugins/vpn`: the host mints NetBird's setup key and logs in to AnyConnect (`openconnect --authenticate`), handing the container a key or a cookie in `/run/credentials`; the container's `openconnect` routes only the split networks |
+```mermaid
+%%{init: {"flowchart": {"curve": "linear"}}}%%
+flowchart LR
+  subgraph host["host side"]
+    nb["netbird.py:<br/>mints a setup key"]
+    ac["anyconnect.py:<br/>openconnect --authenticate"]
+  end
+  cred["/run/credentials"]
+  subgraph container["agent's container"]
+    nbc["NetBird"]
+    acc["openconnect:<br/>the split networks alone"]
+  end
+  nb -- "key" --> cred
+  ac -- "session cookie" --> cred
+  cred --> nbc
+  cred --> acc
+```

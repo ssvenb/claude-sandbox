@@ -2,7 +2,7 @@
 
 # What else is out there: managed products, self-hosted projects, foundations, parts
 
-Survey of 2027-01-01, prices of that day. [Plan](plan.md) · [1 Managed](findings/01-managed.md) · [2 Self-hosted, orchestrators and UIs](findings/02-self-hosted.md) · [3 Foundations](findings/03-foundations.md) · [4 Parts](findings/04-parts.md) · [Costs](findings/05-costs.md) · [6 Claude Code's cloud](findings/06-claude-cloud.md) · [7 Roles there](findings/07-claude-cloud-roles.md) · [8 The user's answers](findings/08-users-answers.md) · [9 Scion](findings/09-scion.md) · [10 agentgateway as the policy point](findings/10-agentgateway-policy-point.md) · [11 Everything through it](findings/11-central-gateway-design.md) · [12 A mesh for Docker?](findings/12-mesh-for-docker.md) · [Sources](sources.md)
+Survey of 2027-01-01, prices of that day. [Plan](plan.md) · [1 Managed](findings/01-managed.md) · [2 Self-hosted, orchestrators and UIs](findings/02-self-hosted.md) · [3 Foundations](findings/03-foundations.md) · [4 Parts](findings/04-parts.md) · [Costs](findings/05-costs.md) · [6 Claude Code's cloud](findings/06-claude-cloud.md) · [7 Roles there](findings/07-claude-cloud-roles.md) · [8 The user's answers](findings/08-users-answers.md) · [9 Scion](findings/09-scion.md) · [10 agentgateway as the policy point](findings/10-agentgateway-policy-point.md) · [11 Everything through it](findings/11-central-gateway-design.md) · [12 A mesh for Docker?](findings/12-mesh-for-docker.md) · [13 Zero trust for agents](findings/13-zero-trust-for-agents.md) · [Sources](sources.md)
 
 It goes on from [existing-projects](../existing-projects/index.md), which looked only at isolation, credentials and access control and left hosted services out. OpenShell is treated there; adopting it stays undecided. Nothing was run but agentgateway, in a [PoC of the same day](#agentgateway).
 
@@ -69,6 +69,17 @@ The user decided on 2027-01-02 to try it, and asked: "Is this a common pattern? 
 
 Adopting it is not decided. Assumptions ASM-131 to ASM-136, all `untested`; [six decisions](findings/11-central-gateway-design.md#decisions) are the user's.
 
+<a id="zero-trust-agents"></a>
+## Follow-up: what else enforces zero trust for agents?
+
+The user's question of 2027-01-02, [planned](plan.md#follow-up-zero-trust-agents) and answered from standards, drafts and product documentation, nothing run: [page 13](findings/13-zero-trust-for-agents.md).
+
+- **Two families.** Products for untrusted agents shut the agent in and let a proxy outside decide and add the keys; the user's design is of this kind. Companies with many agents give each a cryptographic identity, which needs an identity provider or a cloud.
+- **Nothing found replaces the design at a cost that fits one machine.** But OpenShell on Docker and GitHub give **each sandbox a proxy of its own**.
+- **Recommended:** stay, and try a gateway for each session plus one for the trusted side (ASM-137, `untested`); else two. The container alone as the caller, no token. A unix socket for the host. The services keep their lists of callers, as the guidance for agents asks too.
+
+[Four decisions](findings/13-zero-trust-for-agents.md#decisions) are the user's; three of them sharpen page 11's or the design's open ones.
+
 ## Across the tiers
 
 ● yes, ◐ in part, ○ no or not found. The seven points are the [plan's](plan.md#what-a-candidate-is-held-against); months from [Costs](findings/05-costs.md#comparison), estimates, light / heavy, with one's own plan and, where one is needed, the user's rented machine. The user's case is heavy.
@@ -105,7 +116,7 @@ The first two can go side by side; the second is the one that keeps what the use
 <a id="questions-only-the-user-can-answer"></a>
 ## Questions only the user can answer
 
-Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [two on agentgateway](findings/10-agentgateway-policy-point.md#open) and [six on the design around it](findings/11-central-gateway-design.md#decisions):
+Questions 1 to 6 are [answered](findings/08-users-answers.md) (2027-01-01). Open, besides [two on agentgateway](findings/10-agentgateway-policy-point.md#open) [six on the design around it](findings/11-central-gateway-design.md#decisions) and [four on its mechanism](findings/13-zero-trust-for-agents.md#decisions):
 
 | # | Question | What it decides |
 |---|---|---|

@@ -12,7 +12,7 @@ Marks: **[F]** read in the source linked; **[I]** our inference; **[E]** our est
 
 **Is it common? Its parts are, the whole is not.** One enforcement point between segmented parts, a gateway that holds the keys for the way out, and security taken out of the applications are all textbook. Three things are unusual, and each has its critics: **one shared proxy for all internal traffic** (Istio, for its own case), **the network address as the only proof of who calls** (NIST, Google, MITRE), and **services that check nothing themselves** (OWASP; NIST allows it where nothing can go round the gateway). [How far each applies here](#against) differs.
 
-**Is there a light mesh for Docker instead?** None that is also common: [page 12](12-mesh-for-docker.md).
+**Is there a light mesh for Docker instead?** None that is also common: [page 12](12-mesh-for-docker.md). **Other mechanisms for agents?** [Page 13](13-zero-trust-for-agents.md).
 
 **What could go wrong?** Three problems weigh most:
 
@@ -42,6 +42,7 @@ Marks: **[F]** read in the source linked; **[I]** our inference; **[E]** our est
   **Does not carry over:** sharing of costs, customizations of several teams, foreign code in the proxy. Here one generator writes all rules, of one kind.
   **Carries over:** reading HTTP is the part with the most holes, it is done for hostile callers, and who takes the proxy over has all that it holds for everybody.
   **Two instances answer this only in part.** They keep the sessions away from the trusted side. The sessions' own instance still serves every session, each an untrusted identity with rules of its own: taken over by one, it gives up the keys and paths of all the others. Only an instance for each session would meet Istio's point. That is one container more for each, and is not recommended now: the keys there are short-lived, and all sessions are one user's.
+  **Taken up again the same day:** [page 13](13-zero-trust-for-agents.md#recommendation) finds that OpenShell on Docker and GitHub do give each sandbox a proxy of its own, and recommends it if it proves light (ASM-137).
 - **The network as identity.** "Network location alone does not imply trust" (800-207, 2.1, tenet 2). Google's production relies on service identity "rather than the location in the production network, such as IP address" ([BeyondProd](https://cloud.google.com/docs/security/beyondprod)). An address "should not be the single factor" ([CWE-291](https://cwe.mitre.org/data/definitions/291.html)) [F].
   *How far it applies* [I, medium]: these warn of networks that many share, where being inside is the proof. Here each network has one client, and root's broker decides which. That is nearer to a name given by whoever starts the container. It holds only as long as nobody can send with another's address, and a strict reading of "zero trust" is still not met. **So "zero trust" describes the rules of the design, not its way of knowing who calls.**
 - **Services without checks of their own.** "Each service must enforce access to its protected operations, including internal calls"; gateway checks "complement these controls" ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Microservices_Security_Cheat_Sheet.html)). **NIST differs**: the gateway "can be leveraged to centralize enforcement of authentication and access control for all downstream microservices, eliminating the need to provide authentication and access control for each of the individual services". Its condition: as anything well placed on the network could then connect past the gateway, "mitigating controls such as mutual authentication should be leveraged". It puts the coarse "Permit to Call" at the gateway and finer, business-related decisions nearer to the service ([SP 800-204](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-204.pdf), 4.1, MS-SS-2) [F]. **The two sources contradict each other here.**
@@ -208,7 +209,7 @@ The maker measures 0.5 ms in the middle and 1.5 ms at the 99th percentile at 900
 <a id="decisions"></a>
 ## Decisions for the user
 
-1. **One gateway or two?** Recommended: two.
+1. **One gateway or two?** Recommended: two. A third choice, one for each session: [page 13](13-zero-trust-for-agents.md#decisions).
 2. **Do the services keep their list of callers** as a second line? Recommended: yes. It is a few lines of security code in each service, against the letter of "only application code". OWASP asks for it; NIST SP 800-204 holds it unnecessary where nothing can reach a service past the gateway. Our reason is the silent traps in the rules.
 3. **Does the handshake go at once, or last?** Recommended: last.
 4. **Ops over HTTP, or today's wire passed through?** HTTP gives rights for each op at the gateway and is the larger work. Passed through, the op's rights stay in the service.

@@ -433,3 +433,10 @@ From the lead: GHSA-865q (`h2c`), read in the advisory and v1.9.0's source, name
 ## [2027-01-02] query | alternatives: a light service mesh for Docker stacks
 
 The user's question. Wrote findings/12 from the candidates' own documentation. None found that is light and common; common are several networks and a reverse proxy, of which the user's design is the extreme form. No PoC, no new assumption; certificates for each container are the way back should the address fail as identity.
+
+## [2027-01-02] query | alternatives: what else enforces zero trust for agents
+
+The user's question, before they settle the open decisions of the central gateway. Plan first, then findings/13 from standards, drafts, product documentation and source; index, sources and pointers on pages 10, 11 and 12. Nothing was run.
+Found: two families, agents shut in behind a proxy that decides and adds keys (the design's kind), and a cryptographic identity for each agent (clouds and large companies). OpenShell on Docker and GitHub's firewall give each sandbox a proxy of its own. agentgateway v1.9.0 has no listener on a unix socket.
+Page 11 had not recommended a gateway for each session; page 13 does, if it proves light, and both pages say so. Anthropic's zero trust guide and OWASP's on agents are against the address as identity and against services that check nothing.
+Recommended, not decided: stay with the design, try a gateway for each session. Added ASM-137, `untested`. The six agencies' guidance could not be read in the original and is cited by two reports.

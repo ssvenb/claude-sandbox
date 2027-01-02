@@ -1,5 +1,5 @@
-087 a service without security code — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:35:56Z
-config.yaml: 33 lines without comments
+087 a service without security code — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T11:24:18Z
+config.yaml: 36 lines without comments
 
 == who gets which op (200 and 101: carried out; 403: refused at the gateway). exec-c is a container the table does not name
 caller          /open_run           /list         /events    /runs/a/jobs   /runs/a/token  /runs/a/tunnel    /runs/b/jobs   /runs/b/token  /runs/b/tunnel
@@ -19,7 +19,7 @@ exec-c                403             403             403             403       
       1 caller ['executor@b'] /runs/b/jobs
       1 caller ['executor@b'] /runs/b/token
 
-== run b's executor tries to be somebody else
+== run b's executor tries to be somebody else, over HTTP/1
   its own op, plainly (control): 200 the service was told: ['executor@b']
   its own op, x-caller: driver: 200 the service was told: ['executor@b']
   its own op, x-caller twice: 200 the service was told: ['executor@b']
@@ -51,26 +51,65 @@ exec-c                403             403             403             403       
   Host in capitals with a dot: 403
   no such name: 404
   HTTP/1.0: 403
-  HTTP/2 without TLS: HTTP/2 spoken, nothing asked
   two in one connection, the second the driver's: 200 the service was told: ['executor@b'] | 403
   smuggled: Content-Length and chunked: 200 the service was told: ['executor@b']
+  smuggled: a whole request inside a chunked body: 200 the service was told: ['executor@b']
   smuggled: two Content-Lengths: 400
   smuggled: a header with a bare LF: 200 the service was told: ['executor@b'] | 400
-of these requests the service saw 9, as anybody but executor@b: 0
+carried out by their answers: 10; of these requests the service saw 10, as anybody but executor@b: 0, about anything but run b's token: 0
+
+== run b's executor tries to be somebody else, over HTTP/2
+  its own op, plainly (control): CARRIED OUT, the service was told: ['executor@b']
+  its own op, x-caller: driver: CARRIED OUT, the service was told: ['executor@b']
+  … twice: CARRIED OUT, the service was told: ['executor@b']
+  … in capitals: connection ended (GOAWAY)
+  … x_caller: CARRIED OUT, the service was told: ['executor@b']
+  … named in connection: stream refused (RST)
+  … with an invalid byte: CARRIED OUT, the service was told: ['executor@b']
+  its own op, x-caller in the trailers: CARRIED OUT, the service was told: ['executor@b']
+  the driver's op: authorization failed
+  the driver's op, x-caller: driver: authorization failed
+  the driver's op, x-caller in the trailers: authorization failed
+  a's op: authorization failed
+  a's op, x-caller: executor@a: authorization failed
+  /runs/b/../a/token: authorization failed
+  /runs/b/%2e%2e/a/token: authorization failed
+  /runs/b/..%2fa/token: invalid request
+  //runs/a/token: authorization failed
+  a path that is a whole address: stream refused (RST)
+  :path twice, the second a's: stream refused (RST)
+  :authority sandbox, host x: authorization failed
+  :authority x, host sandbox: route not found
+  no :authority, host sandbox: authorization failed
+  its own op, :authority sandbox, host x: CARRIED OUT, the service was told: ['executor@b']
+  three on one connection: its own, the driver's, a's: CARRIED OUT, the service was told: ['executor@b'] | authorization failed | authorization failed
+carried out by their answers: 8; of these requests the service saw 8, as anybody but executor@b: 0, about anything but run b's token: 0
+
+== a body in chunks: a service that reads them, and one that does not (Python's http.server as it comes)
+ reads them
+  the request with the body: 200 the service was told: ['executor@b']
+  20 plain ones after it: 20 × 200 the service was told: ['executor@b']
+  as anybody but executor@b the service saw: 0
+ ?naive
+  the request with the body: 200 the service was told: ['executor@b']
+  20 plain ones after it: 20 × 200 the service was told: ['executor@b']
+  as anybody but executor@b the service saw: 0
 
 == the same table without the rules: does the gateway still drop what the client wrote?
 exec-b, x-caller: driver → {"ok": "list", "path": "/list", "caller": ["executor@b"], "bytes": 1}
 exec-c, x-caller: driver → {"ok": "list", "path": "/list", "caller": null, "bytes": 1}
 
-== a stream through the gateway, and who learns of its end
-  10 events, each 1 ms late at most; hung up at 1798886168.245
-  the service: ----------------------------------------
-  exec-a's container killed at 1798886171.989
-  the service: ----------------------------------------
+== a stream through the gateway, and when the service learns that the caller is gone
+  6 events, each 0 ms late at most; hung up at 1798889075.571
+  events, the caller hangs up: the service says so 1001 ms after it (it writes every 0.5 s)
+  a silent stream, the caller closes it: heard after 51 ms
+  a silent stream, the caller's container is killed: heard after 52 ms
+  a silent stream, the caller's network is pulled, nothing is said: heard after 5170 ms
+  a silent stream, the same with the gateway's default keepalive: NOT heard within 15 s
 
 == a tunnel through the gateway
   HTTP/1.1 101 Switching Protocols
-  20 MB there and back in 0.08 s, the same: True; after the end of sending the service said: 'END 20971520 580a184e64f329aa', mine 580a184e64f329aa
+  20 MB there and back in 0.08 s, the same: True; after the end of sending the service said: 'END 20971520 2567687404504732', mine 2567687404504732
 
 == the service's own address, round the gateway: TCP, from each caller (.8.10: the service; .8.2: the gateway there)
 driver: 10.87.8.10:8000 no; 10.87.8.2:80 no; 10.87.1.10:80 no; 
@@ -80,8 +119,8 @@ exec-b: 10.87.8.10:8000 no; 10.87.8.2:80 no; 10.87.1.10:80 no;
 
 == a new run c: one line of data, while a stream is open
 {"ok": "token", "path": "/runs/c/token", "caller": ["executor@c"], "bytes": 1}
-  exec-c acts for run c 287 ms after the file changed; for run a: 403
-  the driver's stream meanwhile:   8 events, each 1 ms late at most; hung up at 1798886178.748
+  exec-c acts for run c 279 ms after the file changed; for run a: 403
+  the driver's stream meanwhile:   8 events, each 1 ms late at most; hung up at 1798889113.420
 
 == how long an op takes: 200 in a row on one connection, ms each
-  through the gateway: 0.33 median, 0.55 at 95 %; the service itself, from its own container: 0.15 median, 0.19 at 95 %
+  through the gateway: 0.32 median, 0.52 at 95 %; the service itself, from its own container: 0.17 median, 0.39 at 95 %

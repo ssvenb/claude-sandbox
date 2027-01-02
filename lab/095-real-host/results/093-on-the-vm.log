@@ -1,4 +1,4 @@
-093 from the host — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-155-generic, 2027-01-02T10:58:44Z
+093 from the host — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-155-generic, 2027-01-02T11:29:16Z
 config.yaml: 22 lines without comments
 
 == the user (uid 1000) by each way
@@ -10,11 +10,11 @@ config.yaml: 22 lines without comments
 == another local user, with the same program
   socket: PermissionError: [Errno 13] Permission denied
   cert: PermissionError: [Errno 13] Permission denied
-  token: PermissionError: [Errno 13] Permission denied: '/tmp/tmp.VCoxx36XaB/own/token'
-  bare: PermissionError: [Errno 13] Permission denied: '/tmp/tmp.VCoxx36XaB/own/token'
+  token: PermissionError: [Errno 13] Permission denied: '/tmp/tmp.79HmRQtxYF/own/token'
+  bare: PermissionError: [Errno 13] Permission denied: '/tmp/tmp.79HmRQtxYF/own/token'
   … without any credential, on the ports: cert 000 (exit 56), token 401, with a made-up token 401, x-caller: host 401
   … at the gateway's address on its way out, 10.93.9.129:80 (way 1's port, published nowhere): authorization failed 403
-  the files: ls: cannot open directory '/tmp/tmp.VCoxx36XaB/own': Permission denied
+  the files: ls: cannot open directory '/tmp/tmp.79HmRQtxYF/own': Permission denied
 
 == the gateway away, and another local user listening in its place
   the user, socket: RemoteDisconnected: Remote end closed connection without response

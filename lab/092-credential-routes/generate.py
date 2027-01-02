@@ -7,6 +7,7 @@ def secret(folder, run, name, text):
     os.makedirs(f"{folder}/{run}", exist_ok=True); open(f"{folder}/{run}/{name}", "w").write(text); return {"file": f"/secrets/{run}/{name}"}
 def auth(folder, run, route, entries):
     spec = route.get("auth") or {}
+    if spec.get("accessBoundary"): raise SystemExit(f"route {route['name']}: accessBoundary has no counterpart in the gateway, and without it the route would get the account's whole token (UPX-15)")
     if "provider" in spec: return {"key": {"value": {"file": f"/secrets/{run}/{route['name']}.minted"}}}     # a provider's job writes it: ours
     if not spec: return None
     e, where = entries[spec["credential"]], {"location": {"header": {"name": spec["header"]}}} if spec.get("header") else {}

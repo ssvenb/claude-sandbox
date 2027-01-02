@@ -18,6 +18,8 @@ Not an experiment: what these ten share. They ask one question of the user's (20
 | `statsAddr`, `readinessAddr` on loopback | Else every session reads the gateway's metrics |
 | `normalize` with four rules | Else `/sessions/a/../b` passes as a's |
 | `connectionMinTerminationDeadline` | Else a stop cuts WebSockets and tunnels at once |
+| `frontendPolicies.tcp.keepalives` of 3 s, 2 s, 2 tries (found in [087](../087-service-without-security/README.md)) | Else a caller that is gone without a word is not noticed for 15 s and more |
+| `http: {version: HTTP/1.1}` towards a service that speaks no HTTP/2 (087) | Else a caller that speaks HTTP/2 gets no answer |
 | The host's own public addresses in `AGENTGATEWAY_DYNAMIC_BACKEND_BLOCKED_CIDRS` too (found in [095](../095-real-host/README.md)) | Else every session reaches the host's services at them |
 
 <a id="087-to-095"></a>
@@ -57,16 +59,16 @@ So the containers hold application code with its own checks of state, and no mor
 | The handshake | `src/services/interface/sealed.py` (236), its part of `connection.py`, `server/__init__.py` | SEC-97, 98, 102, 104; SVC-28, 75, 86 |
 | Keys and tokens | their part of `wire.py`, of root's `stack.py`, of the sandbox service and the executors | SEC-99, 101, 125, 116 and parts of 124; SVC-24, 29, 30, 32, 45 |
 | An op's check of its caller and run | in `server/__init__.py`; the declaration stays, as the gateway's data | SVC-25, 26, 27 move to the gateway; of SVC-31 "its run is open" stays |
-| The credential proxy's data plane | most of `proxy.py` (739), `forward.py` (169), `credential-proxy.sh` (57) | CPX-01, 07, 08 become rules; CPX-02, 03, 05, 09, 10 stay, with the generator |
+| The credential proxy's data plane | most of `proxy.py` (739), `forward.py` (169), `credential-proxy.sh` (57) | CPX-01, 07, 08 become rules; CPX-02, 03, 05, 09, 10 stay, with the generator; **CPX-04 and 06 stay with the writer of the token files**: if it does nothing when a provider fails, the gateway goes on with the old token, so it has to put a fixed 502 in the route's place (shown in 092) |
 | The runs' networks as they are, a plugin process's secret | in the sandbox service | NET-01 to 04, 06; SEC-115 |
 | **Would be contradicted** | | **SEC-103**: no caller by its address |
 
 | Comes | Size in the lab |
 |---|---|
-| The generator of the gateway's file, and its check before it is used | 20 lines for ops and sessions (090), 39 for credential routes (092); real ones are longer |
+| The generator of the gateway's file, and its check before it is used | 20 lines for ops and sessions (090), 40 for credential routes (092); real ones are longer |
 | The HTTP form of the ops, in the services' shared half and the client | not written |
 | The gateway on each container's network, also after it was made anew | one connect for each |
-| A writer of token files from the providers' jobs | not written |
+| A writer of token files from the providers' jobs, which also closes the route when one fails | not written |
 | The way in from the host | by decision 1 |
 
 **What it costs in return:** one program reads hostile traffic, holds every key and is on every network. Whoever takes it over has everything; today a service taken over has its part.
@@ -90,11 +92,11 @@ So the containers hold application code with its own checks of state, and no mor
 | 5. One gateway for the sessions and the trusted side, or one for each, so that what reads hostile traffic is not what guards the services. Not tried. [Page 11](../../research/alternatives/findings/11-central-gateway-design.md), written at the same time, recommends one for each | as page 11 says; weigh it together with 3 |
 | 6. Routes at `http://credproxy/<route>/` in place of `127.0.0.1:<port>`: projects' settings change (092) | accept |
 | 7. A broker is always of one run (089) | make it a rule |
-| 8. `accessBoundary` at Google, and the provider's own message in a 502, have no counterpart (092) | drop the message; ask who uses the other |
+| 8. `accessBoundary` at Google (UPX-15) has no counterpart (092). **Dropping it gives each such route the account's whole token.** Ways: a job of ours mints the narrowed token into a file; or the field goes, and an account of its own with few rights takes its place | keep it by the job if anybody uses it; until then refuse the field, never ignore it |
 | 9. How long open streams and tunnels may go on when a gateway is replaced (091) | as short as ours connect again; an `ssh` session of hours needs hours |
 | 10. SEC-103 says the opposite of this design | reword it with the design |
 | 11. Services with no check at all, as tried here, or with their own list of callers kept as a second wall, which [page 11](../../research/alternatives/findings/11-central-gateway-design.md) makes a condition | keep the list: it is there already, and by 087 the caller's name in the header can be compared with it |
 
-**Not claimed here:** ASM-131 to ASM-136 came with page 11 while this ran, and stay `untested`. 087 covers a part of ASM-133 (not trailers, invalid bytes, a WebSocket or a `CONNECT`). **ASM-131 matters most**: all of this rests on the address, and the stand leaves Docker's `rp_filter` as it is, not strict.
+**Not claimed here:** ASM-131 to ASM-136 came with page 11 while this ran, and stay `untested`. 087 covers a part of ASM-133 (not a WebSocket's opening request, the inside of a `CONNECT`, or a service with its own list). **ASM-131 matters most**: all of this rests on the address, and the stand leaves Docker's `rp_filter` as it is, not strict.
 
 **Still open besides:** a real Claude login through the gateway (ASM-129, left open by the user); the gateway under `docker compose`; a real service of ours over HTTP; UDP.

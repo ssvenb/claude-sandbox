@@ -41,7 +41,7 @@ Raw: [results/run.log](results/run.log); on a real host: [095's](../095-real-hos
 | Tried | Observed |
 |---|---|
 | Eight containers of two runs × eight ports, by `CONNECT` | as the rule says; nothing between the runs |
-| The same without the gateway, by address | nothing; each reaches its own ports (the control) |
+| The same without the gateway, by address, from all eight | nothing; each with a listener reaches its own ports (the control) |
 | `ssh` to a's agent | a's broker and executor log in; b's get 403 |
 | a's agent asks a's broker to connect to b's container, by name, address, capitals, directly | **refused at the gateway each time**; to its own container it works |
 | **Control: a broker that is one for all runs** | reaches b's container when a asks. The gateway knows the broker, not who asked it |

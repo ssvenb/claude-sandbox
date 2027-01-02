@@ -1,5 +1,7 @@
 config: {statsAddr: "127.0.0.1:15020", readinessAddr: "127.0.0.1:15021"}
-frontendPolicies: {http: {normalize: [decodeUnreserved, rejectEscapedSlash, mergeSlash, dotSegment]}}
+frontendPolicies:
+  http: {normalize: [decodeUnreserved, rejectEscapedSlash, mergeSlash, dotSegment]}
+  tcp: {keepalives: {enabled: true, time: 3s, interval: 2s, retries: 2}}      # a caller that is gone without a word is noticed within 10 s (SVC-79)
 gateways:
   default:
     port: 80
@@ -27,10 +29,11 @@ routes:
             "open_run": ["driver"],
             "list":     ["driver"],
             "events":   ["driver"],
+            "hold":     ["driver"],
             "jobs":     ["executor"],
             "token":    ["executor"],
             "tunnel":   ["container"],
           }[request.path.split("/")[size(request.path.split("/")) - 1]]
       # A run's caller acts for its own run alone; the driver for every one.
       - require: 'metadata.caller.run == "" || request.path.startsWith("/runs/" + metadata.caller.run + "/")'
-  backends: [{host: "@NET@.8.10:8000"}]
+  backends: [{host: "@NET@.8.10:8000", policies: {http: {version: HTTP/1.1}}}]      # else a caller that speaks HTTP/2 has the gateway speak it to the service

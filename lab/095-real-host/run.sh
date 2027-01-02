@@ -22,3 +22,13 @@ again() { docker rm -f "$P-gw" >/dev/null; export GWARGS="-e AGENTGATEWAY_DYNAMI
 RANGES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10
 log "nothing blocked (the release's default)"; own_; again $RANGES "the private ranges blocked"; again $RANGES,$PUB/32 "the host's public address blocked too"
 kill $SRV; sudo ip addr del $PUB/32 dev lo
+head2 "ping and IPv6: two addresses of the host that a container with a way out does reach"
+PUB6=2001:db8::7; sudo ip addr add $PUB/32 dev lo; sudo ip -6 addr add $PUB6/128 dev lo; python3 -m http.server 18098 --bind :: -d "$WORK/pub" >/dev/null 2>&1 & SRV=$!
+docker network create --ipv6 --subnet fd95::/64 --subnet $NET.8.0/24 "$P-plain" >/dev/null; docker run -d --name "$P-plainc" --network "$P-plain" --user 1000:1000 --cap-drop ALL -v "$HERE":/x:ro $IMG sleep infinity >/dev/null
+docker run -d --name "$P-root" --network "$P-agent-a" --user 0 --cap-add NET_ADMIN --cap-add NET_RAW -v "$HERE":/x:ro $IMG sleep infinity >/dev/null
+in_ root sh -c "ip route add default via $NET.3.2; ip -6 addr add fd95:1::9/64 dev eth0; ip -6 route add default dev eth0" 2>&1 | sed 's/^/  root prepares: /'
+six() { docker exec "$P-$1" bash -c 't() { local w=$1; shift; "$@" >/dev/null 2>&1 && echo "    $w: ANSWERS" || echo "    $w: no"; }
+  t "ping 127.0.0.1 (the program works)" python3 /x/ping.py 127.0.0.1 & t "ping the gateway" python3 /x/ping.py '$NET.3.2' & t "ping '$PUB'" python3 /x/ping.py '$PUB' & t "ping '$PUB6'" python3 /x/ping.py '$PUB6' & t "TCP over IPv6, ['$PUB6']:18098" nc -6 -z -w 2 '$PUB6' 18098 & wait' | sort; }
+sleep 2; for c in "plainc:a container with a way out (the control)" "agent-a:a's agent" "root:on a's network as root with NET_ADMIN and NET_RAW, the gateway as its router"; do log "  ${c#*:}"; six ${c%%:*}; done
+docker stop -t 0 "$P-gw" >/dev/null; for c in "agent-a:a's agent, the gateway stopped" "root:root there, the gateway stopped"; do log "  ${c#*:}"; six ${c%%:*}; done
+kill $SRV; sudo ip addr del $PUB/32 dev lo; sudo ip -6 addr del $PUB6/128 dev lo

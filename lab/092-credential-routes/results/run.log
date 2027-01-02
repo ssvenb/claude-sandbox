@@ -1,7 +1,7 @@
-092 credential routes — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T10:59:11Z
+092 credential routes — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-163-generic, 2027-01-02T11:23:26Z
 config.yaml: 464 lines without comments
 generated: a-anthropic 79 lines, a-llm 92 lines, a-shop 93 lines, b-llm 84 lines, b-bucket 82 lines
-the generator: 39 lines
+the generator: 40 lines
 
 == each credential type, with what the container wrote in its place
   a, anthropic (a provider's, from its file): {"saw": {"authorization": "Bearer REAL-login-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/messages", "self": "https://api.anthropic.test/v1/next", "body": "x", "bytes": 1} 200
@@ -9,8 +9,11 @@ the generator: 39 lines
   b, llm (its own key, as a bearer): {"saw": {"authorization": "Bearer REAL-llm-b", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
   a, shop (oauth2-client): {"saw": {"authorization": "Bearer MINTED-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/orders", "self": "http://credproxy/shop/v1/next", "body": "", "bytes": 0} 200
   a, shop again: {"saw": {"authorization": "Bearer MINTED-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/orders", "self": "http://credproxy/shop/v1/next", "body": "", "bytes": 0} 200
-  b, bucket (gcp-service-account, its token server a stand-in): {"saw": {"authorization": "Bearer (a JWT of the gateway, cut here)", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/o/1", "self": "http://credproxy/bucket/v1/next", "body": "", "bytes": 0} 200
+  b, bucket (gcp-service-account, its token server a stand-in): {"saw": {"authorization": "Bearer IMPERSONATED-1", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/o/1", "self": "http://credproxy/bucket/v1/next", "body": "", "bytes": 0} 200
   the token server login.test got: application/x-www-form-urlencoded grant_type=client_credentials&audience=https%3A%2F%2Fshop.test&client_id=client-a&client_secret=REAL-shop-a
+  the token server google.test got: application/json {"grant_type":"refresh_token","client_id":"1","client_secret":"2","refresh_token":"3"}
+  the token server google.test got: application/json {"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"3600s"}
+  a route with accessBoundary: route bucket: accessBoundary has no counterpart in the gateway, and without it the route would get the account's whole token (UPX-15)
 
 == which container, method, path
   a's demo at anthropic (containers: sandbox): authorization failed 403
@@ -38,14 +41,25 @@ the generator: 39 lines
   a stream's events came ['0 ms', '1 ms', '0 ms', '0 ms', '0 ms'] after they were sent
 
 == a credential that changes
-  a new login in the file counts after 348 ms
+  a new login in the file counts after 313 ms
 
 == one run's mistake, and the others
   run c with a good route (control): run c 200, run a 200 | the gateway: 
     --validate-only of it: exit 0, Configuration is valid!
   run c whose provider has written no file yet: run c 200, run a 200 | the gateway: error	state_manager	Failed to reload config: failed to watch configured file paths: /secrets/c/new.minted; watch errors: /secrets/c/new.minted: No path was found., /secrets/c: No path was found.	
     --validate-only of it: exit 1,     failed to read from file `/secrets/c/new.minted`: No such file or directory (os error 2)
+  --validate-only, a secret file that the gateway may not read: exit 1,     failed to read from file `/secrets/shut`: Permission denied (os error 13)
+  --validate-only, a rule that is no expression: exit 1, | .............^ at line 1 column 7869
+  --validate-only, a rule that names a field there is not: exit 0, Configuration is valid!
   and if the gateway starts with that: run a 000, its state: exited
+
+== a provider that fails (CPX-04: today 502): what the gateway does with the file it left
+  nothing is written: the old token: {"saw": {"authorization": "Bearer REAL-login-2", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/messages", "self": "https://api.anthropic.test/v1/next", "body": "x", "bytes": 1} 200
+  the file is emptied: {"saw": {"authorization": "Bearer ", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/messages", "self": "https://api.anthropic.test/v1/next", "body": "x", "bytes": 1} 200
+  the writer puts a fixed answer in the route's place: {"error": "sign in to Claude on the dashboard"} 502
+  … and another route meanwhile: {"saw": {"authorization": null, "x-api-key": "REAL-llm-a", "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
+
+== a key that is taken away
   b's key file removed while it runs: b: {"saw": {"authorization": "Bearer REAL-llm-b", "x-api-key": null, "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
   … and a: {"saw": {"authorization": null, "x-api-key": "REAL-llm-a", "api-key": null, "x-run": null}, "path": "/v1/chat", "self": "http://credproxy/llm/v1/next", "body": "x", "bytes": 1} 200
   in the gateway's log, secrets: 0

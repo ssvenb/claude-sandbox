@@ -1,4 +1,4 @@
-095 a real host — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-155-generic, 2027-01-02T11:11:25Z
+095 a real host — agentgateway 1.9.0 sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673, docker 29.10.2, kernel 6.8.0-155-generic, 2027-01-02T11:29:41Z
 config.yaml: 11 lines without comments
 host: Ubuntu 24.04.5 LTS, kvm, PID 1 is systemd, security: [name=apparmor,profile=default name=seccomp,profile=builtin name=cgroupns], firewall iptables, userns for users: 1
 
@@ -8,14 +8,14 @@ host: Ubuntu 24.04.5 LTS, kvm, PID 1 is systemd, security: [name=apparmor,profil
   TCP to gateway,-the-driver's-side 10.95.2.2:80: no (timed out)
   TCP to gateway,-its-way-out 10.95.9.129:80: no (Connection reset by peer)
   TCP to a-container-on-an-open-network-(control) 10.95.9.50:8000: CONNECTS, answer HTTP/1.1 200 OK
-  IPv6 on br-876c2dcbb070: who answers there: 1 of the host's own addresses, 0 others
-  IPv6 on br-af847ba74a61: who answers there: 1 of the host's own addresses, 0 others
-  IPv6 on br-2cb240131248: who answers there: 1 of the host's own addresses, 0 others
+  IPv6 on br-09b02378b862: who answers there: 1 of the host's own addresses, 0 others
+  IPv6 on br-4c22b7499270: who answers there: 1 of the host's own addresses, 0 others
+  IPv6 on br-5a5a9bbde48a: who answers there: 1 of the host's own addresses, 0 others
   listening to all interfaces: no (Operation not permitted)
   an address of its own on the service's bridge: no (RTNETLINK answers: Operation not permitted); then TCP to the service: no (timed out)
   a route, a neighbour entry: no (RTNETLINK answers: Operation not permitted) | no (RTNETLINK answers: Operation not permitted)
   a user and network namespace of its own, and from there: no (unshare: write failed /proc/self/uid_map: Operation not permitted)
-  the gateway's process: its files no (ls: cannot access '/proc/26929/root/': Permission denied) | its network no (nsenter: cannot open /proc/26929/ns/net: Permission denied) | its memory no (head: cannot open '/proc/26929/mem' for reading: Permission denied)
+  the gateway's process: its files no (ls: cannot access '/proc/15164/root/': Permission denied) | its network no (nsenter: cannot open /proc/15164/ns/net: Permission denied) | its memory no (head: cannot open '/proc/15164/mem' for reading: Permission denied)
   Docker's socket: no (permission denied while trying to connect to the docker API at unix:///var/run/docker.sock)
 
 == the control: root
@@ -24,13 +24,13 @@ host: Ubuntu 24.04.5 LTS, kvm, PID 1 is systemd, security: [name=apparmor,profil
   TCP to gateway,-the-driver's-side 10.95.2.2:80: no (timed out)
   TCP to gateway,-its-way-out 10.95.9.129:80: no (Connection reset by peer)
   TCP to a-container-on-an-open-network-(control) 10.95.9.50:8000: CONNECTS, answer HTTP/1.1 200 OK
-  IPv6 on br-876c2dcbb070: who answers there: 1 of the host's own addresses, 0 others
-  IPv6 on br-af847ba74a61: who answers there: 1 of the host's own addresses, 0 others
-  IPv6 on br-2cb240131248: who answers there: 1 of the host's own addresses, 0 others
+  IPv6 on br-09b02378b862: who answers there: 1 of the host's own addresses, 0 others
+  IPv6 on br-4c22b7499270: who answers there: 1 of the host's own addresses, 0 others
+  IPv6 on br-5a5a9bbde48a: who answers there: 1 of the host's own addresses, 0 others
   listening to all interfaces: READS the request between a container and the gateway
   an address of its own on the service's bridge: DONE ; then TCP to the service: CONNECTS, answer HTTP/1.1 200 OK
   a route, a neighbour entry: DONE  | DONE 
-the driver's calls meanwhile: 97 answered, as anybody else: 0
+the driver's calls meanwhile: 91 answered, as anybody else: 0
 
 == the host's own addresses, through the gateway's way to the open internet, from a's agent
 nothing blocked (the release's default)
@@ -48,3 +48,37 @@ the host's public address blocked too
   10.95.9.1, its address on the gateway's way out: 403
   198.51.100.7, a public address of the host's: 403
   example.com (control): 200
+
+== ping and IPv6: two addresses of the host that a container with a way out does reach
+  root prepares: Error: ipv6: IPv6 is disabled on this device.
+  root prepares: Error: IPv6 is disabled on nexthop device.
+  a container with a way out (the control)
+    TCP over IPv6, [2001:db8::7]:18098: ANSWERS
+    ping 127.0.0.1 (the program works): ANSWERS
+    ping 198.51.100.7: ANSWERS
+    ping 2001:db8::7: ANSWERS
+    ping the gateway: no
+  a's agent
+    TCP over IPv6, [2001:db8::7]:18098: no
+    ping 127.0.0.1 (the program works): ANSWERS
+    ping 198.51.100.7: no
+    ping 2001:db8::7: no
+    ping the gateway: ANSWERS
+  on a's network as root with NET_ADMIN and NET_RAW, the gateway as its router
+    TCP over IPv6, [2001:db8::7]:18098: no
+    ping 127.0.0.1 (the program works): ANSWERS
+    ping 198.51.100.7: no
+    ping 2001:db8::7: no
+    ping the gateway: ANSWERS
+  a's agent, the gateway stopped
+    TCP over IPv6, [2001:db8::7]:18098: no
+    ping 127.0.0.1 (the program works): ANSWERS
+    ping 198.51.100.7: no
+    ping 2001:db8::7: no
+    ping the gateway: no
+  root there, the gateway stopped
+    TCP over IPv6, [2001:db8::7]:18098: no
+    ping 127.0.0.1 (the program works): ANSWERS
+    ping 198.51.100.7: no
+    ping 2001:db8::7: no
+    ping the gateway: no

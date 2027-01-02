@@ -15,6 +15,7 @@ class H(http.server.BaseHTTPRequestHandler):
         host, h = self.headers["Host"], {k.lower(): v for k, v in self.headers.items()}
         print(json.dumps({"host": host, "method": self.command, "path": self.path, "headers": {k: v for k, v in h.items() if k not in ("host", "user-agent", "accept", "content-length")}, "body": body[:400].decode("latin-1")}), flush=True)
         if self.path.endswith("token"): minted += 1; out = {"access_token": f"MINTED-{minted}", "token_type": "Bearer", "expires_in": 3600}
+        elif self.path.endswith(":generateAccessToken"): out = {"accessToken": "IMPERSONATED-1", "expireTime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))}
         elif self.path.endswith("/stream"):
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
             for i in range(5): d = f"data: {i} {time.time()}\n\n".encode(); self.wfile.write(b"%x\r\n%s\r\n" % (len(d), d)); self.wfile.flush(); time.sleep(.3)

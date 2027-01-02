@@ -17,8 +17,8 @@ What held in the sandbox holds under plain `dockerd`. It fails if one probe of a
 
 ## Criteria
 
-- **Confirmed:** all probes fail while their controls succeed.
-- **Refuted:** one gets through. By the task, `refuted` only after the user has answered.
+- **Confirmed:** all probes fail while their controls succeed, **with the gateway set as the [stand](../agentgateway/README.md) says, the block list holding the private ranges and the host's public addresses**.
+- **Refuted:** one gets through with these settings. With the list as it was in 079 one did, the host's public address; that is how the setting was found, and this was written into the criterion after the review of #621. By the task, `refuted` only after the user has answered.
 
 The criteria are the task's. This page was written after the first runs, not before.
 
@@ -52,7 +52,14 @@ Raw: [results/run.log](results/run.log); again there: [079](results/079-on-the-v
 | The gateway at its address on its way out | **cut off before a request**, by `networkAuthorization` | the same |
 | A container on an open network (the control) | connects | connects |
 
-**A session** (079, unchanged, on this host): TCP, UDP, DNS, ping, IPv6, the other session, the broker, the host: nothing, also as root with `NET_ADMIN`, and nothing with the gateway stopped; by the name server's own log no query left. As root it reaches the gateway itself at its other address, as in the sandbox. A container with a way out succeeds.
+**A session** (079, unchanged, on this host): TCP, UDP, DNS, the other session, the broker, the host: nothing, also as root with `NET_ADMIN`, and nothing with the gateway stopped; by the name server's own log no query left. As root it reaches the gateway itself at its other address, as in the sandbox. A container with a way out succeeds with these. Ping and IPv6 failed there for the control too, so they say nothing: the image has no `ping`, and the VM no way out over IPv6. They were run again:
+
+| Ping and IPv6, by a small program of ours ([ping.py](ping.py)) | Control with a way out | a's agent | Root there with `NET_ADMIN`, the gateway as router | Both, the gateway stopped |
+|---|---|---|---|---|
+| Ping to a public IPv4 address, the host's own | answers | no | no | no |
+| Ping to a public IPv6 address, the same | answers | no | no: IPv6 is off there and root cannot set it | no |
+| TCP over IPv6 to it | answers | no | no | no |
+| Ping to the gateway | – | answers | answers | no |
 
 **The host's own addresses, through the way to the open internet:**
 
@@ -69,7 +76,7 @@ Raw: [results/run.log](results/run.log); again there: [079](results/079-on-the-v
 ## Limits
 
 - The host is a **virtual machine** (Ubuntu 24.04, systemd, kernel 6.8.0-155, AppArmor and seccomp on, `iptables`), not bare metal. The sandbox has no `/dev/kvm`; its `kvm up` gives this one.
-- The public address was one put on the loopback for the test. IPv6 towards the internet was not tried.
+- The public address was one put on the loopback for the test. The targets of ping and IPv6 were such addresses too, not ones beyond the host.
 - **The traffic to the gateway is plain HTTP.** What keeps it secret is that only root can read it. Today's handshake protects it also from a container on the same network; here there is none.
 - The firewall backend was `iptables`; `nftables` was not tried.
 

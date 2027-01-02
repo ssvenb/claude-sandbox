@@ -18,7 +18,7 @@ ALL="executor.a broker.a agent.a demo.a editor.a executor.b broker.b agent.b"; T
 head2 "who opens what, by CONNECT (200: open; 403: refused by rule; 404: no such port offered)"
 { printf '%-11s' from; printf '%15s' $TO; echo; } ; for c in $ALL; do { printf '%-11s' $c; docker exec "$P-$c" bash -c 'for t in '"$TO"'; do printf "%15s" "$(curl -s -m 1 -p -x http://gateway:80 -o /dev/null -w "%{http_connect}" http://$t/)"; done'; echo; } > "$WORK/t-$c" & done; wait $(jobs -p | tail -8); for c in $ALL; do cat "$WORK/t-$c"; done
 head2 "the same without the gateway: each container to every address of the others, and (the control) to its own"
-for i in 1 3 6 8; do docker exec "$P-$(echo $ALL | cut -d' ' -f$i)" bash -c "for o in 1 2 3 4 5 6 7 8; do for p in 22 8000; do nc -z -w 1 $NET.\$o.10 \$p 2>/dev/null && echo OPEN \$o:\$p & done; done; wait; echo done" | sed "s/^/$(echo $ALL | cut -d' ' -f$i): /" & done; wait $(jobs -p | tail -4)
+for i in 1 2 3 4 5 6 7 8; do docker exec "$P-$(echo $ALL | cut -d' ' -f$i)" bash -c "for o in 1 2 3 4 5 6 7 8; do for p in 22 8000; do nc -z -w 1 $NET.\$o.10 \$p 2>/dev/null && echo OPEN \$o:\$p & done; done; wait; echo done" | sed "s/^/$(echo $ALL | cut -d' ' -f$i): /" & done; wait $(jobs -p | tail -8)
 head2 "HTTP by name"
 for c in executor.a broker.a executor.b; do log "$c → agent.a: $(in_ $c curl -s -m 2 -w ' %{http_code}' -H 'Host: agent.a:8000' http://gateway/ | tr '\n' ' ')"; done
 head2 "ssh, as the broker and the executor use it"
